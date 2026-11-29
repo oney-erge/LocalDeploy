@@ -6,4 +6,4 @@ pydantic==2.14.4
 python-multipart==0.0.34
 huggingface_hub==2.4.0
 psutil==7.2.2
-pyyaml==6.0.3
+pyyaml==6.0.4
