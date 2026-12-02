@@ -22,7 +22,9 @@ If `API_HOST` is not a loopback address, startup prints a warning. `REQUIRE_TOKE
 
 Prompts, responses, images, hardware details, and benchmark reports are not uploaded by LocalDeploy. Monitor request history contains numeric timing and token counts, not prompt or response text. A separately managed runtime can have its own network behavior. The supplied Docker setup and local launchers set `OLLAMA_NO_CLOUD=true` when they start Ollama.
 
-Model search sends the search text to the Ollama library and Hugging Face. The UI also checks this repository's GitHub releases once per page load. Set `OFFLINE=true` to disable these LocalDeploy requests. Local backend calls continue to work. `python scripts/egress_selftest.py` checks the offline path.
+Model search sends the search text to the Ollama library, Hugging Face, and ModelScope. The UI also checks this repository's GitHub releases once per page load. Importing a model from a direct URL downloads it from the specified host. Set `OFFLINE=true` to disable these LocalDeploy requests; local backend calls continue to work. `python scripts/egress_selftest.py` checks the offline path.
+
+`OFFLINE=true` governs LocalDeploy's own outbound operations. Separately managed runtimes have their own network behavior: for example, an Ollama model pull can download weights. Configure those runtimes separately when an offline environment is required.
 
 Do not commit `.env`, `config.json`, `calibration.json`, model files, private screenshots, or benchmark reports that contain private prompts. These paths are ignored by Git, but check unfamiliar files with `git check-ignore -v <path>` before committing.
 

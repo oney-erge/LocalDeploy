@@ -38,6 +38,10 @@ The UI guides you through hardware detection, model search, a fit estimate,
 deployment, chat, and benchmarking. If you use `uv`, `uvx localdeploy` runs it
 without a permanent install.
 
+This is the Ollama quick start. Other supported local runtimes have their own
+installation and configuration requirements; see [Installation](docs/INSTALL.md)
+and [Models](docs/MODELS.md).
+
 Open **Get a model**, choose a use case and context length, and review the
 recommended model's memory and download estimates. Start an installed model or
 explicitly download one, then use **Chat** and **Benchmark** to see how it
@@ -123,9 +127,11 @@ is an optional shared token, not full authentication. Keep the service on
 localhost; it has no TLS, user isolation, or rate limiting. Tool calls are
 returned to clients and are never executed by LocalDeploy.
 
-Model search and the UI's release check can contact external services.
-Set `OFFLINE=true` to disable those requests. Separately installed runtimes
-have their own network settings; see [Security](SECURITY.md).
+Model search contacts the Ollama library, Hugging Face, and ModelScope; the
+UI also checks GitHub releases. Importing a model from a URL downloads it from
+the specified host. `OFFLINE=true` disables those LocalDeploy requests, but
+separately managed runtimes can still make their own network requests, including
+model downloads. See [Security](SECURITY.md) for the network boundary.
 
 ## Documentation
 
