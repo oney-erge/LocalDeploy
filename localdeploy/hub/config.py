@@ -84,7 +84,7 @@ def save_hub(mutate, reason: str = "hub change") -> Dict[str, Any]:
     if refusal:
         raise EngineError(refusal)
     with _WRITE_LOCK:
-        config = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"profiles": {}}
+        config = json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {"profiles": {}}
         hub = config.setdefault("hub", {})
         mutate(hub, config)
         backups = path.parent / "logs" / "backups"

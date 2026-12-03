@@ -324,6 +324,16 @@ class LlamaCppEngine(Engine):
         result = {"installed": True, "version": tag, "build": label, "path": str(target / _EXE),
                   "assets": [a["name"] for a in assets]}
         problem = self._check_runs(target / _EXE)
+        if not problem and label != "CPU":
+            # A GPU build that finds no GPU runs everything on the CPU without saying so; say it here.
+            devices = self.devices(target / _EXE)
+            result["devices"] = devices
+            job.log("devices: " + ("; ".join(devices) or "none"))
+            prefix = {"CUDA": "CUDA", "Vulkan": "Vulkan", "Metal": "MTL"}[label]
+            if not any(d.startswith(prefix) for d in devices):
+                driver = {"CUDA": "an NVIDIA driver", "Vulkan": "your GPU's Vulkan driver", "Metal": "Metal"}[label]
+                problem = (f"The {label} build found no {label} device, so models would run on the CPU. "
+                           f"Install {driver}, or install the CPU build.")
         if problem:
             job.log(f"WARNING: {problem}")
             result["warning"] = problem
@@ -343,6 +353,20 @@ class LlamaCppEngine(Engine):
         if why:
             return f"{why['problem']} {why['action']} ({why['evidence']})"
         return f"llama-server --version exited with code {out.returncode}: {text.strip()[-300:]}"
+
+    @staticmethod
+    def devices(exe: Path) -> List[str]:
+        """The compute devices this build sees (``CUDA0: NVIDIA ...``, ``Vulkan0: ...``, ``MTL0: ...``), from
+        ``llama-server --list-devices``. Empty when it sees none, so it runs on the CPU."""
+        try:
+            out = system.run([exe, "--list-devices"], timeout=60)
+        except Exception:  # noqa: BLE001
+            return []
+        lines = ((out.stdout or "") + (out.stderr or "")).splitlines()
+        start = next((i for i, line in enumerate(lines) if line.strip().lower().startswith("available devices")), None)
+        if start is None:
+            return []
+        return [line.strip() for line in lines[start + 1:] if re.match(r"\s+\w+\d+:", line)]
 
     # --- model files --------------------------------------------------------------------------------
     def resolve_model(self, dep: Dict[str, Any]) -> Dict[str, Optional[Path]]:

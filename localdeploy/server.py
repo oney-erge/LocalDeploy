@@ -214,7 +214,8 @@ def load_config() -> Dict[str, Any]:
             "global_defaults": {"safe_mode": True, "stream": False, "require_gpu_only": False},
             "profiles": {},
         }
-    with path.open("r", encoding="utf-8") as handle:
+    # utf-8-sig: a file saved with a byte-order mark (Windows PowerShell 5.1, Notepad) reads the same.
+    with path.open("r", encoding="utf-8-sig") as handle:
         return json.load(handle)
 
 

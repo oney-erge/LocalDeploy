@@ -722,6 +722,8 @@ def test_llamacpp_install_switches_a_release_to_the_build_asked_for(monkeypatch,
     monkeypatch.setattr(llamacpp, "gpu_vendors", lambda: set())
     monkeypatch.setattr(llamacpp.download, "fetch", fetch)
     monkeypatch.setattr(llamacpp.LlamaCppEngine, "_check_runs", lambda self, exe: None)
+    seen = {"devices": ["Vulkan0: AMD Radeon RX 7800 XT (RADV NAVI32)"]}
+    monkeypatch.setattr(llamacpp.LlamaCppEngine, "devices", lambda self, exe: seen["devices"])
     engine = llamacpp.LlamaCppEngine()
     assert engine.install(Job())["build"] == "CPU"
     switched = engine.install(Job(), {"backend": "vulkan"})
@@ -730,3 +732,33 @@ def test_llamacpp_install_switches_a_release_to_the_build_asked_for(monkeypatch,
     assert exe.read_text() == f"https://x/{names['vulkan']}", "the Vulkan build replaced the CPU one"
     again = Job()
     assert engine.install(again)["build"] == "Vulkan" and "already installed" in again.lines[-1]
+    assert "warning" not in switched and switched["devices"] == seen["devices"]
+
+    # Without a Vulkan driver the Vulkan build sees no device and would run on the CPU: the install says so.
+    seen["devices"] = []
+    monkeypatch.setattr(llamacpp, "_recorded_build", lambda folder: "CPU")
+    blind = engine.install(Job(), {"backend": "vulkan"})
+    assert "found no Vulkan device" in blind["warning"]
+
+
+def test_llamacpp_lists_the_devices_a_build_sees(monkeypatch):
+    class Out:
+        returncode = 0
+        stdout = "Available devices:\n  Vulkan0: llvmpipe (LLVM 20.1.2, 256 bits) (48169 MiB, 46566 MiB free)\n"
+        stderr = "load_backend: loaded Vulkan backend\n"
+
+    monkeypatch.setattr(llamacpp.system, "run", lambda cmd, timeout=None: Out())
+    assert llamacpp.LlamaCppEngine.devices(Path("llama-server")) == ["Vulkan0: llvmpipe (LLVM 20.1.2, 256 bits) (48169 MiB, 46566 MiB free)"]
+    Out.stdout = "Available devices:\n  (none)\n"
+    assert llamacpp.LlamaCppEngine.devices(Path("llama-server")) == []
+
+
+def test_a_config_saved_with_a_byte_order_mark_still_loads(tmp_path, monkeypatch):
+    """Windows PowerShell 5.1 (run.bat) wrote config.json with a BOM, and every request then failed with a 500."""
+    path = tmp_path / "config.json"
+    path.write_bytes(b"\xef\xbb\xbf" + json.dumps({"version": 1, "profiles": {}}).encode())
+    monkeypatch.setenv("CONFIG_PATH", str(path))
+    assert api_server.load_config()["version"] == 1
+    assert config.load_full()["profiles"] == {}
+    start = (PROJECT / "scripts" / "start.ps1").read_text(encoding="utf-8")
+    assert 'Set-Content -LiteralPath ".\config.json"' not in start and "UTF8Encoding $false" in start

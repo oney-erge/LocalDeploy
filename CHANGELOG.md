@@ -29,6 +29,8 @@ All notable changes to this project should be documented here.
 - **macOS:** `start.sh` read `.env` with a here-document inside a process substitution, which macOS's bash 3.2 cannot
   parse, so it never started on a Mac.
 - **CI** also runs `start.ps1` on a Windows machine without Python and checks that it says what to install.
+- **Windows:** `start.ps1` under Windows PowerShell 5.1 (what `run.bat` uses) wrote `config.json` with a byte-order mark, and the server then answered every request that reads the configuration with a 500. It now writes plain UTF-8, and both configuration readers accept a byte-order mark.
+- **llama.cpp install** lists the devices the build sees and warns when a CUDA, Vulkan or Metal build finds none, instead of running on the CPU without saying so.
 - **Docs:** the generated curated list is `docs/RECOMMENDED_MODELS.md`; `docs/MODELS.md` keeps the benchmark runs.
   The doc generator and checker see routes in included routers again (FastAPI 0.165 no longer copies them).
 

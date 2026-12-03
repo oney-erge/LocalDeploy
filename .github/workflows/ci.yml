@@ -285,6 +285,11 @@ jobs:
           Invoke-RestMethod http://127.0.0.1:8000/health | ConvertTo-Json -Depth 2
           ./scripts/stop.ps1
 
+      - name: Gateway error log
+        if: failure()
+        shell: pwsh
+        run: if (Test-Path logs/api_server.err.log) { Get-Content logs/api_server.err.log -Tail 80 }
+
   clean-install-ubuntu:
     name: Clean install, end to end (ubuntu:24.04, no GPU)
     runs-on: ubuntu-latest

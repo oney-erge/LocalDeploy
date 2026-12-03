@@ -284,7 +284,9 @@ if (-not (Test-Path -LiteralPath ".\config.json")) {
   "profiles": {}
 }
 '@
-    Set-Content -LiteralPath ".\config.json" -Value $minimalConfig -Encoding utf8
+    # Windows PowerShell 5.1 (run.bat) writes a byte-order mark with "-Encoding utf8", which JSON readers
+    # refuse; write plain UTF-8 instead.
+    [System.IO.File]::WriteAllText((Join-Path $ProjectRoot "config.json"), $minimalConfig, (New-Object System.Text.UTF8Encoding $false))
     Write-Step "Created config.json (empty - profiles are created as you pull models)"
 }
 

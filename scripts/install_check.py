@@ -81,21 +81,15 @@ def main() -> int:
         raise SystemExit(f"FAIL install: {installed['warning']}")
     if args.backend and args.backend not in str(installed.get("build") or "").lower():
         raise SystemExit(f"FAIL install: asked for the {args.backend} build, got {installed.get('build')}")
+    if installed.get("devices") is not None:
+        # A GPU build that sees no device of its kind runs on the CPU; the installer warns, and lists what it sees.
+        print("   devices:", "; ".join(installed["devices"]) or "none")
 
     print(f"2. get and run {args.ref} as {args.name}")
     run = gw.job("/hub/get-and-run", {"ref": args.ref, "engine": "llamacpp", "use_case": "chat", "name": args.name,
                                       "check": True}, timeout=900)
     check = run.get("quickcheck") or {}
     print(f"   deployment {run.get('deployment')}, names {run.get('names')}, decode {check.get('decode_tps')} tok/s")
-    if args.backend == "vulkan":
-        # The build can fall back to the CPU quietly; its log names the Vulkan device it actually uses.
-        lines = gw.call("GET", f"/hub/deployments/{run.get('deployment')}/logs?tail=2000").get("lines") or []
-        devices = [line for line in lines if "vulkan" in line.lower() and ("found" in line.lower() or "vulkan0" in line.lower())]
-        for line in devices[:4]:
-            print("   |", line[:200])
-        if not devices:
-            raise SystemExit("FAIL the Vulkan build did not report a Vulkan device in its log")
-
     print("3. chat through the OpenAI API")
     answer = gw.call("POST", "/v1/chat/completions", {
         "model": args.name, "max_tokens": 24, "messages": [{"role": "user", "content": "Say hello in three words."}]})
