@@ -152,9 +152,8 @@ fi
 
 # Match the Python server's dotenv behavior without sourcing .env as shell code.
 # Explicit shell values still win over the file, just as they do in start.ps1.
-IFS=$'\t' read -r HOST PORT OLLAMA_URL START_OLLAMA_VALUE OLLAMA_NO_CLOUD_VALUE OLLAMA_HOST_VALUE < <(
-  "$PYTHON" - "${API_HOST:-}" "${API_PORT:-}" "${OLLAMA_BASE_URL:-}" \
-    "${START_OLLAMA:-}" "${OLLAMA_NO_CLOUD:-}" <<'PY'
+# The script is read into a variable first: macOS's bash 3.2 misreads a here-document inside <( ).
+IFS= read -r -d '' DOTENV_PY <<'PY' || true
 import sys
 from ipaddress import ip_address
 from urllib.parse import urlsplit
@@ -199,6 +198,9 @@ if not is_loopback:
     raise SystemExit("OLLAMA_BASE_URL must use localhost or a loopback IP address")
 print("\t".join([*resolved, parsed.netloc]))
 PY
+IFS=$'\t' read -r HOST PORT OLLAMA_URL START_OLLAMA_VALUE OLLAMA_NO_CLOUD_VALUE OLLAMA_HOST_VALUE < <(
+  "$PYTHON" -c "$DOTENV_PY" "${API_HOST:-}" "${API_PORT:-}" "${OLLAMA_BASE_URL:-}" \
+    "${START_OLLAMA:-}" "${OLLAMA_NO_CLOUD:-}"
 )
 
 ollama_ready() {
