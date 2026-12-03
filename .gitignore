@@ -45,6 +45,9 @@ build/
 dist/
 *.egg-info/
 
+# Backups LocalDeploy makes before editing local config (may contain secrets)
+*.bak-*
+
 # Local assistant state
 CLAUDE.local.md
 .claude/settings.local.json

@@ -64,7 +64,7 @@ Request options cannot bypass server safety limits. To allow larger context, edi
 }
 ```
 
-`model` can be either a profile name such as `gemma3_4b_ollama_safe` or a backend model id such as `gemma3:4b`. The server still applies the matching profile's safety limits.
+`model` can be a name such as `local/coder` (see [HUB.md](HUB.md)), a profile name such as `gemma3_4b_ollama_safe`, or a backend model id such as `gemma3:4b`. Names and Strata profiles are forwarded to their engine unchanged (started on the first request); the global limits, and a profile's own limits, still apply.
 
 ### Streaming
 

@@ -1,0 +1,350 @@
+"""Which models are worth trying on this machine, per use case.
+
+Candidates come from the curated list, the models already on disk, and (online) the Ollama library's popular
+models. Each candidate's best variant is checked against this machine: memory from the model file's header
+(read remotely before download when needed), placement the way llama.cpp's --fit places it, and a speed
+prediction from the GPU's memory bandwidth (replaced by a measurement once the model has run here). The ranking
+favours quality, then fit and speed; ``prefer`` shifts that balance.
+"""
+from __future__ import annotations
+
+import math
+import re
+from typing import Any, Dict, List, Optional
+
+from . import estimator, gguf, state, system
+from .catalog import USE_CASES, CatalogError, cached
+from .catalog import curated as curated_source
+
+# Peak memory bandwidth in GB/s by GPU name (decode speed is bandwidth-bound). Unknown GPUs fall back to an estimate
+# from their VRAM size.
+GPU_BANDWIDTH = {
+    "5090": 1792, "5080": 960, "5070 ti": 896, "5070": 672, "5060 ti": 448, "5060": 448,
+    "4090": 1008, "4080": 717, "4070 ti": 504, "4070": 504, "4060 ti": 288, "4060": 272,
+    "3090": 936, "3080": 760, "3070": 448, "3060": 360, "a6000": 768, "a100": 1555, "h100": 3350,
+}
+# Apple Silicon (unified memory) by chip, most specific first. Published peak figures; not measured here.
+APPLE_BANDWIDTH = {
+    "m4 max": 546, "m4 pro": 273, "m4": 120, "m3 ultra": 819, "m3 max": 400, "m3 pro": 150, "m3": 100,
+    "m2 ultra": 800, "m2 max": 400, "m2 pro": 200, "m2": 100, "m1 ultra": 800, "m1 max": 400, "m1 pro": 200, "m1": 68,
+}
+UNIFIED_GPU_SHARE = 0.7  # macOS lets the GPU use about this much of unified memory by default
+RAM_BANDWIDTH = 60  # GB/s, dual-channel DDR5; experts read from RAM are bound by this
+EFFICIENCY = 0.7    # share of peak bandwidth llama.cpp reaches when decoding (measured 0.75 on an RTX 5090)
+MTP_SPEEDUP = 2.3   # measured with Qwen3.8 27B on llama.cpp: 184 vs 80 tok/s
+PER_TOKEN_OVERHEAD_S = 0.0025
+MIN_ONLINE_DOWNLOADS = 500_000  # Ollama library models outside the curated list must be widely used
+CONTEXT = {"coding": 65536, "long": 131072, "chat": 16384, "vision": 16384, "fast": 16384, "embed": 8192, "rerank": 8192}
+MIN_TPS = {"coding": 20, "long": 10, "chat": 15, "vision": 10, "fast": 30, "embed": 0, "rerank": 0}
+
+
+def hardware() -> Dict[str, Any]:
+    from ..control.hardware import detect_hardware
+
+    hw = detect_hardware()
+    gpu = (hw.get("gpus") or [{}])[0] if hw.get("gpus") else {}
+    name = str(gpu.get("name") or "").lower()
+    system_info = hw.get("system") or {}
+    ram_mb = int(system_info.get("ram_total_mb") or 0)
+    unified = bool(gpu.get("unified_memory"))
+    if unified:
+        # The GPU's memory is part of RAM: placement uses its share, and the RAM check counts both parts.
+        vram_mb = int(ram_mb * UNIFIED_GPU_SHARE)
+        bandwidth = next((bw for key, bw in APPLE_BANDWIDTH.items() if key in name), 100)
+    else:
+        vram_mb = int(gpu.get("vram_total_mb") or 0)
+        bandwidth = next((bw for key, bw in GPU_BANDWIDTH.items() if key in name), None)
+        if bandwidth is None and vram_mb:
+            bandwidth = max(200, int(vram_mb / 1024 * 30))
+    return {"gpu": gpu.get("name"), "vram_mb": vram_mb, "ram_mb": ram_mb, "unified_memory": unified,
+            "bandwidth_gbs": bandwidth or 0, "cpu_cores": system_info.get("physical_cores"),
+            "wsl": system.wsl_available()}
+
+
+def _header_for(ref: str) -> Optional[Dict[str, Any]]:
+    """GGUF summary for a variant, from disk when present, otherwise from the remote file's header (cached)."""
+    from .engines.ollama import ollama_blobs
+
+    tag = ref[len("ollama:"):] if ref.startswith("ollama:") else ref
+    if ":" in tag and not tag.startswith(("hf:", "strata:")):
+        blob = ollama_blobs(tag).get("model")
+        if blob and blob.exists():
+            return gguf.read_cached(blob)
+
+        def remote() -> Dict[str, Any]:
+            from .catalog.ollama_library import blob_url
+
+            url = blob_url(tag)
+            if not url:
+                raise CatalogError(f"No model file for {tag} in Ollama's registry.")
+            return _slim(gguf.read_remote(url))
+
+        return cached(f"header:{ref}", 30 * 24 * 3600, remote)
+    if ref.startswith("hf:"):
+        from . import paths
+
+        local = paths.models_dir() / ref[3:]
+        if local.exists():
+            return gguf.read_cached(local)
+        repo, path = "/".join(ref[3:].split("/")[:2]), "/".join(ref[3:].split("/")[2:])
+        from .catalog.huggingface import header
+
+        return cached(f"header:{ref}", 30 * 24 * 3600, lambda: _slim(header(repo, path)))
+    return None
+
+
+def _slim(info: Dict[str, Any]) -> Dict[str, Any]:
+    return {k: v for k, v in info.items() if k not in ("layer_bytes",)} | {"layer_bytes": []}
+
+
+def _approx_info(size_bytes: int, params_b: float, active_b: Optional[float], context_len: int) -> Dict[str, Any]:
+    """When no header can be read: weights from the download size, KV from a typical layout for the size."""
+    layers = max(16, int(12 + 1.6 * math.sqrt(max(params_b, 0.5)) * 6))
+    experts_share = 1 - (active_b / params_b) if active_b and params_b else 0
+    return {"tensor_bytes": size_bytes, "expert_bytes": int(size_bytes * experts_share * 0.95), "layers": layers,
+            "kv_elems_per_token": layers * 8 * 256 // (4 if active_b else 2), "vocab_size": 150000, "embedding_length": 4096,
+            "experts": 128 if active_b else 0, "experts_used": 8 if active_b else 0}
+
+
+def predict_tps(info: Dict[str, Any], placed: Dict[str, Any], hw: Dict[str, Any], engine: str) -> Optional[float]:
+    """Decode speed from the bytes each token reads: weights on the GPU at its bandwidth, the rest at RAM bandwidth.
+    None when part of the model would be on a GPU whose bandwidth is unknown."""
+    gpu_bw = (hw.get("bandwidth_gbs") or 0) * 1e9
+    ram_bw = RAM_BANDWIDTH * 1e9
+    total = float(info.get("tensor_bytes") or 0)
+    experts = float(info.get("expert_bytes") or 0)
+    active_share = (info.get("experts_used") or 0) / (info.get("experts") or 1) if experts else 0
+    bytes_per_token = (total - experts) + experts * active_share
+    placement = placed["placement"]
+    share_gpu = 1.0 if placement == "gpu" else 0.0 if placement == "cpu" else float(placed.get("gpu_layer_share") or 0)
+    if placement == "moe-hybrid":
+        cpu_bytes = experts * active_share * (1 - share_gpu)
+    else:
+        cpu_bytes = bytes_per_token * (1 - share_gpu)
+    gpu_bytes = bytes_per_token - cpu_bytes
+    if gpu_bytes > 0 and not gpu_bw:
+        return None
+    seconds = (gpu_bytes / gpu_bw if gpu_bytes > 0 else 0.0) + cpu_bytes / ram_bw
+    # Bandwidth bounds the weights' share; a fixed per-token cost (kernel launches, sampling, attention) bounds the
+    # rest, which matters for small and mixture-of-experts models.
+    tps = 1.0 / (seconds / EFFICIENCY + PER_TOKEN_OVERHEAD_S)
+    # MTP drafting was measured with the whole model on the GPU; elsewhere its gain is unknown, so none is assumed.
+    if engine == "llamacpp" and info.get("mtp_layers") and placement == "gpu":
+        tps *= MTP_SPEEDUP
+    return round(tps, 1)
+
+
+def _installed_refs() -> Dict[str, str]:
+    from . import library
+
+    out = {}
+    for item in library.items():
+        if item["store"] == "strata" and item.get("strata_id"):
+            from ..strata import catalog as strata_catalog
+
+            for entry in strata_catalog.entries():
+                if str(entry.get("model", "")).lower() == str(item["strata_id"]).lower():
+                    out[f"strata:{entry['id']}"] = item["id"]
+        if item["store"] == "ollama":
+            out[item["name"]] = item["id"]
+            out[f"ollama:{item['name']}"] = item["id"]
+        elif item.get("model_ref"):
+            out[item["model_ref"]] = item["id"]
+        elif item["store"] == "strata" and item.get("strata_id"):
+            out[f"strata:{item['strata_id']}"] = item["id"]
+    return out
+
+
+def _measured_tps(ref: str, card: Dict[str, Any], hw: Dict[str, Any]) -> Optional[float]:
+    """Generation speed measured on this machine: a deployment of this model with its current settings, or the
+    curated list's measurement when it was taken on the same GPU."""
+    from . import config
+    from .engines import settings_hash
+
+    for dep in config.deployments(include_disabled_profiles=True).values():
+        model = str(dep.get("model") or "")
+        same = model == ref or f"ollama:{model}" == ref or model == ref.replace("ollama:", "")
+        if dep["engine"] == "strata" and ref.startswith("strata:"):
+            same = True
+        if same:
+            digest = settings_hash(dep)
+            row = state.latest(dep["id"], "decode_tps", digest) or state.latest(dep["id"], "quick_decode_tps", digest)
+            if row:
+                return float(row["value"])
+    gpu = str(hw.get("gpu") or "").lower()
+    for machine, tps in (card.get("measured_tps") or {}).items():
+        if machine.lower() in gpu:
+            return float(tps)
+    return None
+
+
+def _evaluate(card: Dict[str, Any], variant: Dict[str, Any], use_case: str, hw: Dict[str, Any], installed: Dict[str, str],
+              exact: bool) -> Optional[Dict[str, Any]]:
+    engine = variant["engine"]
+    ctx = min(CONTEXT.get(use_case, 16384), int(variant.get("context") or card.get("context") or 32768))
+    if engine == "strata":
+        needs = card.get("needs") or {}
+        if hw["vram_mb"] < needs.get("min_vram_gb", 12) * 1024 or hw["ram_mb"] < needs.get("min_ram_gb", 60) * 1024:
+            return None
+        placed = {"placement": "strata", "vram_mb": hw["vram_mb"], "ram_mb": int(needs.get("min_ram_gb", 60) * 1024)}
+        tps = None
+        info = None
+    else:
+        info = None
+        if exact:
+            try:
+                info = _header_for(variant["ref"])
+            except Exception:  # noqa: BLE001 - fall back to an approximation from the size
+                info = None
+        if not info:
+            if not variant.get("size_bytes"):
+                return None
+            info = _approx_info(int(variant["size_bytes"]), float(card.get("params_b") or 7), card.get("active_params_b"), ctx)
+        reserve = 1536
+        placed = estimator.place(info, ctx, "q8_0", max(0, hw["vram_mb"] - reserve) if hw["vram_mb"] else 0)
+        uses_ram = placed["ram_mb"] + ((placed.get("vram_mb") or 0) if hw.get("unified_memory") else 0)
+        if uses_ram > max(0, hw["ram_mb"] - estimator.default_ram_reserve_mb(hw["ram_mb"])):
+            return None
+        tps = predict_tps(info, placed, hw, engine)
+    measured = _measured_tps(variant["ref"], card, hw)
+    speed = measured or tps
+    # Too slow for the use case: kept only so a machine where nothing is fast enough still gets an answer.
+    slow = speed is not None and speed < MIN_TPS.get(use_case, 10) and placed["placement"] != "strata"
+    return {"card": card, "variant": variant, "context": ctx, "placement": placed, "predicted_tps": tps, "slow": slow,
+            "measured_tps": measured, "installed": variant["ref"] in installed or variant["ref"].replace("ollama:", "") in installed,
+            "exact": bool(info and exact and "file_bytes" in info)}
+
+
+def _score(c: Dict[str, Any], use_case: str, prefer: str, speed_scale: float = 60) -> float:
+    card = c["card"]
+    rank = (card.get("rank") or {}).get(use_case)
+    quality = 1.0 / (1 + 0.15 * (rank - 1)) if rank else 0.55 + 0.04 * math.log1p(card.get("params_b") or 1)
+    fit = {"gpu": 1.0, "strata": 1.0, "moe-hybrid": 0.85, "partial": 0.5, "cpu": 0.3}[c["placement"]["placement"]]
+    if use_case in ("embed", "rerank") and c["placement"]["placement"] == "cpu":
+        fit = 0.95  # small models run well on the CPU
+    speed = c["measured_tps"] or c["predicted_tps"] or 40
+    speed_factor = min(1.0, speed / speed_scale)
+    weights = {"quality": (0.75, 0.25), "speed": (0.35, 0.65), "balanced": (0.6, 0.4)}[prefer]
+    bonus = 0.05 if c["installed"] else 0.0
+    return round((weights[0] * quality + weights[1] * speed_factor) * fit + bonus, 4)
+
+
+def _order(c: Dict[str, Any], use_case: str, prefer: str) -> tuple:
+    """Sort key: candidates fast enough for the use case by score; too-slow ones (the fallback when nothing is fast
+    enough) after them. Speed then limits the choice, so it is preferred and judged against the speed the use case
+    wants: 2 tok/s for a coding agent ranks far below 10."""
+    if c["slow"]:
+        return (1, -_score(c, use_case, "speed", speed_scale=MIN_TPS.get(use_case, 10)))
+    return (0, -_score(c, use_case, prefer))
+
+
+def _reason(c: Dict[str, Any], hw: Dict[str, Any], use_case: str) -> str:
+    placed = c["placement"]
+    card = c["card"]
+    where = {
+        "gpu": (f"runs on the GPU in your {hw['ram_mb'] // 1024} GB of unified memory" if hw.get("unified_memory")
+                else f"fits entirely on your {hw['vram_mb'] // 1024} GB GPU"),
+        "strata": f"runs through Strata on your {hw['vram_mb'] // 1024} GB GPU with its experts in your {hw['ram_mb'] // 1024} GB of RAM (it runs alone)",
+        "moe-hybrid": f"its dense layers fit on your GPU and its experts in RAM ({placed.get('vram_mb', 0) / 1024:.0f} GB VRAM + {placed.get('ram_mb', 0) / 1024:.0f} GB RAM)",
+        "partial": "part of it runs from RAM, so it is slower",
+        "cpu": "runs on the CPU",
+    }[placed["placement"]]
+    speed = f"measured {c['measured_tps']:.0f} tok/s here" if c["measured_tps"] else (
+        f"about {c['predicted_tps']:.0f} tok/s predicted" if c["predicted_tps"] else "")
+    measured_note = next(iter((card.get("measured") or {}).values()), None)
+    parts = [f"{card['name']}: {where} at {c['context'] // 1024}K context"]
+    if speed:
+        parts.append(speed)
+    if c.get("slow"):
+        parts.append(f"slower than the {MIN_TPS.get(use_case, 10)} tok/s this use case wants, but the best fit for this machine")
+    if c["installed"]:
+        parts.append("already downloaded")
+    if measured_note and not c["measured_tps"]:
+        parts.append(f"LocalDeploy measured: {measured_note}")
+    return "; ".join(parts) + "."
+
+
+def _installed_cards(use_case: str, known: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Models already on disk that the curated list does not cover, as candidates (no download needed)."""
+    from . import library
+    from .catalog import card, use_cases_for
+
+    covered = {v["ref"].replace("ollama:", "") for c in known for v in c["variants"]}
+    out = []
+    for item in library.items():
+        info = item.get("info") or {}
+        if item.get("error") or item["store"] not in ("ollama", "localdeploy", "gguf-folder") or not info.get("params_b"):
+            continue
+        ref = item["name"] if item["store"] == "ollama" else item.get("model_ref") or item.get("path")
+        if ref in covered:
+            continue
+        caps = (["vision"] if item.get("vision") else []) + (["tools"] if (info.get("params_b") or 0) >= 3 else [])
+        uses = use_cases_for(caps, f"{item['name']} {info.get('arch') or ''}", info.get("params_b"))
+        if info.get("pooling") not in (None, 0):
+            uses = ["embed"]
+        if use_case not in uses:
+            continue
+        engine = "ollama" if item["store"] == "ollama" else "llamacpp"
+        out.append(card("installed", item["id"], item["name"], params_b=info.get("params_b"), capabilities=caps, use_cases=uses,
+                        context=info.get("context_length"), formats=["ollama" if engine == "ollama" else "gguf"], engines=[engine],
+                        variants=[{"ref": ref, "engine": engine, "quant": info.get("quant"), "size_bytes": item.get("size_bytes"),
+                                   "context": info.get("context_length")}]))
+    return out
+
+
+def recommend(use_case: str = "coding", prefer: str = "balanced", limit: int = 3, online: bool = True) -> Dict[str, Any]:
+    if use_case not in USE_CASES:
+        raise ValueError(f"Unknown use case '{use_case}'. Choose one of: {', '.join(USE_CASES)}.")
+    if prefer not in ("balanced", "quality", "speed"):
+        raise ValueError("prefer must be balanced, quality or speed.")
+    hw = hardware()
+    installed = _installed_refs()
+    cards: List[Dict[str, Any]] = list(curated_source.for_use_case(use_case))
+    cards.extend(_installed_cards(use_case, cards))
+    if online:
+        try:
+            from .catalog import ollama_library
+
+            seen = {v["ref"].replace("ollama:", "").split(":")[0] for c in cards for v in c["variants"]}
+            for c in ollama_library.search("", limit=40):
+                if use_case in c["use_cases"] and c["key"] not in seen and (c.get("downloads") or 0) >= MIN_ONLINE_DOWNLOADS:
+                    detail = ollama_library.detail(c["key"])
+                    detail["variants"] = [v for v in detail["variants"] if v.get("size_bytes") and v["quant"] == "default"
+                                          and not v["ref"].endswith(("-cloud", ":latest")) and "mlx" not in v["ref"]]
+                    if detail["variants"]:
+                        cards.append(detail)
+        except Exception:  # noqa: BLE001 - the curated list still answers offline
+            pass
+    evaluated: List[Dict[str, Any]] = []
+    for c in cards:
+        # The best variant of a model is the largest one that still fits and is fast enough.
+        options = []
+        for variant in sorted(c["variants"], key=lambda v: -(v.get("size_bytes") or 0)):
+            result = _evaluate(c, variant, use_case, hw, installed, exact=False)
+            if result:
+                options.append(result)
+        if options:
+            evaluated.append(min(options, key=lambda r: _order(r, use_case, prefer)))
+    evaluated = [r for r in evaluated if not r["slow"]] or evaluated
+    evaluated.sort(key=lambda r: _order(r, use_case, prefer))
+    top = []
+    for r in evaluated[: limit + 3]:
+        exact = _evaluate(r["card"], r["variant"], use_case, hw, installed, exact=online) or r
+        top.append(exact)
+    top = [r for r in top if not r["slow"]] or top
+    top.sort(key=lambda r: _order(r, use_case, prefer))
+    picks = []
+    for i, r in enumerate(top[:limit], 1):
+        picks.append({
+            "rank": i, "score": _score(r, use_case, prefer), "model": {k: r["card"].get(k) for k in ("id", "source", "name", "description", "params_b", "active_params_b", "capabilities", "license", "url")},
+            "variant": r["variant"], "engine": r["variant"]["engine"], "context": r["context"], "installed": r["installed"],
+            "estimate": {k: r["placement"].get(k) for k in ("placement", "vram_mb", "ram_mb")}, "exact_estimate": r["exact"],
+            "predicted_tps": r["predicted_tps"], "measured_tps": r["measured_tps"], "reason": _reason(r, hw, use_case),
+            "get_and_run": {"ref": r["variant"]["ref"], "engine": r["variant"]["engine"], "use_case": use_case, "context": r["context"]},
+        })
+    return {"use_case": use_case, "description": USE_CASES[use_case], "prefer": prefer, "hardware": hw, "picks": picks,
+            "considered": len(evaluated)}
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40]

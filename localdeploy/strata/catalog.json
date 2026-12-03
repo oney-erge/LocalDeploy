@@ -1,0 +1,100 @@
+{
+  "_comment": "Seed catalog of models Strata documents (docs/MODELS.md, docs/DETAILS.md in Niko1221/Strata). Only documented figures are filled in; null means 'ask `strata launch --plan`'. Add your own entries in strata_catalog.local.json (or STRATA_CATALOG_PATH) without touching code.",
+  "source": "Strata 0.2.24 docs, reviewed 2026-12-02",
+  "ngram_table_gb": 28.8,
+  "kv_bytes_per_token_int8": 13700,
+  "models": [
+    {
+      "id": "qwen/IQ3_S", "family": "qwen", "model": "IQ3_S", "slug": "qwen38-flash-next-iq3_s",
+      "title": "Qwen3.8-Flash-Next IQ3_S", "provider": "ISTA-DASLab", "hf_repo": "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF",
+      "download_gb": 83.6, "weights_gb": 54.8, "experts_gb": 50.0, "ngram_table_gb": 28.8, "kv_bytes_per_token_int8": 13700,
+      "max_context": 262144, "default_context": 131072, "vision": true, "reasoning": true, "tools": true,
+      "quality": "best of the four; matches the full model on the published tests",
+      "reference": [
+        {"hardware": "RTX 5070 12 GB, 64 GB RAM", "context": "short chat", "decode_tps": 53, "source": "Strata docs/MODELS.md (engine 0.1.26)"},
+        {"hardware": "RTX 5070 12 GB, 64 GB RAM", "context": "128K", "decode_tps": 45.5, "source": "Strata docs/DETAILS.md (engine 0.1.26)"}
+      ],
+      "notes": "Slowest ISTA-DASLab size, best quality. Fallback if too slow: IQ3_XXS."
+    },
+    {
+      "id": "qwen/IQ3_XXS", "family": "qwen", "model": "IQ3_XXS", "slug": "qwen38-flash-next-iq3_xxs",
+      "title": "Qwen3.8-Flash-Next IQ3_XXS", "provider": "ISTA-DASLab", "hf_repo": "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF",
+      "download_gb": null, "weights_gb": 47.0, "experts_gb": 43.0, "ngram_table_gb": 28.8, "kv_bytes_per_token_int8": 13700,
+      "max_context": 262144, "default_context": 131072, "vision": true, "reasoning": true, "tools": true,
+      "quality": "great",
+      "reference": [
+        {"hardware": "RTX 5070 12 GB, 64 GB RAM", "context": "short chat", "decode_tps": 62, "source": "Strata docs/MODELS.md (engine 0.1.26)"},
+        {"hardware": "RTX 5070 12 GB, 64 GB RAM", "context": "128K", "decode_tps": 49, "source": "Strata docs/DETAILS.md (engine 0.1.26)"}
+      ],
+      "notes": "Faster than IQ3_S with slightly lower quality; the documented fallback."
+    },
+    {
+      "id": "qwen/IQ2_XS", "family": "qwen", "model": "IQ2_XS", "slug": "qwen38-flash-next-iq2_xs",
+      "title": "Qwen3.8-Flash-Next IQ2_XS", "provider": "ISTA-DASLab", "hf_repo": "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF",
+      "download_gb": null, "weights_gb": 39.2, "experts_gb": 35.5, "ngram_table_gb": 28.8, "kv_bytes_per_token_int8": 13700,
+      "max_context": 262144, "default_context": 131072, "vision": true, "reasoning": true, "tools": true,
+      "quality": "better than Q2_0",
+      "reference": [
+        {"hardware": "RTX 5070 12 GB, 64 GB RAM", "context": "short chat", "decode_tps": 79, "source": "Strata docs/MODELS.md (engine 0.1.26)"},
+        {"hardware": "RTX 5070 12 GB, 64 GB RAM", "context": "128K", "decode_tps": 63, "source": "Strata docs/MODELS.md (engine 0.1.26)"}
+      ]
+    },
+    {
+      "id": "qwen/Q2_0", "family": "qwen", "model": "Q2_0", "slug": "qwen38-flash-next-q2_0",
+      "title": "Qwen3.8-Flash-Next Q2_0", "provider": "ISTA-DASLab", "hf_repo": "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF",
+      "download_gb": null, "weights_gb": 37.6, "experts_gb": 34.0, "ngram_table_gb": 28.8, "kv_bytes_per_token_int8": 13700,
+      "max_context": 262144, "default_context": 131072, "vision": true, "reasoning": true, "tools": true,
+      "quality": "good; fastest",
+      "reference": [
+        {"hardware": "RTX 5070 12 GB, 64 GB RAM", "context": "short chat", "decode_tps": 94, "source": "Strata docs/MODELS.md (engine 0.1.36)"},
+        {"hardware": "RTX 5070 12 GB, 64 GB RAM", "context": "128K", "decode_tps": 76, "source": "Strata docs/MODELS.md (engine 0.1.26)"}
+      ]
+    },
+    {
+      "id": "coder/IQ1_M", "family": "coder", "model": "IQ1_M", "slug": "qwen38-flash-next-coder-iq1_m",
+      "title": "Qwen3.8-Flash-Next Coder IQ1_M", "provider": "ISTA-DASLab", "hf_repo": "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF",
+      "download_gb": null, "weights_gb": null, "experts_gb": 23.0, "ngram_table_gb": 28.8, "kv_bytes_per_token_int8": 13700,
+      "max_context": 262144, "default_context": 131072, "vision": true, "reasoning": true, "tools": true,
+      "quality": "coding only (half the experts); weaker outside code",
+      "reference": [
+        {"hardware": "RTX 5070 12 GB, 64 GB RAM", "context": "short chat", "decode_tps": 55, "source": "Strata docs/MODELS.md (engine 0.1.26)"}
+      ]
+    },
+    {
+      "id": "unsloth/UD-IQ4_XS", "family": "unsloth", "model": "UD-IQ4_XS", "slug": "qwen38-flash-next-ud-iq4_xs",
+      "title": "Qwen3.8-Flash-Next UD-IQ4_XS (Unsloth)", "provider": "Unsloth", "hf_repo": "unsloth/Qwen3.8-Flash-Next-GGUF",
+      "download_gb": 94.0, "weights_gb": null, "experts_gb": null, "ram_gb": 72.0, "ngram_table_gb": 28.8, "kv_bytes_per_token_int8": 13700,
+      "max_context": 262144, "default_context": 131072, "vision": true, "reasoning": true, "tools": true,
+      "notes": "Needs about 72 GB of RAM for all experts; with 64 GB Strata reads the rest from the SSD (much slower)."
+    },
+    {
+      "id": "unsloth/UD-Q4_K_XL", "family": "unsloth", "model": "UD-Q4_K_XL", "slug": "qwen38-flash-next-ud-q4_k_xl",
+      "title": "Qwen3.8-Flash-Next UD-Q4_K_XL (Unsloth)", "provider": "Unsloth", "hf_repo": "unsloth/Qwen3.8-Flash-Next-GGUF",
+      "download_gb": 111.0, "weights_gb": null, "experts_gb": null, "ram_gb": 88.0, "ngram_table_gb": 28.8, "kv_bytes_per_token_int8": 13700,
+      "max_context": 262144, "default_context": 131072, "vision": true, "reasoning": true, "tools": true,
+      "notes": "Needs about 88 GB of RAM for all experts."
+    },
+    {
+      "id": "gyro/Gyro-S", "family": "gyro", "model": "Gyro-S", "slug": "qwen38-flash-next-gyro-s",
+      "title": "Qwen3.8-Flash-Next Gyro-S", "provider": "agentionai", "hf_repo": "agentionai/Qwen3.8-Flash-Next-Gyro-GGUF",
+      "download_gb": 58.5, "weights_gb": 27.6, "experts_gb": null, "ngram_table_gb": 28.0, "kv_bytes_per_token_int8": 13700,
+      "max_context": 262144, "default_context": 131072, "vision": true, "reasoning": true, "tools": true,
+      "notes": "Smallest option; lower quality and slower than the ISTA-DASLab sizes."
+    },
+    {
+      "id": "qwen36/UD-Q4_K_XL", "family": "qwen36", "model": "UD-Q4_K_XL", "slug": "qwen36-35b-a3b-ud-q4_k_xl",
+      "title": "Qwen3.6-35B-A3B UD-Q4_K_XL", "provider": "Unsloth", "hf_repo": "unsloth/Qwen3.6-35B-A3B-MTP-GGUF",
+      "download_gb": 23.8, "weights_gb": 22.9, "experts_gb": null, "ram_gb": 32.0, "ngram_table_gb": 0, "kv_bytes_per_token_int8": null,
+      "max_context": 262144, "default_context": 65536, "vision": true, "reasoning": true, "tools": true,
+      "reference": [
+        {"hardware": "Radeon AI PRO R9700 32 GB", "context": "decode only", "decode_tps": 117.8, "source": "Strata docs/MODELS.md"}
+      ]
+    },
+    {
+      "id": "ornith/Q4_K_M", "family": "ornith", "model": "Q4_K_M", "slug": "ornith-1_5-35b-a3b-q4_k_m",
+      "title": "Ornith-1.5-35B-A3B Q4_K_M", "provider": "Ornith AI", "hf_repo": "ornith-ai/Ornith-1.5-35B-A3B-GGUF",
+      "download_gb": 22.6, "weights_gb": 21.7, "experts_gb": null, "ram_gb": 21.7, "ngram_table_gb": 0, "kv_bytes_per_token_int8": null,
+      "max_context": 262144, "default_context": 65536, "vision": true, "reasoning": true, "tools": true
+    }
+  ]
+}

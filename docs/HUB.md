@@ -1,0 +1,145 @@
+# Model hub
+
+The hub makes LocalDeploy one place to find, deploy, run side by side and serve every local model, whatever engine runs it. It adds four tabs to the UI (**Models**, **Library**, **Clients**, **Settings**) and the `/hub/*` API. Profiles keep working as before.
+
+## Four ideas
+
+| Idea | What it is | Where it lives |
+| --- | --- | --- |
+| **Model file** | A GGUF, an Ollama model, a Strata pack, a safetensors repo or an Afterimage store | Found by scanning the stores on disk (Library tab) |
+| **Deployment** | One model file on one engine, with its settings and memory footprint | `config.json` → `hub.deployments`; every enabled profile also appears as one |
+| **Name** | What clients ask for, such as `local/coder` | `hub.names`; change the deployment behind a name and no client changes |
+| **Group** | Deployments started together, side by side (`shared`) or alone (`exclusive`) | `hub.groups` |
+
+A name loads its model on the first request. Clients only see names.
+
+## Start here
+
+1. **Settings → Doctor** lists configuration problems with one-click fixes. Examples: a default model that is not installed, two engines on one port, Ollama limited to one loaded model, duplicate profiles. Each fix keeps a backup of what it changes.
+2. **Models → Setup wizard** proposes names, deployments and groups from the models you already have. It also proposes small downloads for embeddings and rerank when you have none. It sizes a group so it fits in VRAM together: it lowers the main model's context, and if that is not enough it moves the small embedding and rerank models to the CPU. Nothing changes until you apply it.
+3. **Clients** adds a `localdeploy` provider with your names to Kilo Code, OpenCode (global and this folder's `opencode.json`) and Continue, and writes `scripts/claude-local.ps1` for Claude Code.
+
+## Engines
+
+Every engine implements one interface (`localdeploy/hub/engines/base.py`): detect, install, list and delete its models, estimate, launch, readiness, stop, sleep/wake, footprint, and the URL and model name to forward to. Adding an engine means adding one module.
+
+| Engine | How it runs | Serves | Notes |
+| --- | --- | --- | --- |
+| Ollama | Its own daemon; models load on request | chat, embed | LocalDeploy owns its server settings (Settings → Ollama) |
+| llama.cpp | One `llama-server` process per deployment | chat, embed, rerank | Official ggml-org build installed from Settings for this machine (SHA-256 checked against the release): CUDA for NVIDIA, Vulkan for AMD and Intel GPUs, Metal on macOS, otherwise CPU; Windows, Linux and macOS, x64 and arm64. It runs any GGUF, including an Ollama model's own file in place (`ollama:<tag>`). A Linux build inside WSL can be used with `settings.runtime: "wsl"` |
+| Strata | `strata launch` | chat | Runs alone (exclusive); see [STRATA.md](STRATA.md) |
+| Afterimage | `afterimage serve` inside WSL2 | chat | Exact BF16 weights, seconds per token; the reference for quality checks |
+| vLLM | `vllm serve` inside WSL2 | chat, embed | Installed from Settings into its own environment; uses sleep mode |
+
+## Running several models
+
+The scheduler (`localdeploy/hub/scheduler.py`) admits each start against the VRAM and RAM budget. The budget is the machine's total minus a reserve: 1.5 GB of VRAM and 6 GB of RAM by default (`hub.budget`).
+
+- **Memory sources.** It counts what it started, every model loaded in Ollama (whoever loaded it), and a running Strata.
+- **Eviction.** When room is needed it stops the least recently used deployment that frees the memory that is short. Pinned deployments are never stopped. Members of a group being started are never stopped to make room for each other; the group start fails with a clear message instead.
+- **Exclusive deployments** (Strata) stop everything else first. The engine's own memory check then decides whether it can start.
+- **Footprints are measured** after each start and replace the estimate next time. A start where llama.cpp had to put part of the model in RAM is recorded separately, so it never lowers the estimate.
+- **Idle deployments are unloaded** after `ttl_minutes` (0 = never). vLLM is put to sleep instead: it frees VRAM and keeps the weights in RAM. Ollama unloads by itself through `keep_alive`.
+- **Deployments survive a gateway restart.** Processes run detached, and the next gateway adopts them.
+
+### Memory estimate
+
+`localdeploy/hub/gguf.py` reads a GGUF's metadata and tensor table without loading weights, from disk or from Hugging Face through HTTP range requests. The estimate:
+
+- separates mixture-of-experts weights from dense weights;
+- computes the KV cache per token from the attention layout (hybrid models have few attention layers);
+- adds the vision projector;
+- places the weights the way llama.cpp's `--fit` does: all on the GPU, otherwise experts in RAM first, otherwise whole layers in RAM.
+
+## Defaults that are on, and why
+
+| Engine | Default | Evidence on an RTX 5090 (2026-12-02) |
+| --- | --- | --- |
+| llama.cpp | `--load-mode none` when the model fits on the GPU | qwen3.8 27B: 1.5 GB of RAM and 3.6 s to start, against 15.7 GB and 10.7 s with the default memory-mapping |
+| llama.cpp | MTP speculative decoding when the model has MTP heads (`--spec-type draft-mtp`) | 184–192 tok/s with it, 78–81 tok/s without (83% of drafts accepted) |
+| llama.cpp | Flash attention, q8_0 KV cache, `--fit on`, `--jinja`, prompt cache saved at stop and restored at start | a 56K-token prompt: 18.7 s cold, 0.4 s after a restart (56,236 of 56,240 tokens restored) |
+| llama.cpp | Embeddings and rerank: 8K context, q8_0 KV, 8K micro-batch; `--device none` when on the CPU | 1.1–1.5 GB of VRAM each on the GPU, or none on the CPU |
+| Ollama | flash attention, q8_0 KV, up to 3 loaded models, 30 min keep-alive | (server-wide; applied from Settings) |
+| vLLM | prefix caching, FP8 KV, sleep mode | Qwen3-0.6B: cold start 49 s; asleep, VRAM fell from 7.8 to 3.6 GB; the next request woke it and answered in 0.4 s |
+
+**Tune** on a llama.cpp deployment restarts it with each optional change and measures load time, prompt speed and generation speed. It keeps a change only if the speed gain is at least 3%. For a group member, a faster setting that needs more VRAM is refused: f16 KV was 4.9% faster but needed 1.7 GB more.
+
+## Library
+
+The Library tab lists every store:
+
+- Ollama;
+- Strata;
+- the Hugging Face cache;
+- GGUF folders (LocalDeploy's downloads plus `hub.model_dirs`);
+- Afterimage stores and the Hugging Face cache inside WSL.
+
+For each model it shows size, what deleting it would free (Ollama tags that share weights free only their own layers), what uses it (deployments, profiles, client configs), and identical files across stores. Deleting:
+
+- shows a preview first;
+- refuses models that are loaded;
+- asks to confirm before touching another program's files.
+
+**Find models online** searches Hugging Face GGUF repos with a fit badge per quant. **Exact fit** reads only the file header. Downloads resume and are verified against the published SHA-256.
+
+## Quality check
+
+Settings → Quantization quality check sends the same benchmark tests, with greedy decoding, to a reference and to a candidate. The reference is normally the BF16 original through Afterimage; the candidate is a quant. The report (`reports/quality-*.json`) gives both scores, the difference and how many answers were identical. Example: Qwen3-0.6B BF16 scored 0.25, Q4_K_M 0.125, 4 of 8 answers identical. A small test count shows large losses, not fine differences.
+
+## Discover and recommendations
+
+**Discover** searches every catalog at once and returns the same model card from each:
+
+| Source | What it covers |
+| --- | --- |
+| Hugging Face | GGUF repos (llama.cpp, Ollama `hf.co/...`) and safetensors repos (vLLM, Afterimage); gated repos use `HF_TOKEN` |
+| Ollama library | ollama.com's pages, parsed and cached, with a bundled snapshot when the site cannot be reached; exact headers come from Ollama's registry before a pull |
+| Strata | Strata's catalog plus your own additions |
+| llmfit | sizing and popularity data for thousands of Hugging Face models (the MIT-licensed llmfit database, refreshed weekly) |
+| Curated | LocalDeploy's short list per use case, with results measured here ([RECOMMENDED_MODELS.md](RECOMMENDED_MODELS.md)) |
+
+**The recommender** (`localdeploy recommend <use case>`, `GET /hub/recommend`) works in five steps:
+1. It reads this machine: GPU, VRAM, RAM, and the GPU's memory bandwidth.
+2. It gathers candidates: the curated list, the models on your disk, and widely used models from the Ollama library.
+3. It checks each candidate's best variant. Memory comes from the model file's header (read remotely before a download), placement follows llama.cpp's `--fit`, and speed is predicted from bandwidth or taken from a measurement made here.
+4. It ranks by quality, fit and speed. The `prefer` setting (`balanced`, `quality` or `speed`) shifts the balance.
+5. It returns the top picks, each with a reason in one sentence.
+
+**Get & run** (`localdeploy get`, `POST /hub/get-and-run`) takes a reference: an Ollama tag, `hf:<repo>/<file>.gguf`, `strata:<catalog id>`, or a Hugging Face repo for vLLM/Afterimage. Then it:
+1. downloads what is missing through the queue;
+2. creates the deployment and names it;
+3. starts it;
+4. runs the quick check;
+5. optionally makes the name a client's default.
+
+**Pick the best model for me** (`localdeploy pick <use case>`, `POST /hub/pick-best`) does this for the recommender's top pick and gives it the use-case name (`local/coder` for coding).
+
+**Downloads** (`localdeploy downloads`, `/hub/downloads`) run one at a time. They resume after a pause or a gateway restart and are verified against published checksums.
+
+## Measuring on this machine
+
+| Check | What it does |
+| --- | --- |
+| Quick check (`localdeploy check`, `POST /hub/quickcheck/{id}`) | About a minute. Speed is streamed on every engine: a warm-up, then generation speed and prompt reading on a unique 2K–8K token prompt. Quality is five graded questions, one per benchmark category. Embedding and rerank models get a throughput check. Results are stored and feed the recommender |
+| Compare (`POST /hub/compare`) | The same prompts on two or more names, one model at a time, graded or for side-by-side reading |
+| Tune (`POST /hub/deployments/{id}/tune`) | Measures optional llama.cpp settings and keeps only what is faster (and, for a group member, not larger) |
+| Quality check (`POST /hub/quality`) | A quant against its original weights (normally BF16 through Afterimage); a small test count shows large losses, not fine differences |
+
+## Reliability
+
+- **Crashes.** A server LocalDeploy started that dies is noticed, explained from its log (out of memory, unknown architecture, port taken, missing file, old driver, gated model), and restarted after 30 s, 2 min and 10 min. After three crashes in 30 minutes it is left stopped. Read a deployment's log with `GET /hub/deployments/{id}/logs`.
+- **Busy servers.** A self-managed server (Strata, Ollama) that is busy and misses a health check is waited for, not restarted.
+- **Your own servers.** OpenAI-compatible servers you run yourself are found on their usual ports (`GET /hub/external`: LM Studio, Docker Model Runner, TabbyAPI, KoboldCpp, Jan, llamafile) and can sit behind a name with the `external` engine (`settings.base_url`).
+
+## Clients and the API
+
+Connecting apps, including the Ollama-compatible API: [CLIENTS.md](CLIENTS.md). Every route: [API.md](API.md), generated from the code. State (runs, measurements, events, the download queue) is in `%LOCALAPPDATA%\LocalDeploy\hub.sqlite3`; downloads, engine builds and the catalog cache are in the same folder.
+
+## Known limits
+
+- **One GPU.** The scheduler assumes a single GPU.
+- **Approximate footprints.** VRAM per llama.cpp process is measured as the change in GPU memory around its start, because Windows does not report per-process GPU memory. A start where llama.cpp had to put part of the model in RAM is recorded separately.
+- **Ollama's context is server-wide** (`OLLAMA_CONTEXT_LENGTH`). Its OpenAI endpoint cannot set it per request.
+- **Ollama library browsing parses ollama.com's pages** (there is no official search API). A bundled snapshot answers when the site changes or cannot be reached.
+- **WSL builds of llama.cpp variants** (`settings.runtime: "wsl"`, for example ik_llama.cpp) compile CUDA kernels inside WSL. Keep the parallel jobs low (2–3) while a large model holds most of the RAM; with 6 jobs the WSL VM ran out of memory on this machine. The engine reads each build's own `--help`, so flags it lacks are left out and its spelling is used (ik_llama.cpp's `--fit` is a switch, and its MTP type is `mtp`).
+- **ik_llama.cpp is not faster here for models that fit on the GPU.** Qwen3.6 35B-A3B Q4_K_M on the RTX 5090 (2026-12-03): llama.cpp b12931 on Windows generated 460 tok/s with MTP and 288 without, and read prompts at 8,261–9,686 tok/s; ik_llama.cpp e7742f5 in WSL generated 206 tok/s and read prompts at 2,504 tok/s, and took 129 s to load the file through `/mnt/c` against 11 s. Its strength, MoE experts in RAM, was not tested.

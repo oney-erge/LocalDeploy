@@ -182,7 +182,7 @@ def test_chat_model_picker_distinguishes_checking_from_one_installed_model(live_
     try:
         page.goto(f"{live_server}/ui", wait_until="domcontentloaded")
         states = page.evaluate("""async () => {
-          const chat = await import('/ui/js/chat.js?v=20261120-ui35');
+          const chat = await import('/ui/js/chat.js?v=20261203-ui36');
           const select = document.querySelector('#chat-model');
           chat.updateModelContext({installedLoaded: false});
           const checking = {count: select.options.length, value: select.value, disabled: select.disabled};
@@ -209,7 +209,7 @@ def test_late_model_refresh_does_not_overwrite_a_newer_result(live_server, brows
         page.goto(f"{live_server}/ui", wait_until="domcontentloaded")
         sync_api.expect(page.locator("#chat-model")).to_have_value("demo")
         result = page.evaluate("""async ({kind, failure}) => {
-          const models = await import('/ui/js/models.js?v=20261120-ui35');
+          const models = await import('/ui/js/models.js?v=20261203-ui36');
           const paths = {runtime: '/system/status', installed: '/registry/installed', profiles: '/profiles'};
           const originalFetch = window.fetch;
           const originalPrompt = window.prompt;
@@ -298,7 +298,7 @@ def test_loading_model_ignores_older_status_and_preserves_chat_draft(live_server
         sync_api.expect(page.locator("#chat-model")).to_have_value("demo")
         sync_api.expect(page.locator("#chat-session-state")).to_contain_text("On disk")
         page.evaluate("""async () => {
-          const models = await import('/ui/js/models.js?v=20261120-ui35');
+          const models = await import('/ui/js/models.js?v=20261203-ui36');
           const originalFetch = window.fetch;
           let held = false;
           window.fetch = (url, options) => {
@@ -347,7 +347,7 @@ def test_chat_preserves_draft_while_runtime_status_is_unavailable(live_server, b
         })
         sync_api.expect(page.locator("#chat-attachments .chat-attach-chip")).to_have_count(1)
         page.evaluate("""async failure => {
-          const models = await import('/ui/js/models.js?v=20261120-ui35');
+          const models = await import('/ui/js/models.js?v=20261203-ui36');
           const originalFetch = window.fetch;
           window.fetch = (url, options) => {
             if (new URL(url, location.href).pathname === '/system/status') {
@@ -405,7 +405,7 @@ def test_chat_preserves_draft_while_inventory_is_unavailable(live_server, browse
         })
         sync_api.expect(page.locator("#chat-attachments .chat-attach-chip")).to_have_count(1)
         page.evaluate("""async failure => {
-          const models = await import('/ui/js/models.js?v=20261120-ui35');
+          const models = await import('/ui/js/models.js?v=20261203-ui36');
           const originalFetch = window.fetch;
           window.fetch = (url, options) => {
             if (new URL(url, location.href).pathname === '/registry/installed') {

@@ -268,7 +268,11 @@ def _estimate(
     Pure aside from the calibration store read (best-effort, never raises).
     """
     vision_overhead_gb = _VISION_OVERHEAD_GB if vision else 0.0
-    if size_bytes:
+    exact = _from_model_file(model_id, context, kv_quant)
+    if exact:
+        weights_gb, kv_cache_gb, note = exact
+        size_known = True
+    elif size_bytes:
         # Installed Ollama/GGUF size is a much better load-footprint anchor than
         # guessing from parameter count. Keep KV cache out of this load estimate;
         # long prompts can still need more memory, which the note makes explicit.
@@ -499,10 +503,40 @@ def quant_advisor(req: QuantAdviceRequest) -> Dict[str, Any]:
             "Some families also ship QAT tags that keep higher-quant quality at Q4 size."
         ),
     }
+def _from_model_file(model_id: Optional[str], context: int, kv_quant: Optional[str]) -> Optional[tuple]:
+    """(weights GB, KV cache GB, note) read from the model file itself when it is on this machine: an installed
+    Ollama model's GGUF blob or a GGUF path. The same numbers the hub's estimator uses."""
+    if not model_id:
+        return None
+    from pathlib import Path
+
+    from ..hub import gguf
+    from ..hub.engines.ollama import ollama_blobs
+    from ..hub.estimator import kv_bytes_per_token
+
+    path = Path(model_id) if str(model_id).lower().endswith(".gguf") else ollama_blobs(str(model_id)).get("model")
+    info = gguf.read_cached(path) if path and Path(path).exists() else None
+    if not info:
+        return None
+    kv_type = str(kv_quant or "f16")
+    kv_gb = kv_bytes_per_token(info, kv_type) * context / 1_000_000_000.0
+    note = (f"Exact: weights from the model file's tensor table, KV cache from its attention layout "
+            f"({info.get('attention_layers')} attention layers, {kv_type}).")
+    return info["tensor_bytes"] / 1_000_000_000.0, kv_gb, note
 
 
 @router.post("/system/fit-check")
 def fit_check(req: FitRequest) -> Dict[str, Any]:
+    if req.profile:
+        # Strata splits a model across GPU, RAM and SSD, so it has its own estimator (localdeploy.strata.fit).
+        from api_server import load_config
+
+        from ..strata import runtime as strata_runtime
+        from ..strata.profile import is_strata
+
+        profile = load_config().get("profiles", {}).get(req.profile)
+        if is_strata(profile):
+            return strata_runtime.estimate_profile(dict(profile, name=profile.get("name") or req.profile))
     resolved = _resolve_from_profile(req)
     if resolved.get("error"):
         return {"success": False, "verdict": "UNKNOWN", "message": resolved["error"]}

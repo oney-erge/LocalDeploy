@@ -1,0 +1,148 @@
+"""One click from a catalog entry to a model answering through a name.
+
+``get_and_run`` downloads what is missing (through the download queue), creates the deployment, maps a name to
+it, starts it, runs the quick check and, when asked, makes the name a client's default. It works the same for
+an Ollama tag, a Hugging Face GGUF, a Strata catalog entry and a safetensors repository (vLLM or Afterimage).
+"""
+from __future__ import annotations
+
+import re
+from typing import Any, Dict, Optional
+
+from . import config, downloads, library, paths, quickcheck, scheduler
+
+NAME_FOR_USE_CASE = {"coding": "local/coder", "chat": "local/chat", "vision": "local/vision", "long": "local/long",
+                     "fast": "local/fast", "embed": "local/embed", "rerank": "local/rerank"}
+KIND_FOR_USE_CASE = {"embed": "embed", "rerank": "rerank"}
+
+
+def slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:48]
+
+
+def _installed_ollama(tag: str) -> bool:
+    from .engines.ollama import manifest_for_tag
+
+    return manifest_for_tag(tag) is not None
+
+
+def plan(ref: str, engine: str, use_case: str = "chat") -> Dict[str, Any]:
+    """What get-and-run will do for a reference: the download (if any) and the deployment fields."""
+    kind = KIND_FOR_USE_CASE.get(use_case, "chat")
+    if ref.startswith("strata:"):
+        from ..strata import catalog as strata_catalog
+
+        entry = strata_catalog.find(entry_id=ref[len("strata:"):])
+        if not entry:
+            raise ValueError(f"No Strata catalog entry '{ref}'.")
+        return {"download": None, "strata_entry": entry, "deployment": None}
+    if ref.startswith("hf:"):
+        repo = "/".join(ref[3:].split("/")[:2])
+        path = "/".join(ref[3:].split("/")[2:])
+        local = paths.models_dir() / repo / path
+        download = None
+        if not local.exists():
+            from .browse import repo_files
+
+            listing = repo_files(repo)
+            quant = next((q for q in listing["quants"] if any(f["path"] == path for f in q["files"])), None)
+            if not quant:
+                raise ValueError(f"{path} is not a GGUF file in {repo}.")
+            projector = listing["projectors"][0] if kind == "chat" and listing.get("projectors") else None
+            download = {"kind": "hf", "ref": ref, "spec": {"repo": repo, "files": quant["files"], "projector": projector}}
+        return {"download": download, "deployment": {"engine": "llamacpp", "model": ref, "kind": kind}}
+    if engine in ("vllm", "afterimage"):
+        return {"download": {"kind": "hf-repo", "ref": ref, "spec": {}},
+                "deployment": {"engine": engine, "model": ref, "kind": kind}}
+    tag = ref[len("ollama:"):] if ref.startswith("ollama:") else ref
+    download = None if _installed_ollama(tag) else {"kind": "ollama", "ref": tag, "spec": {}}
+    if engine == "llamacpp":
+        return {"download": download, "deployment": {"engine": "llamacpp", "model": f"ollama:{tag}", "kind": kind}}
+    return {"download": download, "deployment": {"engine": "ollama", "model": tag, "kind": kind}}
+
+
+def _strata_profile(entry: Dict[str, Any]) -> str:
+    """The Strata profile for a catalog entry, created when missing."""
+    from ..strata.profile import build_profile
+
+    for name, profile in config.load_profiles().items():
+        block = profile.get("strata") or {}
+        if profile.get("backend") == "strata" and block.get("family") == entry.get("family") and block.get("model") == entry.get("model"):
+            return name
+    name, profile = build_profile(entry, None)
+
+    def mutate(_hub: Dict[str, Any], cfg: Dict[str, Any]) -> None:
+        cfg.setdefault("profiles", {})[name] = profile
+
+    config.save_hub(mutate)
+    return name
+
+
+def get_and_run(job: Any, ref: str, engine: str, use_case: str = "chat", name: Optional[str] = None,
+                context: Optional[int] = None, take_use_case_name: bool = False, client_default: Optional[str] = None,
+                check: bool = True) -> Dict[str, Any]:
+    steps = plan(ref, engine, use_case)
+    result: Dict[str, Any] = {"ref": ref, "engine": engine}
+    if steps.get("strata_entry"):
+        from ..strata import catalog as strata_catalog
+
+        entry = steps["strata_entry"]
+        dep_id = _strata_profile(entry)
+        state_files = strata_catalog.installed_state(entry.get("family"), entry.get("model"))
+        if not state_files.get("complete"):
+            job.update(phase="download", message=f"Downloading {entry.get('title')} through Strata")
+            item = downloads.enqueue("strata", ref, {"profile": dep_id})
+            downloads.wait(item["id"], job)
+    else:
+        if steps["download"]:
+            job.update(phase="download", message=f"Downloading {ref}")
+            item = downloads.enqueue(**steps["download"])
+            job.log(f"queued download {item['id']}")
+            downloads.wait(item["id"], job)
+        dep_id = slug(f"{steps['deployment']['engine']}-{ref.split('/')[-1].replace('.gguf', '')}")
+        existing = config.deployments(include_disabled_profiles=True).get(dep_id)
+        fields = {**steps["deployment"], "title": ref, "ttl_minutes": 30}
+        if context:
+            fields["context"] = int(context)
+        if not existing or existing.get("source") == "hub":
+            config.upsert_deployment(dep_id, {**(existing or {}), **fields} if existing else fields)
+    result["deployment"] = dep_id
+    names = config.names()
+    result["names"] = []
+    use_case_name = NAME_FOR_USE_CASE.get(use_case)
+    takes_use_case = bool(use_case_name and (take_use_case_name or use_case_name not in names))
+    # A name of its own unless the use-case name is all that was asked for (pick-best).
+    if name or not (take_use_case_name and takes_use_case):
+        chosen = name or f"local/{slug(ref.split('/')[-1].replace('.gguf', ''))}"
+        config.set_name(chosen, dep_id)
+        result["names"].append(chosen)
+    if takes_use_case:
+        config.set_name(use_case_name, dep_id)
+        result["names"].append(use_case_name)
+    library._CACHE["items"] = None  # noqa: SLF001
+    job.update(phase="start", message=f"Starting {dep_id}")
+    if not scheduler.is_running(dep_id):
+        scheduler.start(dep_id, job=job, reason="get and run")
+    if check:
+        job.update(phase="check", message="Quick check")
+        result["quickcheck"] = quickcheck.run(dep_id, job=job)
+    if client_default:
+        from . import clients
+
+        result["client"] = clients.configure(client_default, set_default=result["names"][-1])
+    job.update(phase="ready", message=f"{result['names'][-1]} is ready", percent=100.0)
+    return result
+
+
+def pick_best(job: Any, use_case: str, prefer: str = "balanced", client_default: Optional[str] = None) -> Dict[str, Any]:
+    from .recommender import recommend
+
+    picks = recommend(use_case, prefer=prefer, limit=1)["picks"]
+    if not picks:
+        raise RuntimeError(f"No model for '{use_case}' fits this machine.")
+    best = picks[0]
+    job.log(f"best pick: {best['variant']['ref']} on {best['engine']}: {best['reason']}")
+    result = get_and_run(job, best["variant"]["ref"], best["engine"], use_case, context=best["context"],
+                         take_use_case_name=True, client_default=client_default)
+    result["pick"] = best
+    return result

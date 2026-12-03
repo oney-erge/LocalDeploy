@@ -1,6 +1,6 @@
-# Terminal Usage
+# Terminal usage
 
-Use these commands to chat or compare models without the browser.
+Use these commands to find, run and check models, chat, or compare models without the browser.
 
 Start the server first if it is not already running:
 
@@ -9,6 +9,27 @@ Start the server first if it is not already running:
 ```
 
 On macOS or Linux, use `./run.sh --no-browser`.
+
+## Model commands
+
+`localdeploy <command>` talks to the running gateway (`localdeploy` with no command starts it). From a source checkout, run `.\scripts\ld.ps1 <command>` (Windows), `./scripts/ld <command>` (macOS/Linux), or `python -m localdeploy <command>`.
+
+| Command | What it does |
+| --- | --- |
+| `localdeploy recommend coding` | The best models for this machine for a use case (`coding`, `chat`, `vision`, `long`, `fast`, `embed`, `rerank`), with a reason for each |
+| `localdeploy pick coding [--client kilo]` | Download, deploy, name and check the best one in one go; optionally make it Kilo's default |
+| `localdeploy search qwen3 --source ollama` | Search Hugging Face, the Ollama library, Strata's catalog, llmfit's model list and the curated list |
+| `localdeploy get <ref> --engine llamacpp --use-case embed` | Get and run one model: an Ollama tag, `hf:<repo>/<file>.gguf`, `strata:<catalog id>`, or a Hugging Face repo for vLLM |
+| `localdeploy run local/coder "fix the failing test"` | Ask a name something (streamed); without a prompt, start it |
+| `localdeploy status` | What is running, with VRAM and RAM |
+| `localdeploy names` | Client-facing names and the deployments behind them |
+| `localdeploy stop local/coder` | Stop the deployment behind a name |
+| `localdeploy check local/fast` | One-minute speed and quality check |
+| `localdeploy library [--unused]` | Every model on disk, what uses it, and its size |
+| `localdeploy downloads` | The download queue |
+| `localdeploy doctor [--fix all]` | Configuration problems, and their fixes |
+
+`LOCALDEPLOY_URL` points these commands at another address; `API_TOKEN` (or the one in `.env`) is sent when set.
 
 ## Chat helper
 

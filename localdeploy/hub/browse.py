@@ -1,0 +1,107 @@
+"""Find models online (Hugging Face GGUF repos) with a fit badge per quant, and download them.
+
+Search and file listings use Hugging Face's public API. A precise fit check reads only the
+GGUF header of the chosen file over HTTP range requests. Downloads resume and are verified
+against the SHA-256 that Hugging Face publishes for each file. Nothing here runs when OFFLINE=true.
+"""
+from __future__ import annotations
+
+import re
+from typing import Any, Dict, List, Optional
+
+import requests
+
+from ..utils import offline_mode
+from . import download, estimator, gguf, paths
+
+HF = "https://huggingface.co"
+
+
+def _check_online() -> None:
+    if offline_mode():
+        raise RuntimeError("OFFLINE=true: online model search is switched off.")
+
+
+def search(query: str, limit: int = 20) -> List[Dict[str, Any]]:
+    _check_online()
+    resp = requests.get(f"{HF}/api/models", params={"search": query, "filter": "gguf", "sort": "downloads", "direction": -1,
+                                                     "limit": limit}, timeout=20)
+    resp.raise_for_status()
+    return [{"repo": m["id"], "downloads": m.get("downloads"), "likes": m.get("likes"), "updated": m.get("lastModified")}
+            for m in resp.json()]
+
+
+def repo_files(repo: str) -> Dict[str, Any]:
+    """GGUF files of a repo grouped into quants (split parts together), each with a size-based fit badge."""
+    _check_online()
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
+        raise ValueError("Repo must look like owner/name.")
+    resp = requests.get(f"{HF}/api/models/{repo}/tree/main", params={"recursive": "true"}, timeout=30)
+    resp.raise_for_status()
+    files = [f for f in resp.json() if f.get("type") == "file" and f["path"].lower().endswith(".gguf") and "imatrix" not in f["path"].lower()]
+    groups: Dict[str, Dict[str, Any]] = {}
+    projectors = []
+    for f in files:
+        entry = {"path": f["path"], "size": int((f.get("lfs") or {}).get("size") or f.get("size") or 0),
+                 "sha256": (f.get("lfs") or {}).get("oid")}
+        if "mmproj" in f["path"].lower():
+            projectors.append(entry)
+            continue
+        key = gguf.SPLIT_RE.sub("", f["path"])
+        group = groups.setdefault(key, {"name": key.rsplit("/", 1)[-1].replace(".gguf", ""), "files": [], "size": 0,
+                                        "quant": gguf.quant_from_name(f["path"])})
+        group["files"].append(entry)
+        group["size"] += entry["size"]
+    machine = estimator.budget()
+    vram = (machine.get("vram_total_mb") or 0) - machine["vram_reserve_mb"]
+    ram = (machine.get("ram_total_mb") or 0) - machine["ram_reserve_mb"]
+    out = []
+    for group in sorted(groups.values(), key=lambda g: g["size"]):
+        size_mb = group["size"] / 1048576
+        if vram and size_mb * 1.1 + 1024 <= vram:
+            badge = "fits"
+        elif vram and size_mb <= vram + ram:
+            badge = "hybrid"
+        else:
+            badge = "too big" if vram else "unknown"
+        group.update({"files": sorted(group["files"], key=lambda e: e["path"]), "fit": badge,
+                      "local": all((paths.models_dir() / repo / e["path"]).exists() for e in group["files"])})
+        out.append(group)
+    return {"repo": repo, "quants": out, "projectors": projectors}
+
+
+def inspect(repo: str, path: str, context: Optional[int] = None) -> Dict[str, Any]:
+    """Exact fit check from the remote file's header (only the header is read)."""
+    _check_online()
+    info = gguf.read_remote(f"{HF}/{repo}/resolve/main/{path}")
+    if info.get("split_count", 1) > 1:
+        listing = repo_files(repo)
+        total = next((g["size"] for g in listing["quants"] if any(e["path"] == path for e in g["files"])), None)
+        if total and info.get("tensor_bytes"):
+            scale = total / max(1, info.get("file_bytes") or total)
+            for key in ("tensor_bytes", "expert_bytes", "dense_bytes"):
+                info[key] = int(info[key] * scale)
+            info["layer_bytes"] = [int(b * scale) for b in info.get("layer_bytes") or []]
+    fit = estimator.estimate_remote(info, context)
+    return {"model": {k: info.get(k) for k in ("arch", "quant", "params_b", "context_length", "layers", "experts", "experts_used", "mtp_layers")},
+            "estimate": fit}
+
+
+def download_quant(job: Any, repo: str, files: List[Dict[str, Any]], projector: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Download one quant (all split parts, plus an optional vision projector) into LocalDeploy's model folder."""
+    _check_online()
+    wanted = list(files) + ([projector] if projector else [])
+    done = []
+    for i, entry in enumerate(wanted, 1):
+        if not entry.get("sha256"):
+            raise RuntimeError(f"{entry['path']} has no published SHA-256; refusing an unverified download.")
+        dest = paths.models_dir() / repo / entry["path"]
+        job.update(phase=f"file {i}/{len(wanted)}")
+        job.log(f"downloading {entry['path']} ({entry.get('size', 0) / 1e9:.2f} GB)")
+        download.fetch(f"{HF}/{repo}/resolve/main/{entry['path']}", dest, entry["sha256"], job=job, label=entry["path"])
+        done.append(str(dest))
+    from . import library
+
+    library._CACHE["items"] = None
+    main = paths.models_dir() / repo / files[0]["path"]
+    return {"files": done, "model_ref": f"hf:{repo}/{files[0]['path']}", "path": str(main)}

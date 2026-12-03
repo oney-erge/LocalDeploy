@@ -13,6 +13,14 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+env:
+  # The test suite runs against config.example.json and never reaches a model server.
+  CONFIG_PATH: config.example.json
+  DEFAULT_MODEL_PROFILE: gemma3_4b_ollama_safe
+  REQUIRE_GPU_ONLY: "false"
+  ENABLE_LLAMA_CPP: "false"
+  ENABLE_CORS: "false"
+
 jobs:
   windows-launcher:
     # run.bat starts Windows PowerShell 5.1, which treats native stderr as an error
@@ -104,14 +112,13 @@ jobs:
         if: matrix.python-version == '3.12'
         run: python -m playwright install --with-deps chromium
 
+      - name: Docs are generated from the code and name only what exists
+        run: |
+          python scripts/gen_docs.py --check
+          python scripts/check_docs.py
+
       - name: Run pytest
         run: pytest -q
-        env:
-          CONFIG_PATH: config.example.json
-          DEFAULT_MODEL_PROFILE: gemma3_4b_ollama_safe
-          REQUIRE_GPU_ONLY: "false"
-          ENABLE_LLAMA_CPP: "false"
-          ENABLE_CORS: "false"
 
       # Locks in the no-telemetry guarantee: every local action must stay on
       # loopback with OFFLINE=true, and the one internet-egress action must
@@ -148,7 +155,7 @@ jobs:
           from zipfile import ZipFile
 
           wheel = next(Path("dist").glob("*.whl"))
-          expected = {"app.js", "shared.js", "system.js", "models.js", "chat.js", "benchmark.js", "benchmark-views.js"}
+          expected = {"app.js", "shared.js", "system.js", "models.js", "chat.js", "benchmark.js", "benchmark-views.js", "hub.js", "strata.js"}
           with ZipFile(wheel) as archive:
               actual = {Path(name).name for name in archive.namelist() if "/web/js/" in name and name.endswith(".js")}
           assert actual == expected, f"wheel web modules: expected {expected}, got {actual}"
@@ -167,13 +174,13 @@ jobs:
       - name: Verify web assets ship in the wheel
         working-directory: ${{ runner.temp }}
         run: |
-          python -c "from localdeploy.utils import web_dir; p = web_dir(); expected = {'app.js', 'shared.js', 'system.js', 'models.js', 'chat.js', 'benchmark.js', 'benchmark-views.js'}; actual = {x.name for x in (p / 'js').glob('*.js')}; assert actual == expected, f'web modules missing: expected {expected}, got {actual}'; print('web assets at', p)"
+          python -c "from localdeploy.utils import web_dir; p = web_dir(); expected = {'app.js', 'shared.js', 'system.js', 'models.js', 'chat.js', 'benchmark.js', 'benchmark-views.js', 'hub.js', 'strata.js'}; actual = {x.name for x in (p / 'js').glob('*.js')}; assert actual == expected, f'web modules missing: expected {expected}, got {actual}'; print('web assets at', p)"
           python - <<'PY'
           from fastapi.testclient import TestClient
           from api_server import app
 
           client = TestClient(app)
-          modules = ("app", "shared", "system", "models", "chat", "benchmark", "benchmark-views")
+          modules = ("app", "shared", "system", "models", "chat", "benchmark", "benchmark-views", "hub", "strata")
           for module in modules:
               response = client.get(f"/ui/js/{module}.js")
               assert response.status_code == 200, (module, response.status_code)
@@ -228,3 +235,101 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       - run: uvx zizmor==1.31.1 --offline --min-severity medium --config .github/zizmor.yml .github/workflows
+
+  windows:
+    name: Pytest + start/stop (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: python -m pip install --upgrade pip && python -m pip install -e . --group dev
+
+      - name: Run pytest
+        run: pytest -q
+
+      # start.ps1 as a new user runs it: creates .venv, .env and config.json,
+      # starts the gateway in the background and waits for /health. -NoPrompt
+      # because nobody can answer its install questions here.
+      - name: Start with start.ps1, then stop
+        shell: pwsh
+        env:
+          CONFIG_PATH: config.json
+          DEFAULT_MODEL_PROFILE: ""
+        run: |
+          ./scripts/start.ps1 -NoPrompt -NoBrowser
+          Invoke-RestMethod http://127.0.0.1:8000/health | ConvertTo-Json -Depth 2
+          ./scripts/stop.ps1
+
+  clean-install-ubuntu:
+    name: Clean install, end to end (ubuntu:24.04, no GPU)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: ubuntu:24.04
+    env:
+      CONFIG_PATH: config.json
+      DEFAULT_MODEL_PROFILE: ""
+      GITHUB_TOKEN: ${{ github.token }}  # GitHub's API limits anonymous calls from shared runners
+
+    steps:
+      - name: Install the prerequisites the README lists
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3 python3-venv curl libgomp1 git
+
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # One step: a server started with & does not outlive its step in a container job.
+      - name: start.sh, install llama.cpp, Get & run a 135M model, chat (OpenAI + Ollama APIs)
+        run: |
+          NO_BROWSER=1 ./scripts/start.sh > start.log 2>&1 &
+          for i in $(seq 1 180); do curl -fsS http://127.0.0.1:8000/health >/dev/null 2>&1 && break; sleep 1; done
+          .venv/bin/python scripts/install_check.py
+
+      - name: Gateway log
+        if: always()
+        run: cat start.log || true
+
+  clean-install-macos:
+    name: Clean install, end to end (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      CONFIG_PATH: config.json
+      DEFAULT_MODEL_PROFILE: ""
+      GITHUB_TOKEN: ${{ github.token }}  # GitHub's API limits anonymous calls from shared runners
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: start.sh, install llama.cpp, Get & run a 135M model, chat (OpenAI + Ollama APIs)
+        run: |
+          NO_BROWSER=1 ./scripts/start.sh > start.log 2>&1 &
+          for i in $(seq 1 180); do curl -fsS http://127.0.0.1:8000/health >/dev/null 2>&1 && break; sleep 1; done
+          .venv/bin/python scripts/install_check.py
+
+      - name: Gateway log
+        if: always()
+        run: cat start.log || true

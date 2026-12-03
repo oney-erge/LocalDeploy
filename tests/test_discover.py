@@ -1,0 +1,148 @@
+"""Discover, the recommender, get-and-run planning, the download queue and the quick check (no network)."""
+from __future__ import annotations
+
+import pytest
+
+from localdeploy.hub import downloads, getrun, quickcheck, recommender
+from localdeploy.hub.catalog import USE_CASES, curated, ollama_library
+
+SEARCH_HTML = """
+<a href="/library/qwen3.8" class="group"> <h2 title="qwen3.8"><span>qwen3.8</span></h2>
+<span title="Updated December 2, 2026">3h</span>
+<span class="inline-flex bg-indigo-50 text-indigo-600">vision</span><span class="bg-indigo-50">tools</span>
+<p class="mt-1">Qwen3.8 delivers gains in coding &amp; agents.</p>
+<span title="8,006,314 downloads"><span>8M</span></span><span class="bg-[#ddf4ff] text-blue-600">27b</span> </a>
+<a href="/library/nomic-embed-text" class="group"><h2><span>nomic-embed-text</span></h2>
+<span class="bg-indigo-50">embedding</span><p>A high-performing open embedding model.</p>
+<span title="60,000,000 downloads"><span>60M</span></span></a>
+"""
+TAGS_HTML = """
+<a href="/library/qwen3:14b" class="md:hidden"><span>qwen3:14b</span><span> bdbd181c33f2 · 9.3GB · 40K context window · Text input · 1 year ago</span></a>
+<a href="/library/qwen3:0.6b" class="md:hidden"><span>qwen3:0.6b</span><span> 7df6b6e09427 · 523MB · 40K context window · Text, Image input</span></a>
+"""
+
+
+def test_ollama_pages_parse_into_cards_and_tags():
+    items = ollama_library.parse_search(SEARCH_HTML)
+    assert [i["name"] for i in items] == ["qwen3.8", "nomic-embed-text"]
+    first = items[0]
+    assert first["capabilities"] == ["vision", "tools"] and first["downloads"] == 8006314 and first["params_b"] == 27.0
+    assert first["description"].endswith("coding & agents.")
+    card = ollama_library._to_card(first)  # noqa: SLF001
+    assert "coding" in card["use_cases"] and "vision" in card["use_cases"]
+    assert ollama_library._to_card(items[1])["use_cases"] == ["embed"]  # noqa: SLF001
+    tags = {t["tag"]: t for t in ollama_library.parse_tags(TAGS_HTML, "qwen3")}
+    assert tags["qwen3:14b"]["size_bytes"] == 9_300_000_000 and tags["qwen3:14b"]["context"] == 40960
+    assert tags["qwen3:0.6b"]["size_bytes"] == 523_000_000 and "image" in tags["qwen3:0.6b"]["inputs"]
+
+
+def test_curated_list_is_well_formed():
+    engines = {"ollama", "llamacpp", "strata", "vllm", "afterimage"}
+    for entry in curated.entries():
+        assert set(entry["use_cases"]) <= set(USE_CASES), entry["id"]
+        assert entry["variants"] and all(v["engine"] in engines and v["ref"] for v in entry["variants"]), entry["id"]
+    for use_case in USE_CASES:
+        assert curated.for_use_case(use_case), f"nothing curated for {use_case}"
+
+
+def _machine(monkeypatch, vram_gb: int, ram_gb: int, gpu: str):
+    monkeypatch.setattr(recommender, "hardware", lambda: {
+        "gpu": gpu, "vram_mb": vram_gb * 1024, "ram_mb": ram_gb * 1024,
+        "bandwidth_gbs": recommender.GPU_BANDWIDTH.get(gpu.split()[-1].lower(), 400), "cpu_cores": 8, "wsl": False})
+    monkeypatch.setattr(recommender, "_installed_refs", lambda: {})
+
+
+def test_recommender_ranks_what_fits_this_machine(monkeypatch):
+    _machine(monkeypatch, 32, 64, "NVIDIA GeForce RTX 5090")
+    picks = recommender.recommend("coding", online=False)["picks"]
+    assert picks[0]["engine"] == "strata", "the strongest model runs on a 32 GB GPU with 64 GB of RAM"
+    assert all(p["reason"] for p in picks) and len(picks) == 3
+
+    _machine(monkeypatch, 8, 16, "NVIDIA GeForce RTX 4060")
+    picks = recommender.recommend("coding", online=False)["picks"]
+    refs = [p["variant"]["ref"] for p in picks]
+    assert "strata:qwen/IQ3_S" not in refs, "Strata needs 60 GB of RAM"
+    assert all(p["estimate"]["vram_mb"] <= 8 * 1024 for p in picks if p["estimate"]["placement"] == "gpu")
+
+
+def test_recommender_rejects_unknown_use_cases():
+    with pytest.raises(ValueError):
+        recommender.recommend("painting", online=False)
+
+
+def test_speed_prediction_respects_bandwidth_and_mtp():
+    info = {"tensor_bytes": 17 * 10**9, "expert_bytes": 0, "experts": 0, "experts_used": 0, "mtp_layers": 1}
+    hw = {"bandwidth_gbs": 1792}
+    gpu = {"placement": "gpu", "gpu_layer_share": 1.0}
+    plain = recommender.predict_tps(dict(info, mtp_layers=0), gpu, hw, "llamacpp")
+    assert 50 < plain < 90  # measured 78-81 tok/s for Qwen3.8 27B on an RTX 5090 without drafting
+    assert recommender.predict_tps(info, gpu, hw, "llamacpp") == pytest.approx(plain * recommender.MTP_SPEEDUP, rel=0.01)
+    hybrid = recommender.predict_tps(dict(info, mtp_layers=0), {"placement": "partial", "gpu_layer_share": 0.5}, hw, "llamacpp")
+    assert hybrid < plain / 3, "layers read from RAM are far slower"
+    assert recommender.predict_tps(info, {"placement": "partial", "gpu_layer_share": 0.5}, hw, "llamacpp") == hybrid, \
+        "MTP's gain was only measured with the whole model on the GPU"
+    cpu = recommender.predict_tps(info, {"placement": "cpu"}, {"bandwidth_gbs": 0}, "llamacpp")
+    assert cpu is not None and 1 < cpu < 4, "a 17 GB dense model on the CPU reads RAM at about 60 GB/s"
+
+
+def test_recommender_on_apple_silicon(monkeypatch):
+    from localdeploy.control import hardware as hw_module
+
+    monkeypatch.setattr(hw_module, "detect_hardware", lambda: {
+        "gpus": [{"name": "Apple M2 Pro GPU (Metal)", "vram_total_mb": None, "unified_memory": True}],
+        "system": {"ram_total_mb": 32768, "physical_cores": 10}})
+    hw = recommender.hardware()
+    assert hw["unified_memory"] and hw["bandwidth_gbs"] == 200 and hw["vram_mb"] == int(32768 * recommender.UNIFIED_GPU_SHARE)
+    monkeypatch.setattr(recommender, "_installed_refs", lambda: {})
+    picks = recommender.recommend("chat", online=False)["picks"]
+    assert picks and picks[0]["estimate"]["placement"] == "gpu"
+    assert "unified memory" in picks[0]["reason"]
+    for p in picks:
+        assert p["estimate"]["vram_mb"] + p["estimate"]["ram_mb"] <= 32768 - 6144, "both parts come out of RAM"
+
+
+def test_recommender_without_a_gpu(monkeypatch):
+    monkeypatch.setattr(recommender, "hardware", lambda: {
+        "gpu": None, "vram_mb": 0, "ram_mb": 48 * 1024, "bandwidth_gbs": 0, "cpu_cores": 16, "wsl": False})
+    monkeypatch.setattr(recommender, "_installed_refs", lambda: {})
+    picks = recommender.recommend("chat", online=False)["picks"]
+    assert picks, "a machine where nothing is fast enough still gets an answer"
+    assert all(p["estimate"]["placement"] == "cpu" and p["predicted_tps"] for p in picks)
+    speeds = [p["predicted_tps"] for p in picks]
+    assert speeds[0] >= max(speeds) / 2, "the top pick is not a model far slower than the others"
+    for p in picks:
+        if p["predicted_tps"] < recommender.MIN_TPS["chat"]:
+            assert "slower than" in p["reason"]
+    fast = recommender.recommend("fast", online=False)["picks"]
+    assert all("slower than" in p["reason"] for p in fast), "nothing reaches 30 tok/s on this CPU"
+    assert fast[0]["predicted_tps"] == max(p["predicted_tps"] for p in fast), "when too slow, speed decides"
+
+
+def test_get_and_run_plans_each_source(monkeypatch):
+    monkeypatch.setattr(getrun, "_installed_ollama", lambda tag: tag == "qwen3:8b")
+    assert getrun.plan("qwen3:8b", "ollama")["download"] is None
+    pulled = getrun.plan("qwen3:14b", "llamacpp")
+    assert pulled["download"] == {"kind": "ollama", "ref": "qwen3:14b", "spec": {}}
+    assert pulled["deployment"]["model"] == "ollama:qwen3:14b"
+    from localdeploy.hub import browse
+
+    monkeypatch.setattr(browse, "repo_files", lambda repo: {"quants": [{"files": [{"path": "m-Q4_K_M.gguf", "size": 1, "sha256": "x"}]}], "projectors": []})
+    hf = getrun.plan("hf:org/repo/m-Q4_K_M.gguf", "llamacpp", "embed")
+    assert hf["download"]["kind"] == "hf" and hf["deployment"] == {"engine": "llamacpp", "model": "hf:org/repo/m-Q4_K_M.gguf", "kind": "embed"}
+    assert getrun.plan("Qwen/Qwen3-0.6B", "vllm")["download"]["kind"] == "hf-repo"
+    assert getrun.plan("strata:qwen/IQ3_S", "strata")["strata_entry"]["model"] == "IQ3_S"
+
+
+def test_download_queue_deduplicates_and_pauses():
+    first = downloads.enqueue("ollama", "qwen3:0.6b")
+    again = downloads.enqueue("ollama", "qwen3:0.6b")
+    assert first["id"] == again["id"] and first["status"] == "queued"
+    assert downloads.pause(first["id"])["status"] == "paused"
+    assert downloads.resume(first["id"])["status"] == "queued"
+    assert downloads.cancel(first["id"])["status"] == "cancelled"
+    assert downloads.enqueue("ollama", "qwen3:0.6b")["id"] != first["id"], "a cancelled download can be queued again"
+
+
+def test_quick_check_samples_one_test_per_category():
+    tests = quickcheck._quality_tests()  # noqa: SLF001
+    assert len(tests) == 5 and len({t.category for t in tests}) == 5

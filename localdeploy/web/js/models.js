@@ -1,6 +1,6 @@
 "use strict";
 
-import { $, $$, busy, currentTheme, downloadFile, esc, fmtBytes, fmtDuration, fmtMb, formatExpires, getJSON, postJSON, postMaybeStream, simpleModal, skeletonHtml, startElapsed, toast, vramBarHtml } from "./shared.js?v=20261120-ui35";
+import { $, $$, busy, currentTheme, downloadFile, esc, fmtBytes, fmtDuration, fmtMb, formatExpires, getJSON, postJSON, postMaybeStream, simpleModal, skeletonHtml, startElapsed, toast, vramBarHtml } from "./shared.js?v=20261203-ui36";
 
 const state = {
   profiles: [], profileData: {}, profileModels: {}, defaultProfile: null,
@@ -200,6 +200,10 @@ function setConn(ok) {
 
 function installedStatusForProfile(profileName) {
   const p = state.profileData[profileName] || {};
+  if (p.backend === "strata") {
+    const label = window.strataStatusLabel || "Strata";
+    return { label: `Strata ${label}`, cls: label === "serving" ? "on" : "tight" };
+  }
   if ((p.backend || "ollama") === "llamacpp") {
     // GGUF file profiles: presence is reported by the server (model_file_exists).
     if (p.model_file_exists === false) return { label: "file missing", cls: "off" };
@@ -484,6 +488,8 @@ function showServeResult(res) {
   const ok = res && res.success;
   node.className = `result ${ok ? "ok" : "err"}`;
   node.textContent = (res && (res.message || res.error)) || (ok ? "Done." : "Failed.");
+  // Strata deploys are server-side jobs (loading a large model takes minutes): hand over to the Strata card.
+  if (res && res.backend === "strata" && res.job && typeof window.strataFollowJob === "function") window.strataFollowJob(res.job);
 }
 
 // Label the warm-up wait so loading a large model (slow on CPU) shows a live

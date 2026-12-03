@@ -59,12 +59,22 @@ Windows setup script. Desktop builds are experimental and unsigned; see
 
 ## What it helps with
 
-- Find models from Ollama, Hugging Face, ModelScope GGUF repositories, local
-  GGUF files, or direct URLs.
+- Recommend models for your hardware and a use case (coding agent, chat, vision,
+  long documents, a fast helper, embeddings or rerank), then get and run one in
+  one click: download, deploy on the right engine, give it a name such as
+  `local/coder`, start it, and run a one-minute speed and quality check.
+- Find models from Ollama, Hugging Face, ModelScope GGUF repositories, the
+  Strata catalog, local GGUF files, or direct URLs.
 - Estimate model fit before download, including likely CPU offload, and compare
   quantizations with the quant advisor.
-- Pull, deploy, switch, unload, and remove local models. A llama.cpp chat model
-  can be started, switched, and stopped by LocalDeploy itself.
+- Pull, deploy, switch, unload, and remove local models, and run several side by
+  side: a scheduler fits them into VRAM and RAM, unloads idle ones and restarts a
+  crashed server. Engines: Ollama, llama.cpp (installed for you), [Strata](docs/STRATA.md)
+  for very large mixture-of-experts models, vLLM and Afterimage in WSL2, and
+  OpenAI-compatible servers you run yourself (LM Studio, Docker Model Runner, ...).
+- Keep track of every model on disk (Ollama, Strata, the Hugging Face cache, GGUF
+  folders, WSL): what uses each one, which files are the same, and what deleting
+  it frees.
 - Chat with text, images, and documents, then compare installed models on the
   built-in or your own question sets using measured latency, throughput, memory,
   and accuracy results.
@@ -79,13 +89,16 @@ Once a model is running, your tools can reach it in several ways:
 | Way in | What it is for |
 |---|---|
 | Web UI at `/ui` | Check hardware, find, pull, and deploy models, chat, benchmark and compare, monitor |
-| OpenAI-compatible API: `/v1/chat/completions`, `/v1/responses`, `/v1/embeddings`, `/v1/models` | Any app or SDK that speaks the OpenAI API, with streaming, JSON-schema output, and tool calls returned to your app |
+| OpenAI-compatible API: `/v1/chat/completions`, `/v1/responses`, `/v1/embeddings`, `/v1/rerank`, `/v1/models` | Any app or SDK that speaks the OpenAI API, with streaming, JSON-schema output, and tool calls returned to your app |
+| Names: `local/coder`, `local/fast`, `local/embed`, ... | Apps ask for a name; the model behind it can change without touching them, and it is loaded on the first request ([Model hub](docs/HUB.md)) |
+| Anthropic Messages API: `/v1/messages` | Claude Code and other Anthropic-API clients, through `scripts/claude-local.ps1` |
+| Ollama-compatible API: `/api/chat`, `/api/generate`, `/api/embed`, `/api/tags`, `/api/ps` | Apps that only speak Ollama reach every engine through LocalDeploy |
 | Native API: `/chat`, `/vision`, `/estimate`, `/benchmark` | Requests by profile, with per-request context limits, safe mode, image input, and a safety estimate before you send |
 | Control API: about 50 endpoints | Script what the UI does: hardware and fit checks, recommendations, search, pull, serve, switch, free the GPU, benchmark, compare, export. The interactive reference is at `/docs` |
 | Decision API: `/v1/systemone` | Small classifiers that answer typed questions about a piece of text with a probability for every option |
-| Client setups | Ready configuration for Open WebUI, AnythingLLM, Continue, Cline, curl, Python, JavaScript, and Docker Compose, generated from a running model |
+| Client setups | One click adds the names to Kilo Code, OpenCode and Continue ([Clients](docs/CLIENTS.md)); ready configuration for AnythingLLM, Cline, curl, Python, JavaScript, and Docker Compose, generated from a running model |
 | Deployment manifests | Record the model digest, quantization, runtime settings, hardware, and measurements, then recreate the deployment elsewhere |
-| Terminal | `scripts/chat.ps1` for chat and `compare_models.py` for side-by-side runs; see [CLI](docs/CLI.md) |
+| Terminal | `localdeploy recommend coding`, `localdeploy pick coding`, `localdeploy run local/coder "hi"`, `localdeploy status`; `scripts/chat.ps1` for chat and `compare_models.py` for side-by-side runs; see [CLI](docs/CLI.md) |
 
 [API options](docs/API_OPTIONS.md) has request examples for the native,
 OpenAI-compatible, and decision APIs. The control API is described at `/docs`.
@@ -104,7 +117,7 @@ shows how to enable one.
 
 - If you already know which model you want and only need terminal chat, Ollama
   may be enough.
-- If you use a front end such as Open WebUI, Continue, or Cline, LocalDeploy is
+- If you use a coding agent or a front end such as Kilo Code, Continue, or Cline, LocalDeploy is
   the layer underneath: it helps choose and run the model and generates those
   tools' connection settings.
 - If you are choosing between models for a particular machine, it runs the
@@ -123,8 +136,10 @@ is an optional shared token, not full authentication. Keep the service on
 localhost; it has no TLS, user isolation, or rate limiting. Tool calls are
 returned to clients and are never executed by LocalDeploy.
 
-Model search and the UI's release check can contact external services.
-Set `OFFLINE=true` to disable those requests. Separately installed runtimes
+Model search, the UI's release check and the downloads you ask for (models, the
+llama.cpp build from GitHub releases, the Strata installer, vLLM in WSL) contact
+external services. Set `OFFLINE=true` to limit search to cached data and block
+those requests. Separately installed runtimes
 have their own network settings; see [Security](SECURITY.md).
 
 ## Documentation
@@ -135,7 +150,13 @@ have their own network settings; see [Security](SECURITY.md).
 | [UI guide](docs/UI.md) | Choosing, deploying, chatting with, and benchmarking models |
 | [API options](docs/API_OPTIONS.md) | Native, OpenAI-compatible, and decision APIs, with request examples |
 | [CLI](docs/CLI.md) | Commands and automation |
-| [Models](docs/MODELS.md) | Runtimes, model discovery, and fit estimates |
+| [Model hub](docs/HUB.md) | Names, deployments, groups, the library, Discover, the recommender and Get & run |
+| [Clients](docs/CLIENTS.md) | Connecting coding agents and apps |
+| [Strata](docs/STRATA.md) | Very large models split across GPU, RAM and SSD |
+| [Models](docs/MODELS.md) | Benchmark runs, reference profiles, and decision models |
+| [Recommended models](docs/RECOMMENDED_MODELS.md) | The curated list the recommender starts from |
+| [API reference](docs/API.md) | Every route (generated from the code) |
+| [Architecture](docs/ARCHITECTURE.md) | How it fits together |
 | [Screenshots](docs/SCREENSHOTS.md) | The complete UI tour |
 | [Packaging](docs/PACKAGING.md) | Experimental desktop builds and signing limitations |
 | [Contributing](CONTRIBUTING.md) | Development setup and verification |

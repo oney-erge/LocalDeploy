@@ -105,12 +105,14 @@ if ! "$PYTHON" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)
   exit 1
 fi
 
-if [ ! -d .venv ]; then
+if [ ! -x .venv/bin/python ]; then
   echo "[start] creating virtualenv (.venv) ..."
-  "$PYTHON" -m venv .venv || {
+  rm -rf .venv  # a half-created venv (no bin/python) from an interrupted first run
+  if ! "$PYTHON" -m venv .venv; then
+    rm -rf .venv
     echo "ERROR: could not create a virtualenv. On Debian/Ubuntu: sudo apt install python3-venv" >&2
     exit 1
-  }
+  fi
 fi
 # shellcheck disable=SC1091
 . .venv/bin/activate
@@ -128,9 +130,25 @@ if [ "$(cat .venv/requirements.sha256 2>/dev/null)" != "$REQ_HASH" ]; then
   echo "$REQ_HASH" > .venv/requirements.sha256
 fi
 
-# Seed local environment defaults if absent. The live config starts empty and
-# is created when the first model profile is saved.
+# Seed local config if absent. config.json starts empty, as on Windows
+# (start.ps1): profiles and deployments are created from what you install,
+# not copied from config.example.json's sample models.
 [ -f .env ] || { [ -f .env.example ] && cp .env.example .env; } || true
+if [ ! -f config.json ]; then
+  cat > config.json <<'JSON'
+{
+  "version": 1,
+  "default_profile": null,
+  "global_defaults": {
+    "safe_mode": true,
+    "stream": false,
+    "require_gpu_only": false
+  },
+  "profiles": {}
+}
+JSON
+  echo "[start] created config.json (empty: profiles are created as you install models)"
+fi
 
 # Match the Python server's dotenv behavior without sourcing .env as shell code.
 # Explicit shell values still win over the file, just as they do in start.ps1.

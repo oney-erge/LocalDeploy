@@ -1,0 +1,211 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "localdeploy/local/coder",
+  "enabled_providers": [
+    "ollama",
+    "strata",
+    "localdeploy"
+  ],
+  "provider": {
+    "ollama": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Ollama (local only)",
+      "options": {
+        "baseURL": "http://127.0.0.1:11434/v1"
+      },
+      "models": {
+        "qwen3.8:27b-ud-q5-k-m": {
+          "name": "Qwen3.8 27B Unsloth UD-Q5_K_M",
+          "limit": {
+            "context": 65536,
+            "output": 8192
+          }
+        },
+        "qwen3.8:27b": {
+          "name": "Qwen3.8 27B Q4_K_M (fallback)",
+          "limit": {
+            "context": 65536,
+            "output": 8192
+          }
+        },
+        "qwen3.6:35b": {
+          "name": "Qwen3.6 35B-A3B Q4_K_M",
+          "limit": {
+            "context": 65536,
+            "output": 8192
+          }
+        }
+      }
+    },
+    "strata": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Strata (local)",
+      "options": {
+        "baseURL": "http://127.0.0.1:8080/v1",
+        "timeout": false,
+        "headerTimeout": false,
+        "chunkTimeout": 1800000
+      },
+      "models": {
+        "qwen38-flash-next-iq3_s-128k": {
+          "name": "Qwen3.8-Flash-Next IQ3_S (Strata, 128K)",
+          "tool_call": true,
+          "reasoning": true,
+          "attachment": true,
+          "temperature": true,
+          "limit": {
+            "context": 131072,
+            "input": 98304,
+            "output": 32768
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          }
+        }
+      }
+    },
+    "localdeploy": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "LocalDeploy",
+      "options": {
+        "baseURL": "http://127.0.0.1:8000/v1",
+        "timeout": false,
+        "headerTimeout": false,
+        "chunkTimeout": 1800000
+      },
+      "models": {
+        "local/chat": {
+          "name": "local/chat → qwen3.5:9b (ollama, 64K)",
+          "tool_call": true,
+          "reasoning": true,
+          "attachment": true,
+          "temperature": true,
+          "limit": {
+            "context": 65536,
+            "input": 49152,
+            "output": 16384
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          }
+        },
+        "local/coder": {
+          "name": "local/coder → Qwen3.8-Flash-Next IQ3_S served by Strata (128k context, int8 KV). (strata, 128K)",
+          "tool_call": true,
+          "reasoning": true,
+          "attachment": true,
+          "temperature": true,
+          "limit": {
+            "context": 131072,
+            "input": 98304,
+            "output": 32768
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          }
+        },
+        "local/coder-shared": {
+          "name": "local/coder-shared → qwen3.8:27b on llama.cpp (llamacpp, 64K)",
+          "tool_call": true,
+          "reasoning": true,
+          "attachment": true,
+          "temperature": true,
+          "limit": {
+            "context": 65536,
+            "input": 49152,
+            "output": 16384
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          }
+        },
+        "local/exact": {
+          "name": "local/exact → Qwen3-0.6B BF16 (Afterimage) (afterimage, 4K)",
+          "tool_call": true,
+          "reasoning": false,
+          "attachment": false,
+          "temperature": true,
+          "limit": {
+            "context": 4096,
+            "input": 2048,
+            "output": 4096
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          }
+        },
+        "local/fast": {
+          "name": "local/fast → qwen3.5:9b (ollama, 64K)",
+          "tool_call": true,
+          "reasoning": true,
+          "attachment": true,
+          "temperature": true,
+          "limit": {
+            "context": 65536,
+            "input": 49152,
+            "output": 16384
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          }
+        },
+        "local/vision": {
+          "name": "local/vision → qwen3-vl:8b-instruct (ollama, 64K)",
+          "tool_call": true,
+          "reasoning": true,
+          "attachment": true,
+          "temperature": true,
+          "limit": {
+            "context": 65536,
+            "input": 49152,
+            "output": 16384
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

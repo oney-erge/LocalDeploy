@@ -1,0 +1,171 @@
+"""Serves hub names over the OpenAI and Anthropic APIs by forwarding requests unchanged.
+
+Every engine speaks the OpenAI protocol, so one pass-through covers chat (streaming, tools,
+reasoning), embeddings and rerank. The deployment is loaded on the first request for its name.
+LocalDeploy's guardrails still apply: prompt-size limit, output clamp, API token, loopback only.
+"""
+from __future__ import annotations
+
+import json
+from typing import Any, Dict, Iterator, Optional
+
+import requests
+from fastapi.responses import JSONResponse, Response, StreamingResponse
+
+from ..utils import is_loopback_url
+from . import config, scheduler, state
+from .engines import EngineError, get as get_engine
+
+
+def _text_size(value: Any) -> int:
+    """Characters in a request body that count toward the prompt limit (images are limited separately)."""
+    if isinstance(value, str):
+        return len(value)
+    if isinstance(value, dict):
+        # "type" can also be a JSON-schema value (a dict or list) inside tool definitions.
+        if isinstance(value.get("type"), str) and value["type"] in {"image_url", "image", "input_image"}:
+            return 0
+        return sum(_text_size(v) for v in value.values())
+    if isinstance(value, list):
+        return sum(_text_size(v) for v in value)
+    return 0
+
+
+def _relay(upstream: requests.Response, stream: bool, extra_headers: Optional[Dict[str, str]] = None) -> Response:
+    """Pass an engine's answer through unchanged: server-sent events as they arrive, or the body as it is."""
+    headers = dict(extra_headers or {})
+    content_type = upstream.headers.get("content-type", "application/json")
+    if stream and upstream.ok:
+        def chunks() -> Iterator[bytes]:
+            try:
+                for chunk in upstream.iter_content(chunk_size=None):
+                    if chunk:
+                        yield chunk
+            except requests.RequestException as exc:  # a dropped engine ends the stream cleanly, not with a 500
+                error = {"error": {"message": f"The model server's connection was lost mid-response: {exc}", "type": "localdeploy_error"}}
+                yield f"data: {json.dumps(error)}\n\ndata: [DONE]\n\n".encode()
+            finally:
+                upstream.close()
+
+        headers.update({"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+        return StreamingResponse(chunks(), status_code=upstream.status_code, media_type="text/event-stream", headers=headers)
+    try:
+        payload = upstream.content
+    finally:
+        upstream.close()
+    return Response(content=payload, status_code=upstream.status_code, media_type=content_type.split(";")[0], headers=headers)
+
+
+def profile_target(model: Optional[str]) -> Optional[str]:
+    """The profile-backed deployment that serves ``model`` when its engine speaks the API natively (Strata).
+    Ollama and llama.cpp profiles keep LocalDeploy's own request path, which sets per-profile context and options."""
+    if not isinstance(model, str) or not model:
+        return None
+    from api_server import load_config, profile_for_openai_model
+
+    name, _override = profile_for_openai_model(load_config(), model)
+    profile = (load_config().get("profiles") or {}).get(name)
+    return name if profile and str(profile.get("backend", "")).lower() == "strata" else None
+
+_LOCAL_ONLY = {"profile", "context_limit", "safe_mode", "allow_clamp", "timeout_seconds", "repeat_penalty"}
+_PATHS = {"chat": "/v1/chat/completions", "messages": "/v1/messages", "embeddings": "/v1/embeddings", "rerank": "/v1/rerank"}
+_KIND_FOR = {"chat": "chat", "messages": "chat", "embeddings": "embed", "rerank": "rerank"}
+
+
+def _error(status: int, message: str, anthropic: bool = False, code: str = "localdeploy_error") -> JSONResponse:
+    if anthropic:
+        return JSONResponse(status_code=status, content={"type": "error", "error": {"type": "api_error" if status >= 500 else "invalid_request_error", "message": message}})
+    return JSONResponse(status_code=status, content={"error": {"message": message, "type": "localdeploy_error", "param": None, "code": code}})
+
+
+def target(model: Optional[str]) -> Optional[str]:
+    """The deployment that serves ``model`` when it is a hub name or hub deployment id."""
+    return config.resolve(model) if isinstance(model, str) else None
+
+
+def forward(dep_id: str, api: str, body: Dict[str, Any]) -> Response:
+    from api_server import get_global_limits
+
+    anthropic = api == "messages"
+    try:
+        dep = config.get_deployment(dep_id)
+    except EngineError as exc:
+        return _error(404, str(exc), anthropic)
+    engine = get_engine(dep["engine"])
+    want_kind = _KIND_FOR[api]
+    if dep.get("kind", "chat") != want_kind:
+        return _error(400, f"'{body.get('model')}' is a {dep.get('kind', 'chat')} model; this endpoint needs a {want_kind} model.", anthropic)
+    if anthropic and not engine.supports_anthropic:
+        return _error(501, f"{engine.title} has no Anthropic Messages API; use /v1/chat/completions for '{body.get('model')}'.", anthropic)
+    if dep.get("enabled") is False:
+        return _error(404, f"Profile '{dep_id}' is disabled in config.json.", anthropic)
+    if dep["engine"] == "strata":
+        from ..utils import enable_strata
+
+        if not enable_strata():
+            return _error(404, "The Strata backend is disabled. Set ENABLE_STRATA=true.", anthropic)
+    limits = dict(get_global_limits())
+    profile = dep.get("profile") or {}
+    # A profile's own limits apply on top of the global ones.
+    for key in ("max_prompt_chars", "max_output_tokens"):
+        if profile.get(key):
+            limits[key] = min(int(profile[key]), int(limits[key]))
+    if api in ("chat", "messages"):
+        size = _text_size(body.get("messages")) + _text_size(body.get("system")) + _text_size(body.get("tools"))
+        if size > int(limits["max_prompt_chars"]):
+            return _error(400, f"Prompt is too large: {size} characters exceeds configured limit {limits['max_prompt_chars']}.", anthropic)
+    try:
+        run = scheduler.ensure_ready(dep_id, reason=f"request for {body.get('model')}")
+    except scheduler.NoRoom as exc:
+        return _error(503, f"Cannot load '{body.get('model')}': {exc}", anthropic, "no_room")
+    except EngineError as exc:
+        return _error(503, f"Cannot load '{body.get('model')}': {exc}", anthropic, "load_failed")
+    base = engine.base_url(dep, run).rstrip("/")
+    if not is_loopback_url(base):
+        return _error(400, f"Refusing non-local engine URL {base}.", anthropic)
+    upstream_body = {k: v for k, v in body.items() if k not in _LOCAL_ONLY}
+    requested = upstream_body.get("model")
+    upstream_body["model"] = engine.upstream_model(dep, run)
+    defaults = dict(dep.get("request_defaults") or {})
+    if dep["engine"] == "strata" and profile and api == "chat":
+        from ..backends.strata import reasoning_fields
+
+        defaults = {**reasoning_fields(profile), **defaults}
+    for key, value in defaults.items():
+        upstream_body.setdefault(key, value)  # a client's own choice always wins
+    clamped = None
+    cap = int(limits["max_output_tokens"])
+    for key in ("max_tokens", "max_completion_tokens"):
+        if isinstance(upstream_body.get(key), int) and upstream_body[key] > cap:
+            upstream_body[key] = clamped = cap
+    stream = bool(upstream_body.get("stream"))
+    headers = dict(engine.request_headers(dep))
+    if anthropic:
+        headers.setdefault("anthropic-version", "2023-06-01")
+    state.touch(dep_id)
+    try:
+        upstream = requests.post(f"{base}{_PATHS[api]}", json=upstream_body, headers=headers, stream=stream,
+                                 timeout=(5, int(dep.get("timeout_seconds") or 7200)), allow_redirects=False)
+    except requests.ConnectionError:
+        return _error(503, f"{engine.title} is not answering at {base} for '{requested}'.", anthropic, "engine_down")
+    except requests.Timeout:
+        return _error(504, f"{engine.title} did not answer in time.", anthropic, "engine_timeout")
+    extra = {"X-LocalDeploy-Deployment": dep_id, "X-LocalDeploy-Backend": dep["engine"]}
+    if clamped:
+        extra["X-LocalDeploy-Max-Tokens-Clamped"] = str(clamped)
+    response = _relay(upstream, stream, extra)
+    state.touch(dep_id)
+    return response
+
+
+def models_list() -> list:
+    """Hub names and hub deployments for /v1/models."""
+    out = []
+    running = {r["dep_id"] for r in scheduler.residents(max_age=10)}
+    deps = config.deployments()
+    for name, dep_id in sorted(config.names().items()):
+        dep = deps.get(dep_id) or {}
+        out.append({"id": name, "object": "model", "created": 0, "owned_by": "localdeploy",
+                    "localdeploy": {"deployment": dep_id, "engine": dep.get("engine"), "kind": dep.get("kind", "chat"),
+                                    "model": dep.get("model"), "loaded": dep_id in running, "context": dep.get("context")}})
+    return out

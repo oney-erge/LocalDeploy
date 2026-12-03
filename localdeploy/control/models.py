@@ -35,6 +35,9 @@ from pydantic import BaseModel
 
 from ..backends import llamacpp_managed
 from ..backends.llamacpp import llama_health
+from ..strata import cli as strata_cli
+from ..strata import runtime as strata_runtime
+from ..strata.profile import is_strata
 from ..utils import BackendCallError, app_home, env_float, offline_mode, require_gpu_only
 from . import _ollama, calibration, monitor
 from ._config import ensure_profile_for_model
@@ -260,10 +263,19 @@ def system_status() -> Dict[str, Any]:
             "Ollama reports this model is loaded/warm. It does not expose per-request activity here."
         )
     hardware = detect_hardware()
+    served = [m.get("name") for m in running]
+    strata_info = None
+    if strata_cli.find_strata() is not None:
+        from ..strata import monitor as strata_monitor
+
+        strata_info = strata_monitor.snapshot(_default_strata_profile())
+        if strata_info.get("ready") and strata_info.get("served_model"):
+            served.append(strata_info["served_model"])
     return {
         "success": True,
         "ollama": {"reachable": run_error is None, "running": running, "error": run_error},
-        "served_models": [m.get("name") for m in running],
+        "strata": strata_info,
+        "served_models": served,
         "managed_llamacpp": llamacpp_managed.status(),
         "hardware": {
             "gpu_available": hardware["gpu_available"],
@@ -474,10 +486,15 @@ def models_pull(req: PullRequest):
         backend, model_id, _ = _resolve_target(req.profile, req.model, "ollama")
     except ValueError as exc:
         return {"success": False, "error": str(exc)}
+    if backend == "strata":
+        return {
+            "success": False,
+            "error": "Strata models are downloaded with POST /strata/download (or the Strata card in the UI), not /models/pull.",
+        }
     if backend != "ollama":
         return {
             "success": False,
-            "error": "Pull is only supported for Ollama. llama.cpp uses local GGUF files.",
+            "error": "Pull is only supported for Ollama and Strata. llama.cpp uses local GGUF files.",
         }
     if require_gpu_only():
         return {"success": False, "error": "GPU-only mode is enabled; refusing Ollama pull."}
@@ -569,6 +586,7 @@ class SwitchRequest(BaseModel):
     to_model: Optional[str] = None
     to_profile: Optional[str] = None
     from_model: Optional[str] = None
+    from_profile: Optional[str] = None
     keep_alive: str = "60m"
     device: Optional[str] = None
     num_gpu: Optional[int] = None
@@ -688,8 +706,50 @@ def _llamacpp_status_message() -> Dict[str, Any]:
     return {
         "success": False,
         "backend": "llamacpp",
-        "message": "Start the llama.cpp server first (scripts/start_llamacpp.ps1). LocalDeploy does not spawn it automatically.",
+        "message": (
+            "Start your llama.cpp server first, or set \"managed\": true on the profile so LocalDeploy "
+            "starts, switches and stops it itself."
+        ),
     }
+
+
+def _strata_profile(profile: Optional[str]) -> Optional[Dict[str, Any]]:
+    if not profile:
+        return None
+    from api_server import load_config
+
+    prof = load_config().get("profiles", {}).get(profile)
+    return dict(prof, name=prof.get("name") or profile) if is_strata(prof) else None
+
+
+def _serve_strata(profile: str) -> Dict[str, Any]:
+    """Start a Strata deploy job. Loading a large MoE takes minutes, so the answer carries a job to poll."""
+    from . import strata as strata_routes
+
+    started = strata_routes.strata_deploy(strata_routes.DeployRequest(profile=profile))
+    if not started.get("success"):
+        return {"success": False, "backend": "strata", "error": started.get("error"), "job": started.get("job")}
+    return {
+        "success": True, "backend": "strata", "profile": profile, "job": started["job"],
+        "message": f"Deploying '{profile}' with Strata. Large models take several minutes to load; follow job {started['job']['id']}.",
+    }
+
+
+def _stop_strata(profile: Optional[str] = None) -> Dict[str, Any]:
+    result = strata_runtime.stop(None, _strata_profile(profile))
+    result["backend"] = "strata"
+    return result
+
+
+def _default_strata_profile() -> Optional[Dict[str, Any]]:
+    from api_server import load_config
+
+    profiles = {n: p for n, p in load_config().get("profiles", {}).items() if is_strata(p) and p.get("enabled", True)}
+    return next(iter(profiles.values()), None)
+
+
+def _strata_running() -> bool:
+    return bool(strata_cli.find_strata()) and bool(strata_cli.running_launches())
 
 
 @router.post("/models/serve")
@@ -698,8 +758,14 @@ def models_serve(req: ServeRequest) -> Dict[str, Any]:
         backend, model_id, profile = _resolve_target(req.profile, req.model, "ollama")
     except ValueError as exc:
         return {"success": False, "error": str(exc)}
+    if backend == "strata":
+        return _serve_strata(req.profile)
     if backend == "ollama":
-        return _serve_ollama(model_id, req.keep_alive, _resolve_num_gpu(req.device, req.num_gpu))
+        result = _serve_ollama(model_id, req.keep_alive, _resolve_num_gpu(req.device, req.num_gpu))
+        if result.get("success") and _strata_running():
+            result["warning"] = (result.get("warning", "") + " Strata is also serving a large model and holds most GPU memory; "
+                                 "Ollama may run this on the CPU. Use Replace served model to switch cleanly.").strip()
+        return result
     if req.profile and llamacpp_managed.is_managed(profile):
         try:
             url = llamacpp_managed.ensure(req.profile, profile)
@@ -715,6 +781,8 @@ def models_stop(req: StopRequest) -> Dict[str, Any]:
         backend, model_id, profile = _resolve_target(req.profile, req.model, "ollama")
     except ValueError as exc:
         return {"success": False, "error": str(exc)}
+    if backend == "strata":
+        return _stop_strata(req.profile)
     if backend != "ollama":
         if req.profile and llamacpp_managed.is_managed(profile):
             try:
@@ -783,6 +851,12 @@ def models_delete(req: DeleteRequest) -> Dict[str, Any]:
         backend, model_id, _ = _resolve_target(req.profile, req.model, "ollama")
     except ValueError as exc:
         return {"success": False, "error": str(exc)}
+    if backend == "strata":
+        return {
+            "success": False,
+            "backend": "strata",
+            "message": "Remove Strata model files with `strata models remove` or by deleting the model folder in Strata's data directory.",
+        }
     if backend != "ollama":
         return {
             "success": False,
@@ -802,24 +876,31 @@ def models_delete(req: DeleteRequest) -> Dict[str, Any]:
 
 @router.post("/models/free")
 def models_free() -> Dict[str, Any]:
-    """Unload all loaded models from memory/VRAM (the 'free memory' reset): Ollama's, and the llama.cpp server LocalDeploy manages.
+    """Unload every model LocalDeploy has loaded (the 'free memory' reset): Ollama's, Strata, and the servers it started.
 
-    A person freeing the GPU for something else (a game) means every model LocalDeploy has loaded. The llama.cpp server was left running
-    because only Ollama models were unloaded here; it starts again on the next request that needs it. When Ollama cannot be reached but a
-    llama.cpp server was stopped, memory was freed and that is a success.
+    A person freeing the GPU for something else (a game) means every model LocalDeploy has loaded: Ollama models, a
+    Strata deploy, and the llama.cpp, vLLM and Afterimage servers LocalDeploy started; they start again on the next
+    request that needs them. When Ollama cannot be reached but something else was stopped, memory was freed and that
+    is a success.
     """
     running_before, _ = _ollama.list_running()
+    strata_stopped = 0
+    if _strata_running():
+        strata_stopped = 1 if _stop_strata().get("success") else 0
     llamacpp_error = None
     try:
         llamacpp = llamacpp_managed.stop_all()
     except BackendCallError as exc:
         llamacpp = False
         llamacpp_error = str(exc)
+    from ..hub import scheduler
+
+    hub_stopped = scheduler.stop_managed()  # llama.cpp, vLLM and Afterimage deployments LocalDeploy started
     try:
         count, err = _ollama.unload_all()
     except BackendCallError as exc:
         count, err = 0, str(exc)
-    if err is not None and llamacpp is None:
+    if err is not None and llamacpp is None and not strata_stopped and not hub_stopped:
         return {"success": False, "error": err}
     if err is not None:
         count = 0
@@ -834,11 +915,13 @@ def models_free() -> Dict[str, Any]:
             "unloaded": count,
             "error": llamacpp_error or "The managed llama.cpp server has active or uncertain work and was not stopped.",
         }
-    unloaded = count + (1 if llamacpp else 0)
+    unloaded = count + (1 if llamacpp else 0) + strata_stopped + len(hub_stopped)
     return {
         "success": True,
         "unloaded": unloaded,
         "llamacpp": llamacpp,
+        "strata_stopped": strata_stopped,
+        "hub_stopped": hub_stopped,
         "message": f"Freed memory: unloaded {unloaded} model(s)." if unloaded else "No models were loaded.",
     }
 
@@ -849,6 +932,14 @@ def models_switch(req: SwitchRequest) -> Dict[str, Any]:
         backend, to_model, profile = _resolve_target(req.to_profile, req.to_model, "ollama")
     except ValueError as exc:
         return {"success": False, "error": str(exc)}
+    # One GPU: replacing a model means releasing whatever else holds it (Strata and/or Ollama models).
+    released_strata = False
+    if backend != "strata" and (_strata_running() or _strata_profile(req.from_profile)):
+        released_strata = bool(_stop_strata(req.from_profile).get("success"))
+    if backend == "strata":
+        result = _serve_strata(req.to_profile)  # deploying unloads Ollama models itself
+        result["switched_from"] = req.from_model or req.from_profile
+        return result
     if backend != "ollama":
         if req.to_profile and llamacpp_managed.is_managed(profile):
             try:
@@ -868,7 +959,7 @@ def models_switch(req: SwitchRequest) -> Dict[str, Any]:
             unloaded = None  # best-effort; serving the new model is what matters
 
     result = _serve_ollama(to_model, req.keep_alive, _resolve_num_gpu(req.device, req.num_gpu))
-    result["switched_from"] = unloaded
+    result["switched_from"] = unloaded or ("strata" if released_strata else None)
     if result.get("success"):
         result["message"] = f"Switched to '{to_model}'" + (f" (unloaded '{unloaded}')" if unloaded else "") + "."
     return result

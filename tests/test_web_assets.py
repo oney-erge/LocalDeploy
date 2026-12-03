@@ -20,6 +20,8 @@ MODULE_NAMES = {
     "chat.js",
     "benchmark.js",
     "benchmark-views.js",
+    "hub.js",
+    "strata.js",
 }
 
 
@@ -62,7 +64,9 @@ def test_feature_modules_have_no_import_time_browser_side_effects() -> None:
 def test_module_inventory_and_dependency_graph() -> None:
     assert {path.name for path in JS_DIR.glob("*.js")} == MODULE_NAMES
     allowed = {
-        "app.js": {"shared.js", "system.js", "models.js", "chat.js", "benchmark.js"},
+        "app.js": {"shared.js", "system.js", "models.js", "chat.js", "benchmark.js", "hub.js", "strata.js"},
+        "hub.js": {"shared.js"},
+        "strata.js": {"shared.js", "models.js"},
         "shared.js": set(),
         "system.js": {"shared.js"},
         "models.js": {"shared.js"},

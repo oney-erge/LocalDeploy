@@ -3,12 +3,15 @@
 #   -Foreground   run the API in this terminal with live logs (no browser)
 #   -NoBrowser    start in the background without opening the UI
 #   -Restart      stop any running LocalDeploy API first, then start fresh
+#   -NoPrompt     never ask questions (also automatic when input is redirected,
+#                 as in CI): a missing Python is an error, a missing Ollama a warning
 param(
     [switch]$Foreground,
     [switch]$NoBrowser,
     [switch]$SkipInstall,
     [switch]$SkipLlamaCpp,
-    [switch]$Restart
+    [switch]$Restart,
+    [switch]$NoPrompt
 )
 
 $ErrorActionPreference = "Stop"
@@ -19,6 +22,7 @@ Initialize-Install -RepositoryRoot $ProjectRoot -ProductName "LocalDeploy"
 trap { Write-InstallFailure $_; Exit-InstallLock; exit 1 }
 Enter-InstallLock
 Assert-InstallFreeSpace -Path $ProjectRoot -RequiredGB 3
+$CanPrompt = -not $NoPrompt -and [Environment]::UserInteractive -and -not [Console]::IsInputRedirected
 
 function Write-Step {
     param([string]$Message)
@@ -237,19 +241,23 @@ function Get-PythonAncestorIds {
 }
 
 function Clear-ZombieOnPort {
+    # A gateway from this folder that holds the port without answering is
+    # stopped; any other program on the port is left alone and reported.
     param([string]$Url)
     if (-not (Get-Command Get-NetTCPConnection -ErrorAction SilentlyContinue)) { return }
     $port = ([System.Uri]$Url).Port
     $listener = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $listener) { return }
-    Write-Warning "Port $port is held by PID $($listener.OwningProcess) but not answering HTTP. Stopping it before startup."
+    $holder = $null
     if (Get-Command Get-CimInstance -ErrorAction SilentlyContinue) {
-        foreach ($killId in (Get-PythonAncestorIds -ProcessId $listener.OwningProcess)) {
-            Stop-Process -Id $killId -Force -ErrorAction SilentlyContinue
-        }
+        $holder = Get-CimInstance Win32_Process -Filter "ProcessId = $($listener.OwningProcess)" -ErrorAction SilentlyContinue
     }
-    else {
-        Stop-Process -Id $listener.OwningProcess -Force -ErrorAction SilentlyContinue
+    if (-not $holder -or "$($holder.CommandLine)" -notmatch 'api_server\.py') {
+        throw "Port $port is used by another program (PID $($listener.OwningProcess)). Stop it or set API_PORT in .env."
+    }
+    Write-Warning "A LocalDeploy gateway (PID $($listener.OwningProcess)) holds port $port but does not answer. Stopping it before startup."
+    foreach ($killId in (Get-PythonAncestorIds -ProcessId $listener.OwningProcess)) {
+        Stop-Process -Id $killId -Force -ErrorAction SilentlyContinue
     }
     Start-Sleep -Milliseconds 600
 }
@@ -326,8 +334,11 @@ if (-not (Test-Path -LiteralPath $python)) {
     }
     else {
         $pyCmd = Find-Python
-        if (-not $pyCmd) {
+        if (-not $pyCmd -and $CanPrompt) {
             $pyCmd = Install-PythonGuide
+        }
+        if (-not $pyCmd) {
+            throw "Python 3.10+ was not found. Install it from https://www.python.org/downloads/ and re-run this script."
         }
         Write-Step "Creating Python virtual environment"
         & $pyCmd -m venv .venv
@@ -342,7 +353,7 @@ elseif (-not $SkipInstall -and -not (Test-RequirementsCurrent)) {
 }
 
 $ollama = Find-Ollama
-if (-not $ollama -and -not $SkipInstall) {
+if (-not $ollama -and -not $SkipInstall -and $CanPrompt) {
     $ollama = Install-OllamaGuide
 }
 if (-not $ollama) {
@@ -376,9 +387,6 @@ elseif (-not (Test-Http "http://localhost:11434/api/tags" -Timeout 5)) {
     }
 }
 
-if (-not $SkipLlamaCpp) {
-    & "$PSScriptRoot\start_llamacpp.ps1" -Optional
-}
 Complete-Install
 
 function Stop-RunningApi {
@@ -458,7 +466,7 @@ Write-Host "  Stop:    .\scripts\stop.ps1"
 Write-Host "  Chat:    .\scripts\chat.ps1 -Prompt `"How are you?`""
 Write-Host "  Logs:    Get-Content .\logs\api_server.err.log -Wait"
 
-if (-not $NoBrowser) {
+if (-not $NoBrowser -and $CanPrompt) {
     # Opening the browser is a convenience, not part of a successful start. On a
     # machine with no default browser association this throws, and because
     # $ErrorActionPreference is "Stop" that would make start.ps1 exit non-zero -

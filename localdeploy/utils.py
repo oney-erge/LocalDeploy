@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Iterator
 from urllib.parse import urlparse
 
 from pydantic import BaseModel
@@ -70,6 +70,11 @@ def require_gpu_only() -> bool:
 
 def enable_web_ui() -> bool:
     return env_bool("ENABLE_WEB_UI", True)
+
+
+def enable_strata() -> bool:
+    """Strata is a local OpenAI-compatible runtime; it is on unless switched off."""
+    return env_bool("ENABLE_STRATA", True)
 
 
 def offline_mode() -> bool:
@@ -145,6 +150,8 @@ def get_backend_base_url(profile: Dict[str, Any], backend: str) -> str:
         base_url = profile.get("base_url") or os.getenv("VLLM_BASE_URL", "http://127.0.0.1:8001")
     elif backend == "openai":
         base_url = profile.get("base_url") or os.getenv("OPENAI_COMPAT_BASE_URL", "http://127.0.0.1:8001")
+    elif backend == "strata":
+        base_url = profile.get("base_url") or os.getenv("STRATA_BASE_URL", "http://127.0.0.1:8080")
     else:
         raise BackendCallError(f"Unsupported backend '{backend}'.")
     base_url = strip_trailing_slash(str(base_url))
@@ -153,3 +160,18 @@ def get_backend_base_url(profile: Dict[str, Any], backend: str) -> str:
             f"Refusing to call non-local backend URL '{base_url}'. Only localhost or 127.0.0.1 are allowed."
         )
     return base_url
+
+
+def iter_routes(routes: Any, prefix: str = "") -> Iterator[Any]:
+    """Every route of an app or router, with included routers expanded.
+
+    FastAPI 0.165 keeps an included router as one entry in ``app.routes`` instead of copying its routes, so a plain
+    loop over ``app.routes`` misses them. Yields ``(path, route)`` pairs with the include prefix applied.
+    """
+    for route in routes:
+        original = getattr(route, "original_router", None)
+        if original is not None:
+            context = getattr(route, "include_context", None)
+            yield from iter_routes(original.routes, prefix + str(getattr(context, "prefix", "") or ""))
+        else:
+            yield prefix + str(getattr(route, "path", "") or ""), route
