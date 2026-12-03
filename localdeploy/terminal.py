@@ -4,7 +4,7 @@
     localdeploy names                       client-facing names and their deployments
     localdeploy recommend [use-case]        best models for this machine (coding, chat, vision, long, fast, embed, rerank)
     localdeploy pick <use-case>             download, deploy, name and check the best one in one go
-    localdeploy search <words> [--source S] search Hugging Face, the Ollama library, Strata, llmfit and the curated list
+    localdeploy search <words> [--source S] search Hugging Face, the Ollama library, LM Studio, Strata, llmfit and the curated list
     localdeploy get <ref> [--engine E]      get & run one model (an Ollama tag, hf:<repo>/<file>, strata:<id>, or an HF repo)
     localdeploy run <name> [prompt]         start a name, or ask it something (streamed)
     localdeploy stop <name>                 stop the deployment behind a name

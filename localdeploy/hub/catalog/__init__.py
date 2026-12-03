@@ -104,9 +104,10 @@ def use_cases_for(capabilities: List[str], text: str, params_b: Optional[float])
 
 
 def sources() -> Dict[str, Any]:
-    from . import curated, huggingface, llmfit, ollama_library, strata_catalog
+    from . import curated, huggingface, llmfit, lmstudio, ollama_library, strata_catalog
 
-    return {"curated": curated, "ollama": ollama_library, "huggingface": huggingface, "strata": strata_catalog, "llmfit": llmfit}
+    return {"curated": curated, "ollama": ollama_library, "huggingface": huggingface, "lmstudio": lmstudio,
+            "strata": strata_catalog, "llmfit": llmfit}
 
 
 def search(query: str = "", source: Optional[str] = None, use_case: Optional[str] = None, fmt: Optional[str] = None,

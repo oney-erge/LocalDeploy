@@ -650,3 +650,20 @@ def test_a_busy_self_managed_server_is_waited_for_not_restarted(monkeypatch):
     monkeypatch.setattr(scheduler, "start", lambda *a, **k: pytest.fail("a running server must not be restarted"))
     run = scheduler.ensure_ready("s")
     assert run["status"] == "running"
+
+
+def test_lm_studio_picks_are_its_gguf_builds(monkeypatch):
+    from localdeploy.hub.catalog import huggingface, lmstudio
+
+    calls = []
+
+    def api(path, **params):
+        calls.append(params)
+        return [{"id": "lmstudio-community/Qwen3.5-9B-GGUF", "pipeline_tag": "text-generation", "tags": ["gguf"], "downloads": 9},
+                {"id": "lmstudio-community/some-tts-GGUF", "pipeline_tag": "text-to-speech", "tags": ["gguf"]}]
+
+    monkeypatch.setattr(huggingface, "_api", api)
+    cards = lmstudio.search("qwen", limit=5)
+    assert calls[0]["author"] == "lmstudio-community" and calls[0]["filter"] == "gguf"
+    assert [c["id"] for c in cards] == ["lmstudio:lmstudio-community/Qwen3.5-9B-GGUF"]
+    assert cards[0]["source"] == "lmstudio" and cards[0]["name"] == "Qwen3.5-9B" and "llamacpp" in cards[0]["engines"]

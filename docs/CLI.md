@@ -18,7 +18,7 @@ On macOS or Linux, use `./run.sh --no-browser`.
 | --- | --- |
 | `localdeploy recommend coding` | The best models for this machine for a use case (`coding`, `chat`, `vision`, `long`, `fast`, `embed`, `rerank`), with a reason for each |
 | `localdeploy pick coding [--client kilo]` | Download, deploy, name and check the best one in one go; optionally make it Kilo's default |
-| `localdeploy search qwen3 --source ollama` | Search Hugging Face, the Ollama library, Strata's catalog, llmfit's model list and the curated list |
+| `localdeploy search qwen3 --source ollama` | Search Hugging Face, the Ollama library, LM Studio's picks, Strata's catalog, llmfit's model list and the curated list |
 | `localdeploy get <ref> --engine llamacpp --use-case embed` | Get and run one model: an Ollama tag, `hf:<repo>/<file>.gguf`, `strata:<catalog id>`, or a Hugging Face repo for vLLM |
 | `localdeploy run local/coder "fix the failing test"` | Ask a name something (streamed); without a prompt, start it |
 | `localdeploy status` | What is running, with VRAM and RAM |

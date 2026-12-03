@@ -25,7 +25,7 @@ All notable changes to this project should be documented here.
 
 ### Discover, Get & run, and release quality
 
-- **Discover** searches Hugging Face, the Ollama library, Strata, llmfit and a curated list at once (`GET /hub/discover`), with exact memory estimates read from the model file's header before a download.
+- **Discover** searches Hugging Face, the Ollama library, LM Studio's picks, Strata, llmfit and a curated list at once (`GET /hub/discover`), with exact memory estimates read from the model file's header before a download.
 - **Recommender** (`localdeploy recommend`, `GET /hub/recommend`): the best models for this machine per use case, from its GPU, VRAM, RAM and memory bandwidth, with a one-sentence reason and a predicted (later measured) speed. Works without a GPU: speed is predicted from RAM bandwidth, and when nothing is fast enough the best of the slower models is returned and labelled so.
 - **Get & run** (`localdeploy get`, `POST /hub/get-and-run`) and **pick the best model** (`localdeploy pick`): download through a queue that survives restarts, deploy, name, start and quick-check in one step.
 - **Quick check** (`localdeploy check`) on every engine, and **compare** two or more names on the same prompts.

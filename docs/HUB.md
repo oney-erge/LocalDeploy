@@ -98,6 +98,7 @@ Settings → Quantization quality check sends the same benchmark tests, with gre
 | --- | --- |
 | Hugging Face | GGUF repos (llama.cpp, Ollama `hf.co/...`) and safetensors repos (vLLM, Afterimage); gated repos use `HF_TOKEN` |
 | Ollama library | ollama.com's pages, parsed and cached, with a bundled snapshot when the site cannot be reached; exact headers come from Ollama's registry before a pull |
+| LM Studio | the GGUF builds LM Studio's team publishes (`lmstudio-community` on Hugging Face), a signal that a model is already packaged for local use. LM Studio's older JSON catalog stopped changing in 2024 |
 | Strata | Strata's catalog plus your own additions |
 | llmfit | sizing and popularity data for thousands of Hugging Face models (the MIT-licensed llmfit database, refreshed weekly) |
 | Curated | LocalDeploy's short list per use case, with results measured here ([RECOMMENDED_MODELS.md](RECOMMENDED_MODELS.md)) |
