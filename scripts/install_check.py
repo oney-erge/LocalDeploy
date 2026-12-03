@@ -65,6 +65,8 @@ def main() -> int:
     parser.add_argument("--base-url", default="http://127.0.0.1:8000")
     parser.add_argument("--ref", default=DEFAULT_REF, help="model to Get & run")
     parser.add_argument("--name", default="local/tiny")
+    parser.add_argument("--backend", choices=["cuda", "vulkan", "cpu"],
+                        help="install this llama.cpp build instead of the one this machine would get")
     args = parser.parse_args()
     gw = Gateway(args.base_url)
 
@@ -72,10 +74,13 @@ def main() -> int:
     print("gateway:", "ok" if health.get("server") == "ok" else health)
 
     print("1. install llama.cpp")
-    installed = gw.job("/hub/engines/llamacpp/install", {"options": {}}, timeout=900)
+    options = {"backend": args.backend} if args.backend else {}
+    installed = gw.job("/hub/engines/llamacpp/install", {"options": options}, timeout=900)
     print(f"   {installed.get('version')} ({installed.get('build')}) at {installed.get('path')}")
     if installed.get("warning"):
         raise SystemExit(f"FAIL install: {installed['warning']}")
+    if args.backend and args.backend not in str(installed.get("build") or "").lower():
+        raise SystemExit(f"FAIL install: asked for the {args.backend} build, got {installed.get('build')}")
 
     print(f"2. get and run {args.ref} as {args.name}")
     run = gw.job("/hub/get-and-run", {"ref": args.ref, "engine": "llamacpp", "use_case": "chat", "name": args.name,

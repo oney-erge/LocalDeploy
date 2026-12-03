@@ -317,6 +317,43 @@ jobs:
         if: always()
         run: cat start.log || true
 
+  clean-install-ubuntu-vulkan:
+    name: Clean install, Vulkan build (ubuntu:24.04, software Vulkan)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: ubuntu:24.04
+    env:
+      CONFIG_PATH: config.json
+      DEFAULT_MODEL_PROFILE: ""
+      GITHUB_TOKEN: ${{ github.token }}  # GitHub's API limits anonymous calls from shared runners
+
+    steps:
+      - name: Install the prerequisites the README lists
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3 python3-venv curl libgomp1 git libvulkan1 mesa-vulkan-drivers vulkan-tools
+
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # No AMD or Intel GPU here: Mesa's software Vulkan driver (lavapipe) runs the Vulkan build, which checks the
+      # Vulkan install path end to end (the release asset, its libraries, device detection, a chat).
+      - name: Vulkan device
+        run: vulkaninfo --summary | grep -E "deviceName|driverName|apiVersion" | head -6
+
+      # One step: a server started with & does not outlive its step in a container job.
+      - name: start.sh, install llama.cpp, Get & run a 135M model, chat (OpenAI + Ollama APIs)
+        run: |
+          NO_BROWSER=1 ./scripts/start.sh > start.log 2>&1 &
+          for i in $(seq 1 180); do curl -fsS http://127.0.0.1:8000/health >/dev/null 2>&1 && break; sleep 1; done
+          .venv/bin/python scripts/install_check.py --backend vulkan
+
+      - name: Gateway log
+        if: always()
+        run: cat start.log || true
+
   clean-install-macos:
     name: Clean install, end to end (macOS)
     runs-on: macos-latest

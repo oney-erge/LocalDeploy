@@ -20,6 +20,15 @@ All notable changes to this project should be documented here.
 - **UI:** Models, Library, Clients and Settings tabs and the Strata card join the 0.7.0 UI (asset version `ui36`).
 - **Removed:** `scripts/start_llamacpp.ps1` (set `"managed": true` on a llama.cpp profile instead), and the hub's
   `LLAMACPP_EXTERNAL` switch (a llama.cpp profile without `managed` is a server you run yourself).
+- **Continue** now gets valid YAML: a fresh Continue install writes `models: []`, and the text LocalDeploy appended
+  after it hid every model. The names are merged into the parsed file; embedding names get Continue's embed role.
+  Checked with Continue 2.0.0 and its CLI.
+- **LM Studio's picks** (its `lmstudio-community` GGUF builds) are a Discover source.
+- **Offline mode** also switches off the llama.cpp installer and Strata's remote inspection; the egress self-test
+  covers every hub internet action.
+- **macOS:** `start.sh` read `.env` with a here-document inside a process substitution, which macOS's bash 3.2 cannot
+  parse, so it never started on a Mac.
+- **CI** also runs `start.ps1` on a Windows machine without Python and checks that it says what to install.
 - **Docs:** the generated curated list is `docs/RECOMMENDED_MODELS.md`; `docs/MODELS.md` keeps the benchmark runs.
   The doc generator and checker see routes in included routers again (FastAPI 0.165 no longer copies them).
 
