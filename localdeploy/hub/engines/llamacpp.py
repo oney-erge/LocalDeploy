@@ -203,6 +203,11 @@ def extract_archive(archive: Path, dest: Path) -> None:
 
 def _github_releases() -> List[Dict[str, Any]]:
     """Recent llama.cpp releases. GITHUB_TOKEN, when set, raises GitHub's limit of 60 anonymous calls an hour."""
+    from ...utils import offline_mode
+
+    if offline_mode():
+        raise EngineError("OFFLINE=true: installing llama.cpp needs GitHub, so it is switched off. Install it yourself "
+                          "and set LLAMACPP_SERVER_PATH, or unset OFFLINE.")
     headers = {"Accept": "application/vnd.github+json"}
     if os.getenv("GITHUB_TOKEN"):
         headers["Authorization"] = f"Bearer {os.environ['GITHUB_TOKEN']}"

@@ -77,10 +77,14 @@ class InstallRequest(BaseModel):
 
 @router.post("/engines/{name}/install")
 def install_engine(name: str, req: InstallRequest) -> Dict[str, Any]:
+    from ..utils import offline_mode
+
     try:
         engine = get_engine(name)
     except EngineError as exc:
         return {"success": False, "error": str(exc)}
+    if offline_mode():
+        return {"success": False, "error": f"OFFLINE=true: installing {engine.title} needs the internet, so it is switched off."}
     return _job("install", f"Install {engine.title}", lambda job: engine.install(job, req.options), name)
 
 

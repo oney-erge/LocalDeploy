@@ -37,6 +37,39 @@ def _guarded_connect(self, address):
 socket.socket.connect = _guarded_connect  # type: ignore[assignment]
 
 
+def _raise_if_error(result: dict) -> dict:
+    if not result.get("success"):
+        raise RuntimeError(result.get("error") or "failed")
+    return result
+
+
+def _hub_offline_checks() -> list:
+    import tempfile
+    from pathlib import Path
+
+    from localdeploy.hub import browse, catalog, download, recommender
+    from localdeploy.hub.engines import llamacpp
+    from localdeploy.strata import discover
+
+    def refused(label, call):
+        try:
+            call()
+        except Exception as exc:  # noqa: BLE001 - every refusal is an exception that names OFFLINE
+            return f"{label}: {'refused' if 'OFFLINE' in str(exc) else 'FAIL (' + str(exc)[:120] + ')'}"
+        return f"{label}: answered from local data"
+
+    out = [
+        refused("hub catalog search", lambda: catalog.search("qwen", source="huggingface")),
+        refused("hub recommend", lambda: recommender.recommend("coding")),
+        refused("hugging face search", lambda: browse.search("qwen")),
+        refused("download", lambda: download.fetch("https://huggingface.co/x/y/resolve/main/z.gguf",
+                                                     Path(tempfile.gettempdir()) / "ld-egress-selftest.gguf")),
+        refused("llama.cpp install", llamacpp._github_releases),
+        refused("strata inspect", lambda: _raise_if_error(discover.inspect("hf:org/repo"))),
+    ]
+    return out
+
+
 def main() -> int:
     # Import after the guard is installed.
     from localdeploy.control import fit, hardware, registry, updates
@@ -57,7 +90,14 @@ def main() -> int:
     print(f"update-check checked flag: {update_checked}")
     print(f"non-loopback egress attempts: {_blocked or 'none'}")
 
-    ok = (not _blocked) and (online is False) and (update_checked is False)
+    # The model hub's internet actions: catalog search, recommendations (remote GGUF headers), Hugging Face search,
+    # downloads, the llama.cpp installer and the Strata catalog. Offline, each answers from its cache or says it is
+    # switched off; none may open a socket.
+    hub_refusals = _hub_offline_checks()
+    for line in hub_refusals:
+        print(line)
+
+    ok = (not _blocked) and (online is False) and (update_checked is False) and all("FAIL" not in line for line in hub_refusals)
     print("OFFLINE_SELFTEST_PASS" if ok else "OFFLINE_SELFTEST_FAIL")
     return 0 if ok else 1
 

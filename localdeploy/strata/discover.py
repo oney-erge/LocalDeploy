@@ -6,6 +6,7 @@ file headers only (no model download), so a future Strata-compatible model needs
 """
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Dict, List
 
 from ..utils import offline_mode
@@ -42,6 +43,8 @@ def inspect(source: str) -> Dict[str, Any]:
     """``strata install --inspect SOURCE``: what a GGUF is and whether Strata runs it (no download)."""
     if not source or source.startswith("-"):
         return {"success": False, "error": "source must be a path, URL, hf:owner/repo or ms:owner/repo."}
+    if offline_mode() and not Path(source).exists():
+        return {"success": False, "error": "OFFLINE=true: inspecting a remote model needs the internet, so it is switched off."}
     code, out, err = cli.run(["install", "--inspect", source], timeout=240)
     text = (out or err).strip()
     return {"success": code == 0, "source": source, "report": text[-4000:], "exit_code": code}
