@@ -1,0 +1,764 @@
+"""Tests for the hub: GGUF reading, estimates, config/names, scheduler admission, proxy routing,
+library, doctor and client set-up. Everything runs against fakes (see conftest._isolate_hub)."""
+from __future__ import annotations
+
+import json
+import shutil
+import struct
+from pathlib import Path
+from typing import Any, Dict, List
+
+import pytest
+from fastapi.testclient import TestClient
+
+import api_server
+from localdeploy.hub import config, doctor, estimator, gguf, library, paths, proxy, scheduler, state, system
+from localdeploy.hub.engines import base as engine_base
+from localdeploy.hub.engines import llamacpp, ollama
+
+PROJECT = Path(__file__).resolve().parent.parent
+
+
+# --- a tiny GGUF writer ------------------------------------------------------------------------------
+
+def _s(text: str) -> bytes:
+    raw = text.encode()
+    return struct.pack("<Q", len(raw)) + raw
+
+
+def write_gguf(path: Path, meta: Dict[str, Any], tensors: List[tuple], data_sizes: List[int]) -> Path:
+    """tensors: (name, dims). Each tensor gets data_sizes[i] bytes; offsets are contiguous."""
+    out = bytearray(b"GGUF" + struct.pack("<I", 3) + struct.pack("<Q", len(tensors)) + struct.pack("<Q", len(meta)))
+    for key, value in meta.items():
+        out += _s(key)
+        if isinstance(value, str):
+            out += struct.pack("<I", 8) + _s(value)
+        elif isinstance(value, list) and value and isinstance(value[0], str):
+            out += struct.pack("<I", 9) + struct.pack("<I", 8) + struct.pack("<Q", len(value)) + b"".join(_s(v) for v in value)
+        elif isinstance(value, list):
+            out += struct.pack("<I", 9) + struct.pack("<I", 4) + struct.pack("<Q", len(value)) + b"".join(struct.pack("<I", v) for v in value)
+        else:
+            out += struct.pack("<I", 4) + struct.pack("<I", int(value))
+    offset = 0
+    for (name, dims), size in zip(tensors, data_sizes):
+        out += _s(name) + struct.pack("<I", len(dims)) + b"".join(struct.pack("<Q", d) for d in dims)
+        out += struct.pack("<I", 0) + struct.pack("<Q", offset)
+        offset += size
+    out += b"\0" * ((32 - len(out) % 32) % 32)
+    out += b"\1" * offset
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(bytes(out))
+    return path
+
+
+def moe_gguf(path: Path) -> Path:
+    meta = {"general.architecture": "qwen3moe", "general.file_type": 15, "qwen3moe.block_count": 2,
+            "qwen3moe.embedding_length": 64, "qwen3moe.attention.head_count": 4, "qwen3moe.attention.head_count_kv": 2,
+            "qwen3moe.context_length": 4096, "qwen3moe.expert_count": 8, "qwen3moe.expert_used_count": 2,
+            "tokenizer.ggml.tokens": ["a", "b", "c"]}
+    tensors = [("token_embd.weight", [64, 3]), ("blk.0.attn_q.weight", [64, 64]), ("blk.0.ffn_up_exps.weight", [64, 64, 8]),
+               ("blk.1.attn_q.weight", [64, 64]), ("blk.1.ffn_up_exps.weight", [64, 64, 8])]
+    return write_gguf(path, meta, tensors, [1000, 2000, 30000, 2000, 30000])
+
+
+def test_gguf_reads_sizes_experts_and_kv(tmp_path):
+    info = gguf.read_file(moe_gguf(tmp_path / "m-Q4_K_M.gguf"))
+    assert info["arch"] == "qwen3moe" and info["quant"] == "Q4_K_M"
+    assert info["layers"] == 2 and info["experts"] == 8 and info["experts_used"] == 2
+    assert info["expert_bytes"] == 60000 and info["dense_bytes"] == 5000
+    assert info["layer_bytes"] == [32000, 32000]
+    assert info["kv_elems_per_token"] == 2 * 2 * (16 + 16)  # layers * kv heads * (k + v head dim)
+    assert info["vocab_size"] == 3
+
+
+def test_gguf_split_parts_and_quant_names(tmp_path):
+    assert [p.name for p in gguf.split_parts(tmp_path / "x-00001-of-00003.gguf")] == [
+        "x-00001-of-00003.gguf", "x-00002-of-00003.gguf", "x-00003-of-00003.gguf"]
+    assert gguf.quant_from_name("Qwen3-8B-UD-Q5_K_XL.gguf") == "UD-Q5_K_XL"
+    assert gguf.quant_from_name("model-IQ3_S-00001-of-00002.gguf") == "IQ3_S"
+    with pytest.raises(gguf.GGUFError):
+        (tmp_path / "bad.gguf").write_bytes(b"nope")
+        gguf.read_file(tmp_path / "bad.gguf")
+
+
+# --- estimator ---------------------------------------------------------------------------------------
+
+INFO = {"tensor_bytes": 20 * 1024**3, "expert_bytes": 16 * 1024**3, "layers": 40, "kv_elems_per_token": 10240,
+        "vocab_size": 150000, "embedding_length": 4096}
+
+
+def test_placement_prefers_gpu_then_moe_experts_to_ram_then_layers():
+    full = estimator.place(INFO, 32768, "q8_0", 30000)
+    assert full["placement"] == "gpu"
+    hybrid = estimator.place(INFO, 32768, "q8_0", 12000)
+    assert hybrid["placement"] == "moe-hybrid" and 0 < hybrid["cpu_moe_layers"] < 40
+    assert hybrid["vram_mb"] <= 12000 and hybrid["ram_mb"] > 4000
+    dense = dict(INFO, expert_bytes=0)
+    partial = estimator.place(dense, 32768, "q8_0", 12000)
+    assert partial["placement"] == "partial" and partial["vram_mb"] <= 12000
+    assert estimator.place(dense, 32768, "q8_0", 500)["placement"] == "cpu"
+
+
+def test_kv_cost_follows_cache_type():
+    assert estimator.kv_bytes_per_token(INFO, "f16") == pytest.approx(20480)
+    assert estimator.kv_bytes_per_token(INFO, "q8_0") == pytest.approx(10240 * 34 / 32)
+
+
+# --- config, names, scheduler (with a fake engine) ---------------------------------------------------
+
+class FakeEngine(engine_base.Engine):
+    name = "fake"
+    title = "Fake"
+    kinds = ("chat", "embed", "rerank")
+    managed_process = True
+    supports_anthropic = True
+
+    def __init__(self) -> None:
+        self.launched: List[str] = []
+        self.stopped: List[str] = []
+        self.running_ids: set = set()
+
+    def detect(self):
+        return {"installed": True}
+
+    def model_info(self, dep):
+        return dict(INFO, tensor_bytes=int(dep.get("size_gb", 10)) * 1024**3, expert_bytes=0)
+
+    def launch(self, dep, port, job=None):
+        self.launched.append(dep["id"])
+        self.running_ids.add(dep["id"])
+        return {"pid": None, "port": port, "base_url": f"http://127.0.0.1:{port}"}
+
+    def ready(self, dep, run):
+        return dep["id"] in self.running_ids
+
+    def stop(self, dep, run):
+        self.stopped.append(dep["id"])
+        self.running_ids.discard(dep["id"])
+
+    def footprint(self, dep, run):
+        return {"vram_mb": int(dep.get("size_gb", 10)) * 1024, "ram_mb": 100}
+
+
+@pytest.fixture()
+def hub_config(tmp_path, monkeypatch):
+    """A writable config.json with a hub section and a fake engine."""
+    cfg = json.loads((PROJECT / "config.example.json").read_text(encoding="utf-8"))
+    cfg["hub"] = {"deployments": {
+        "big": {"engine": "fake", "model": "big.gguf", "size_gb": 22},
+        "small": {"engine": "fake", "model": "small.gguf", "size_gb": 6},
+        "pinned": {"engine": "fake", "model": "p.gguf", "size_gb": 6, "pin": True},
+        "embedder": {"engine": "fake", "model": "e.gguf", "kind": "embed", "size_gb": 1},
+    }, "names": {"local/coder": "big", "local/fast": "small", "local/embed": "embedder"}}
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps(cfg), encoding="utf-8")
+    monkeypatch.setenv("CONFIG_PATH", str(path))
+    fake = FakeEngine()
+    from localdeploy.hub import engines
+
+    real = engines.registry
+    monkeypatch.setattr(engines, "registry", lambda: {**real(), "fake": fake})
+    monkeypatch.setattr(config, "DEPLOYMENT_KEYS", config.DEPLOYMENT_KEYS + ("size_gb",))
+    monkeypatch.setattr(system, "find_free_port", lambda start, end, taken=(): 8100 + len(taken))
+    return fake
+
+
+def test_names_resolve_only_hub_names_and_deployments(hub_config):
+    assert config.resolve("local/coder") == "big"
+    assert config.resolve("small") == "small"
+    assert config.resolve("gemma3_4b_ollama_safe") is None  # profiles keep their own route
+    assert config.resolve("nope") is None
+
+
+def test_scheduler_starts_side_by_side_then_evicts_least_recently_used(hub_config, monkeypatch):
+    free = {"mb": 30000}
+
+    def gpu():
+        used = sum(int(config.get_deployment(d).get("size_gb", 0)) * 1024 for d in hub_config.running_ids)
+        return {"total_mb": 32000, "used_mb": used, "free_mb": free["mb"] - used}
+
+    monkeypatch.setattr(system, "gpu_memory", gpu)
+    scheduler.ensure_ready("small")
+    scheduler.ensure_ready("embedder")
+    assert hub_config.launched == ["small", "embedder"] and not hub_config.stopped
+    state.save_run("small", last_used=1.0)  # small is the least recently used
+    scheduler.ensure_ready("big")
+    assert hub_config.stopped == ["small"], "only as much as needed is evicted, oldest first"
+    assert state.latest("big", "footprint_vram_mb")["value"] == 22 * 1024
+
+
+def test_eviction_skips_models_that_free_nothing_needed(hub_config, monkeypatch):
+    scheduler.ensure_ready("embedder")
+    scheduler.ensure_ready("small")
+    state.save_run("embedder", vram_mb=0, last_used=1.0)  # least recently used, but holds no VRAM (CPU-only)
+    monkeypatch.setattr(system, "gpu_memory", lambda: {"total_mb": 32000, "used_mb": 14000, "free_mb": 18000})
+    decision = scheduler.plan(config.get_deployment("big"))
+    assert [r["dep_id"] for r in decision["evict"]] == ["small"]
+
+
+def test_scheduler_refuses_when_pinned_models_block(hub_config, monkeypatch):
+    monkeypatch.setattr(system, "gpu_memory", lambda: {"total_mb": 32000, "used_mb": 23000, "free_mb": 9000})
+    scheduler.ensure_ready("pinned")
+    monkeypatch.setattr(system, "gpu_memory", lambda: {"total_mb": 32000, "used_mb": 30000, "free_mb": 2000})
+    decision = scheduler.plan(config.get_deployment("big"))
+    assert decision["evict"] == [] or all(r["dep_id"] != "pinned" for r in decision["evict"])
+
+
+def test_ram_reserve_scales_with_small_machines(hub_config, monkeypatch):
+    from localdeploy.hub import estimator
+
+    monkeypatch.setattr(system, "ram_memory", lambda: {"total_mb": 7168, "available_mb": 4000})
+    assert estimator.budget()["ram_reserve_mb"] == 1792, "a quarter of a 7 GB machine, not 6 GB"
+    monkeypatch.setattr(system, "ram_memory", lambda: {"total_mb": 65536, "available_mb": 40000})
+    assert estimator.budget()["ram_reserve_mb"] == 6144
+
+
+def test_unified_memory_counts_the_gpu_share_as_ram(hub_config, monkeypatch):
+    # A 7 GB Apple Silicon machine, like GitHub's macOS runner: no VRAM figure, the GPU uses RAM.
+    monkeypatch.setattr(system, "gpu_memory", lambda: None)
+    monkeypatch.setattr(system, "unified_memory", lambda: True)
+    monkeypatch.setattr(system, "ram_memory", lambda: {"total_mb": 7168, "available_mb": 5500})
+    dep = dict(config.get_deployment("small"), size_gb=1)
+    decision = scheduler.plan(dep)
+    assert decision["fits"] and "degraded" not in decision, decision["reason"]
+    est = decision["estimate"]
+    assert est["placement"] == "gpu" and est["vram_mb"] == 0 and est["ram_mb"] > 1024
+    too_big = dict(dep, size_gb=6)
+    assert not scheduler.plan(too_big)["fits"]
+
+
+def test_no_gpu_means_cpu_placement_not_a_vram_shortage(hub_config, monkeypatch):
+    monkeypatch.setattr(system, "gpu_memory", lambda: None)
+    monkeypatch.setattr(system, "unified_memory", lambda: False)
+    monkeypatch.setattr(system, "ram_memory", lambda: {"total_mb": 49152, "available_mb": 45000})
+    decision = scheduler.plan(dict(config.get_deployment("small"), size_gb=1))
+    assert decision["fits"] and "degraded" not in decision, decision["reason"]
+    assert decision["estimate"]["placement"] == "cpu"
+
+
+def test_exclusive_deployment_stops_everything_else(hub_config):
+    scheduler.ensure_ready("small")
+    dep = config.get_deployment("big")
+    dep["exclusive"] = True
+    decision = scheduler.plan(dep)
+    assert [r["dep_id"] for r in decision["evict"]] == ["small"]
+
+
+def test_idle_reaper_stops_deployments_past_their_timeout(hub_config):
+    scheduler.ensure_ready("small")
+    state.save_run("small", last_used=0.0)
+    stopped = scheduler.reap_idle(now=10_000.0)
+    assert stopped == ["small"] and "small" in hub_config.stopped
+
+
+# --- proxy routing through the gateway -------------------------------------------------------------------
+
+class _Upstream:
+    def __init__(self, payload):
+        self.ok, self.status_code = True, 200
+        self.headers = {"content-type": "application/json"}
+        self.content = json.dumps(payload).encode()
+
+    def close(self):
+        pass
+
+
+def test_gateway_routes_hub_names_to_the_engine(hub_config, monkeypatch):
+    calls = []
+
+    def fake_post(url, json=None, **kwargs):  # noqa: A002
+        calls.append((url, json))
+        return _Upstream({"ok": True, "model": json["model"]})
+
+    monkeypatch.setattr(proxy.requests, "post", fake_post)
+    client = TestClient(api_server.app)
+    resp = client.post("/v1/chat/completions", json={"model": "local/coder", "messages": [{"role": "user", "content": "hi"}],
+                                                      "tools": [{"type": "function", "function": {"name": "f"}}]})
+    assert resp.status_code == 200 and resp.headers["X-LocalDeploy-Deployment"] == "big"
+    url, body = calls[-1]
+    assert url.endswith("/v1/chat/completions") and body["model"] == "big" and body["tools"], "tools pass through unchanged"
+    resp = client.post("/v1/embeddings", json={"model": "local/embed", "input": ["a"]})
+    assert resp.status_code == 200 and calls[-1][0].endswith("/v1/embeddings")
+    resp = client.post("/v1/embeddings", json={"model": "local/coder", "input": ["a"]})
+    assert resp.status_code == 400, "a chat model is refused for embeddings"
+    assert client.post("/v1/rerank", json={"model": "unknown", "query": "q", "documents": ["d"]}).status_code == 404
+    models = [m["id"] for m in client.get("/v1/models").json()["data"]]
+    assert "local/coder" in models and "gemma3_4b_ollama_safe" in models
+
+
+def test_a_forwarded_request_holds_its_deployment_until_the_answer_is_passed_on(hub_config, monkeypatch):
+    seen = {}
+
+    class _Stream(_Upstream):
+        def iter_content(self, chunk_size=None):
+            seen["busy_while_streaming"] = scheduler.busy("big")
+            yield b"data: {}\n\n"
+
+    def fake_post(url, json=None, stream=False, **kwargs):  # noqa: A002
+        seen["busy_during_request"] = scheduler.busy("big")
+        return _Stream({"ok": True}) if stream else _Upstream({"ok": True})
+
+    monkeypatch.setattr(proxy.requests, "post", fake_post)
+    client = TestClient(api_server.app)
+    body = {"model": "local/coder", "messages": [{"role": "user", "content": "hi"}]}
+    assert client.post("/v1/chat/completions", json=body).status_code == 200
+    assert seen["busy_during_request"] and not scheduler.busy("big")
+    assert client.post("/v1/chat/completions", json={**body, "stream": True}).status_code == 200
+    assert seen["busy_while_streaming"] and not scheduler.busy("big")
+    with pytest.raises(scheduler.Busy):  # an explicit stop of a busy deployment is refused, not forced
+        scheduler._LEASES["big"] = 1
+        scheduler.stop("big")
+    scheduler._LEASES.clear()
+
+    def timeout(url, **kwargs):
+        raise proxy.requests.Timeout("no answer")
+
+    monkeypatch.setattr(proxy.requests, "post", timeout)
+    assert client.post("/v1/chat/completions", json=body).status_code == 504
+    assert scheduler.busy("big"), "an unanswered request may still be generating"
+    scheduler.stop("big", force=True)
+    assert not scheduler.busy("big")
+
+
+def test_prompt_size_guard_accepts_json_schema_type_fields():
+    from localdeploy.hub.proxy import _text_size
+
+    tools = [{"name": "Edit", "input_schema": {"type": "object", "properties": {
+        "type": {"type": ["string", "null"]}, "mode": {"type": {"enum": ["a"]}}}}}]
+    assert _text_size(tools) > 0  # Claude Code sends schemas like this; it used to raise "unhashable type"
+
+
+def test_profile_names_keep_the_existing_route(hub_config, monkeypatch):
+    monkeypatch.setattr(proxy, "forward", lambda *a, **k: pytest.fail("profiles must not go through the hub"))
+    client = TestClient(api_server.app)
+    resp = client.post("/v1/embeddings", json={"model": "gemma3_4b_ollama_safe", "input": "x"})
+    assert resp.json()["error"]["type"] == "localdeploy_error"  # answered by the profile route, not forwarded
+
+
+# --- library -----------------------------------------------------------------------------------------------
+
+def _ollama_store(root: Path) -> None:
+    blobs = root / "blobs"
+    blobs.mkdir(parents=True)
+    moe_gguf(blobs / "sha256-aaa")
+    (blobs / "sha256-cfg1").write_bytes(b"{}")
+    (blobs / "sha256-cfg2").write_bytes(b"{}")
+    for tag, cfg in (("m:a", "cfg1"), ("m:b", "cfg2")):
+        name, version = tag.split(":")
+        manifest = root / "manifests" / "registry.ollama.ai" / "library" / name / version
+        manifest.parent.mkdir(parents=True, exist_ok=True)
+        manifest.write_text(json.dumps({"layers": [{"mediaType": "application/vnd.ollama.image.model", "digest": "sha256:aaa",
+                                                    "size": (blobs / "sha256-aaa").stat().st_size}],
+                                        "config": {"mediaType": "application/vnd.docker.container.image.v1+json",
+                                                   "digest": f"sha256:{cfg}", "size": 2}}))
+
+
+def test_library_counts_shared_ollama_weights_once_and_resolves_blobs(tmp_path, monkeypatch):
+    _ollama_store(Path(paths.ollama_models_dir()))
+    found = {i["id"]: i for i in ollama.ENGINE.library_items()}
+    assert set(found) == {"ollama:m:a", "ollama:m:b"}
+    assert found["ollama:m:a"]["frees_bytes"] == 2, "deleting one tag frees only its config; the weights are shared"
+    assert found["ollama:m:a"]["shares_files_with"] == ["m:b"]
+    assert found["ollama:m:a"]["info"]["experts"] == 8
+    assert ollama.ollama_blobs("m:a")["model"].name == "sha256-aaa"
+
+
+def test_library_delete_rules(tmp_path, monkeypatch, hub_config):
+    own = paths.models_dir() / "org" / "repo" / "x-Q4_K_M.gguf"
+    moe_gguf(own)
+    monkeypatch.setattr(library, "hf_cache_items", lambda: [])
+    item_id = f"file:{own}"
+    preview = library.delete_preview(item_id)
+    assert preview["needs_confirm"] is False and preview["blocked"] is None
+    config.upsert_deployment("uses-it", {"engine": "fake", "model": "hf:org/repo/x-Q4_K_M.gguf"})
+    library._CACHE["items"] = None
+    assert "deployment uses-it" in library.delete_preview(item_id)["blocked"]
+    with pytest.raises(Exception):
+        library.delete(item_id)
+    library.delete(item_id, force=True)
+    assert not own.exists()
+
+
+# --- doctor and clients ------------------------------------------------------------------------------------
+
+def test_doctor_finds_and_fixes_default_profile_and_port_clash(hub_config, monkeypatch):
+    cfg_path = Path(api_server.get_config_path())
+    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    cfg["profiles"]["strata_x"] = {"backend": "strata", "model_id": "s", "base_url": "http://127.0.0.1:8080", "enabled": True}
+    cfg["profiles"]["llama_x"] = {"backend": "llamacpp", "model_id": "C:/none.gguf", "base_url": "http://127.0.0.1:8080", "enabled": False}
+    cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
+    monkeypatch.setattr(system, "port_in_use", lambda port, host="127.0.0.1": False)
+    monkeypatch.setenv("LLAMACPP_BASE_URL", "http://127.0.0.1:8080")
+    issues = {i["id"]: i for i in doctor.run_checks()["issues"]}
+    assert "port-clash" in issues and "default-profile" in issues
+    result = doctor.apply_fix("port-clash")["result"]
+    assert result["port"] != 8080 and "llama_x" in result["moved"]
+    assert "port-clash" not in {i["id"] for i in doctor.run_checks()["issues"]}
+
+
+def test_clients_add_a_localdeploy_provider_and_keep_others(hub_config, tmp_path, monkeypatch):
+    from localdeploy.hub import clients
+
+    kilo = Path(tmp_path / "kilo.jsonc")
+    kilo.write_text('{\n  // mine\n  "provider": {"other": {"models": {"x": {}}}}, "model": "other/x"\n}', encoding="utf-8")
+    monkeypatch.setattr(clients, "verify_models", lambda provider: {"checked": False})
+    monkeypatch.setattr(clients, "_capabilities", lambda dep: {"context": 65536, "vision": False, "reasoning": True})
+    result = clients.configure("kilo")
+    data = json.loads(kilo.read_text(encoding="utf-8"))
+    assert "other" in data["provider"] and data["model"] == "other/x", "other providers and the default stay"
+    models = data["provider"]["localdeploy"]["models"]
+    assert set(models) == {"local/coder", "local/fast"}, "only chat names are offered to coding agents"
+    assert models["local/coder"]["limit"]["input"] < 65536
+    assert data["provider"]["localdeploy"]["options"]["baseURL"].endswith(":8000/v1")
+    assert result["backup"]
+
+
+def test_llamacpp_asset_choice_matches_the_driver():
+    assets = [{"name": n} for n in ("llama-b1-bin-win-cuda-12.4-x64.zip", "cudart-llama-bin-win-cuda-12.4-x64.zip",
+                                    "llama-b1-bin-win-cuda-13.5-x64.zip", "cudart-llama-bin-win-cuda-13.5-x64.zip",
+                                    "llama-b1-bin-win-cpu-x64.zip")]
+    release = {"tag_name": "b1", "assets": assets}
+    assert {a["name"] for a in llamacpp.pick_assets(release, 13)} == {"llama-b1-bin-win-cuda-13.5-x64.zip", "cudart-llama-bin-win-cuda-13.5-x64.zip"}
+    assert {a["name"] for a in llamacpp.pick_assets(release, 12)} == {"llama-b1-bin-win-cuda-12.4-x64.zip", "cudart-llama-bin-win-cuda-12.4-x64.zip"}
+    assert [a["name"] for a in llamacpp.pick_assets(release, None)] == ["llama-b1-bin-win-cpu-x64.zip"]
+
+
+# Asset names of llama.cpp release b12939 (2026-12), with the tag shortened to b1.
+REAL_ASSETS = """cudart-llama-b1-bin-ubuntu-cuda-12.8-x64.tar.gz cudart-llama-b1-bin-ubuntu-cuda-13.5-arm64.tar.gz
+cudart-llama-b1-bin-ubuntu-cuda-13.5-x64.tar.gz cudart-llama-bin-win-cuda-12.4-x64.zip cudart-llama-bin-win-cuda-13.5-arm64.zip
+cudart-llama-bin-win-cuda-13.5-x64.zip llama-b1-bin-android-arm64.tar.gz llama-b1-bin-linux-arm64-snapdragon.tar.gz
+llama-b1-bin-macos-arm64.tar.gz llama-b1-bin-macos-x64.tar.gz llama-b1-bin-ubuntu-arm64.tar.gz
+llama-b1-bin-ubuntu-cuda-12.8-x64.tar.gz llama-b1-bin-ubuntu-cuda-13.5-arm64.tar.gz llama-b1-bin-ubuntu-cuda-13.5-x64.tar.gz
+llama-b1-bin-ubuntu-openvino-2026.4.1-x64.tar.gz llama-b1-bin-ubuntu-rocm-10.0-x64.tar.gz llama-b1-bin-ubuntu-sycl-fp16-x64.tar.gz
+llama-b1-bin-ubuntu-vulkan-arm64.tar.gz llama-b1-bin-ubuntu-vulkan-x64.tar.gz llama-b1-bin-ubuntu-x64.tar.gz
+llama-b1-bin-win-cpu-arm64.zip llama-b1-bin-win-cpu-x64.zip llama-b1-bin-win-cuda-12.4-x64.zip llama-b1-bin-win-cuda-13.5-arm64.zip
+llama-b1-bin-win-cuda-13.5-x64.zip llama-b1-bin-win-rocm-10.0-x64.zip llama-b1-bin-win-sycl-x64.zip
+llama-b1-bin-win-vulkan-arm64.zip llama-b1-bin-win-vulkan-x64.zip llama-b1-ui.tar.gz llama-b1-xcframework.zip""".split()
+
+
+@pytest.mark.parametrize("target, cuda, gpu, backend, expected", [
+    (("win", "x64"), 13, True, None, {"llama-b1-bin-win-cuda-13.5-x64.zip", "cudart-llama-bin-win-cuda-13.5-x64.zip"}),
+    (("win", "x64"), None, True, None, {"llama-b1-bin-win-vulkan-x64.zip"}),  # AMD or Intel GPU
+    (("win", "x64"), None, False, None, {"llama-b1-bin-win-cpu-x64.zip"}),
+    (("win", "x64"), 13, True, "cpu", {"llama-b1-bin-win-cpu-x64.zip"}),  # forced
+    (("win", "arm64"), None, True, None, {"llama-b1-bin-win-vulkan-arm64.zip"}),
+    (("ubuntu", "x64"), 13, True, None, {"llama-b1-bin-ubuntu-cuda-13.5-x64.tar.gz", "cudart-llama-b1-bin-ubuntu-cuda-13.5-x64.tar.gz"}),
+    (("ubuntu", "x64"), 12, True, None, {"llama-b1-bin-ubuntu-cuda-12.8-x64.tar.gz", "cudart-llama-b1-bin-ubuntu-cuda-12.8-x64.tar.gz"}),
+    (("ubuntu", "arm64"), 13, True, None, {"llama-b1-bin-ubuntu-cuda-13.5-arm64.tar.gz", "cudart-llama-b1-bin-ubuntu-cuda-13.5-arm64.tar.gz"}),
+    (("ubuntu", "x64"), 11, True, None, {"llama-b1-bin-ubuntu-vulkan-x64.tar.gz"}),  # driver too old for any CUDA build
+    (("ubuntu", "x64"), None, False, None, {"llama-b1-bin-ubuntu-x64.tar.gz"}),
+    (("ubuntu", "arm64"), None, False, None, {"llama-b1-bin-ubuntu-arm64.tar.gz"}),
+    (("macos", "arm64"), None, True, None, {"llama-b1-bin-macos-arm64.tar.gz"}),
+    (("macos", "x64"), None, False, None, {"llama-b1-bin-macos-x64.tar.gz"}),
+])
+def test_llamacpp_build_for_every_platform(target, cuda, gpu, backend, expected):
+    release = {"tag_name": "b1", "assets": [{"name": n} for n in REAL_ASSETS]}
+    picked = llamacpp.pick_assets(release, cuda, target, gpu=gpu, backend=backend)
+    assert {a["name"] for a in picked} == expected
+    assert llamacpp.build_label(picked) == ("Metal" if target[0] == "macos" else "CUDA" if len(expected) == 2
+                                            else "Vulkan" if "vulkan" in next(iter(expected)) else "CPU")
+
+
+def test_llamacpp_release_list_errors_are_explained(monkeypatch):
+    # Seen on GitHub's macOS runners: the API answers a rate limit with an object, not a list of releases.
+    class Resp:
+        status_code = 403
+        text = ""
+
+        def json(self):
+            return {"message": "API rate limit exceeded for 1.2.3.4."}
+
+    seen = {}
+    monkeypatch.setattr(llamacpp.requests, "get", lambda url, timeout, headers: seen.update(headers) or Resp())
+    monkeypatch.setenv("GITHUB_TOKEN", "t0ken")
+    with pytest.raises(llamacpp.EngineError, match="rate limit exceeded"):
+        llamacpp._github_releases()  # noqa: SLF001
+    assert seen["Authorization"] == "Bearer t0ken"
+
+
+def test_llamacpp_archives_extract_safely(tmp_path):
+    import io
+    import tarfile
+
+    def tarball(name, entries):
+        path = tmp_path / name
+        with tarfile.open(path, "w:gz") as tf:
+            for entry_name, link in entries:
+                info = tarfile.TarInfo(entry_name)
+                if link is None:
+                    data = b"#!/bin/sh\n"
+                    info.size, info.mode = len(data), 0o755
+                    tf.addfile(info, io.BytesIO(data))
+                else:
+                    info.type, info.linkname = tarfile.SYMTYPE, link
+                    tf.addfile(info)
+        return path
+
+    good = tarball("good.tar.gz", [("build/bin/llama-server", None), ("build/bin/libggml.so.0", None),
+                                   ("build/bin/libggml.so", "libggml.so.0")])
+    dest = tmp_path / "out"
+    dest.mkdir()
+    llamacpp.extract_archive(good, dest)
+    assert (dest / "build/bin/llama-server").read_bytes() == b"#!/bin/sh\n"
+    for bad in ([("../evil", None)], [("bin/link", "../../etc/passwd")], [("bin/abs", "/etc/passwd")]):
+        with pytest.raises(llamacpp.EngineError):
+            llamacpp.extract_archive(tarball("bad.tar.gz", bad), dest)
+    assert not (tmp_path / "evil").exists()
+
+
+def test_llamacpp_command_uses_only_flags_the_build_supports(tmp_path, monkeypatch):
+    exe = tmp_path / "llama-server.exe"
+    exe.write_text("")
+    model = moe_gguf(tmp_path / "m.gguf")
+    monkeypatch.setattr(llamacpp, "find_server", lambda binary=None: exe)
+    monkeypatch.setattr(llamacpp, "server_help", lambda e: "-fa --fit --jinja --cache-reuse --slot-save-path --metrics --spec-type")
+    cmd = llamacpp.ENGINE.command({"id": "d", "model": str(model), "context": 8192, "kind": "chat"}, 8101)
+    text = " ".join(cmd)
+    assert "--fit on" in text and "-ctk q8_0" in text and "--slot-save-path" in text and "-c 8192" in text
+    assert "--n-cpu-moe" not in text and "--load-mode" not in text
+    embed = llamacpp.ENGINE.command({"id": "e", "model": str(model), "kind": "embed"}, 8102)
+    assert "--embeddings" in embed and "--slot-save-path" not in embed
+
+
+def test_llamacpp_speaks_each_builds_flag_dialect(tmp_path, monkeypatch):
+    exe = tmp_path / "llama-server.exe"
+    exe.write_text("")
+    model = moe_gguf(tmp_path / "m.gguf")
+    monkeypatch.setattr(llamacpp, "find_server", lambda binary=None: exe)
+    dep = {"id": "d", "model": str(model), "context": 8192, "kind": "chat", "settings": {"spec": "draft-mtp"}}
+    # Help lines as llama.cpp b12931 and ik_llama.cpp e7742f5 print them.
+    mainline = ("-fit,  --fit [on|off]                   whether to adjust unset arguments\n"
+                "--spec-type none,draft-simple,draft-mtp,ngram-simple   speculative decoding types\n")
+    ik = ("         --fit                    automatically determine which tensors to offload\n"
+          "  --spec-type SPEC[:k=v,...]      canonical speculative stage entry\n"
+          "                                  types: none, draft, dflash, mtp, ngram-cache\n")
+    monkeypatch.setattr(llamacpp, "server_help", lambda e: mainline)
+    text = " ".join(llamacpp.ENGINE.command(dep, 8101))
+    assert "--fit on" in text and "--spec-type draft-mtp" in text
+    monkeypatch.setattr(llamacpp, "server_help", lambda e: ik)
+    text = " ".join(llamacpp.ENGINE.command(dep, 8101))
+    assert "--fit -" in text + " -" and "--fit on" not in text, "ik's --fit is a switch"
+    assert "--spec-type mtp" in text, "ik names llama.cpp's draft-mtp just mtp"
+    monkeypatch.setattr(llamacpp, "server_help", lambda e: "--fit [on|off]\n")
+    assert "--spec-type" not in llamacpp.ENGINE.command(dep, 8101), "an unknown type is not passed"
+
+
+def test_llamacpp_places_layers_itself_when_the_build_has_no_fit(tmp_path, monkeypatch):
+    # ik_llama.cpp has no --fit and keeps every layer on the CPU by default.
+    exe = tmp_path / "llama-server.exe"
+    exe.write_text("")
+    model = moe_gguf(tmp_path / "m.gguf")
+    monkeypatch.setattr(llamacpp, "find_server", lambda binary=None: exe)
+    monkeypatch.setattr(llamacpp, "server_help", lambda e: "-fa -ngl --n-cpu-moe --jinja --metrics")
+    dep = {"id": "d", "model": str(model), "context": 8192, "kind": "chat"}
+    monkeypatch.setattr(system, "gpu_memory", lambda: {"total_mb": 32000, "used_mb": 0, "free_mb": 32000})
+    assert " -ngl 999" in " ".join(llamacpp.ENGINE.command(dep, 8101)) and "--fit" not in llamacpp.ENGINE.command(dep, 8101)
+    monkeypatch.setattr(system, "gpu_memory", lambda: {"total_mb": 32000, "used_mb": 31000, "free_mb": 1000})
+    tight = " ".join(llamacpp.ENGINE.command(dep, 8101))
+    assert " -ngl 0" in tight, "1 GB free is below the 1.5 GB reserve: nothing goes on the GPU"
+
+
+def test_system_changes_are_refused_in_tests():
+    with pytest.raises(system.ChangeRefused):
+        system.spawn(["echo", "hi"], Path("x.log"))
+    with pytest.raises(system.ChangeRefused):
+        system.set_user_env("X", "1")
+
+
+def test_hub_routes_answer(hub_config):
+    client = TestClient(api_server.app)
+    for path in ("/hub/overview", "/hub/deployments", "/hub/doctor", "/hub/clients", "/hub/engines", "/hub/ollama/settings"):
+        body = client.get(path).json()
+        assert body["success"] is True, (path, body)
+    deps = {d["id"]: d for d in client.get("/hub/deployments").json()["deployments"]}
+    assert deps["big"]["estimate"]["basis"] in ("gguf", "measured")
+    resp = client.post("/hub/names", json={"name": "local/x", "deployment": "small"}).json()
+    assert resp["success"] and resp["names"]["local/x"] == "small"
+    assert client.post("/hub/names", json={"name": "local/y", "deployment": "missing"}).json()["success"] is False
+    _ = shutil
+
+
+def test_failures_are_explained_in_plain_language():
+    from localdeploy.hub import failures
+
+    why = failures.explain("llama_model_load: ggml_backend_cuda_buffer_type_alloc_buffer: cudaMalloc failed: out of memory")
+    assert "ran out of memory" in why["problem"] and "context" in why["action"] and "cudaMalloc" in why["evidence"]
+    assert "architecture" in failures.explain("error: unknown model architecture: 'qwen9'")["problem"]
+    assert failures.explain("all good") is None
+    # Seen on a clean ubuntu:24.04: the CPU build needs OpenMP. It is not a missing model file.
+    lib = failures.explain("/x/llama-server: error while loading shared libraries: libgomp.so.1: cannot open shared "
+                           "object file: No such file or directory")
+    assert "system library" in lib["problem"] and "libgomp1" in lib["action"] and "libgomp.so.1" in lib["evidence"]
+
+
+def test_a_crashed_server_is_restarted_with_back_off(hub_config, monkeypatch):
+    scheduler.ensure_ready("small")
+    run = state.get_run("small")
+    state.save_run("small", pid=424242)  # a process id that is gone
+    monkeypatch.setattr(system, "pid_alive", lambda pid: pid != 424242)
+    scheduler.invalidate()
+    assert all(r["dep_id"] != "small" for r in scheduler.residents()), "a crashed server holds no memory"
+    crashed = state.get_run("small")
+    assert crashed["status"] == "crashed" and crashed["extra"]["crashes"] == 1
+    assert scheduler.restart_crashed(now=crashed["extra"]["next_retry"] - 1) == [], "waits for the back-off"
+    hub_config.running_ids.discard("small")
+    assert scheduler.restart_crashed(now=crashed["extra"]["next_retry"] + 1) == ["small"]
+    assert state.get_run("small")["status"] == "running"
+    _ = run
+
+
+def test_external_servers_map_to_the_gateway_paths():
+    from localdeploy.hub.engines import external
+
+    lm = {"id": "x", "model": "qwen", "settings": {"base_url": "http://127.0.0.1:1234/v1"}}
+    dmr = {"id": "y", "model": "ai/qwen", "settings": {"base_url": "http://127.0.0.1:12434/engines/v1"}}
+    assert external.ENGINE.base_url(lm, {}) == "http://127.0.0.1:1234"
+    assert external.ENGINE.base_url(dmr, {}) == "http://127.0.0.1:12434/engines"
+    with pytest.raises(Exception):
+        external.ENGINE.base_url({"id": "z", "model": "m", "settings": {"base_url": "http://10.0.0.2:1234/v1"}}, {})
+
+
+def test_continue_config_is_valid_yaml_with_the_names(hub_config, tmp_path, monkeypatch):
+    import yaml
+
+    from localdeploy.hub import clients
+
+    path = tmp_path / "continue" / "config.yaml"
+    path.parent.mkdir(parents=True)
+    path.write_text("name: Mine\nversion: 1.0.0\nschema: v1\nmodels:\n  - name: other\n    provider: anthropic\n    model: x\n", encoding="utf-8")
+    monkeypatch.setattr(clients, "_capabilities", lambda dep: {"context": 65536, "vision": False, "reasoning": True})
+    clients.configure("continue")
+    clients.configure("continue")  # idempotent: the managed block is replaced, not repeated
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    names = [m["name"] for m in data["models"]]
+    assert names.count("local/coder") == 1 and "other" in names
+    coder = next(m for m in data["models"] if m["name"] == "local/coder")
+    assert coder["provider"] == "openai" and coder["apiBase"].endswith(":8000/v1")
+
+
+def test_continue_config_merges_into_continues_own_default(hub_config, tmp_path, monkeypatch):
+    """Continue writes ``models: []`` (and other keys after it) on first start; appending text after that was
+    invalid YAML. The names are merged into the parsed file, and an older text block is replaced."""
+    import yaml
+
+    from localdeploy.hub import clients
+
+    path = tmp_path / "continue" / "config.yaml"
+    path.parent.mkdir(parents=True)
+    path.write_text("name: Main Config\nversion: 1.0.0\nschema: v1\nmodels: []\ncontext:\n  - provider: code\n"
+                    "# --- LocalDeploy names (managed by LocalDeploy) ---\n  - name: local/old\n", encoding="utf-8")
+    monkeypatch.setattr(clients, "_capabilities", lambda dep: {"context": 65536, "vision": False, "reasoning": True})
+    clients.configure("continue")
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert data["name"] == "Main Config" and data["context"] == [{"provider": "code"}]
+    names = {m["name"]: m["roles"] for m in data["models"]}
+    assert names["local/coder"] == ["chat", "edit", "apply"] and names["local/embed"] == ["embed"]
+    assert "local/old" not in names
+    path.write_text("models: [ broken", encoding="utf-8")
+    with pytest.raises(ValueError, match="not valid YAML"):
+        clients.configure("continue")
+    assert path.read_text(encoding="utf-8") == "models: [ broken", "an unreadable file is left as it is"
+
+
+def test_a_busy_self_managed_server_is_waited_for_not_restarted(monkeypatch):
+    """Strata missed a health check under load; the hub must not restart a model its engine reports as running."""
+    from localdeploy.hub.engines import strata as strata_engine
+
+    dep = {"id": "s", "engine": "strata", "model": "s", "profile": {"strata": {}}}
+    monkeypatch.setattr(scheduler.config, "deployments", lambda include_disabled_profiles=False: {"s": dep})
+    answers = iter([False, False, True])
+    monkeypatch.setattr(strata_engine.StrataEngine, "ready", lambda self, d, r: next(answers))
+    monkeypatch.setattr(strata_engine.StrataEngine, "base_url", lambda self, d, r: "http://127.0.0.1:8080")
+    monkeypatch.setattr(scheduler, "_engine_runs", lambda engine, d: True)
+    monkeypatch.setattr(scheduler.time, "sleep", lambda s: None)
+    monkeypatch.setattr(scheduler, "start", lambda *a, **k: pytest.fail("a running server must not be restarted"))
+    run = scheduler.ensure_ready("s")
+    assert run["status"] == "running"
+
+
+def test_lm_studio_picks_are_its_gguf_builds(monkeypatch):
+    from localdeploy.hub.catalog import huggingface, lmstudio
+
+    calls = []
+
+    def api(path, **params):
+        calls.append(params)
+        return [{"id": "lmstudio-community/Qwen3.5-9B-GGUF", "pipeline_tag": "text-generation", "tags": ["gguf"], "downloads": 9},
+                {"id": "lmstudio-community/some-tts-GGUF", "pipeline_tag": "text-to-speech", "tags": ["gguf"]}]
+
+    monkeypatch.setattr(huggingface, "_api", api)
+    cards = lmstudio.search("qwen", limit=5)
+    assert calls[0]["author"] == "lmstudio-community" and calls[0]["filter"] == "gguf"
+    assert [c["id"] for c in cards] == ["lmstudio:lmstudio-community/Qwen3.5-9B-GGUF"]
+    assert cards[0]["source"] == "lmstudio" and cards[0]["name"] == "Qwen3.5-9B" and "llamacpp" in cards[0]["engines"]
+
+
+def test_llamacpp_install_switches_a_release_to_the_build_asked_for(monkeypatch, tmp_path):
+    import zipfile
+
+    class Job:
+        def __init__(self):
+            self.lines = []
+
+        def log(self, text):
+            self.lines.append(text)
+
+        def update(self, **_fields):
+            pass
+
+    names = {"cpu": "llama-b1-bin-win-cpu-x64.zip", "vulkan": "llama-b1-bin-win-vulkan-x64.zip"}
+    release = {"tag_name": "b1", "assets": [{"name": n, "size": 1, "digest": "sha256:x", "browser_download_url": f"https://x/{n}"}
+                                            for n in names.values()]}
+
+    def fetch(url, dest, sha256=None, job=None, **_kw):
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(dest, "w") as archive:
+            archive.writestr(llamacpp._EXE, url)  # noqa: SLF001 - the "binary" records which archive it came from
+        return dest
+
+    monkeypatch.setattr(llamacpp, "_github_releases", lambda: [release])
+    monkeypatch.setattr(llamacpp, "this_platform", lambda: ("win", "x64"))
+    monkeypatch.setattr(llamacpp, "_cuda_major", lambda: None)
+    monkeypatch.setattr(llamacpp, "gpu_vendors", lambda: set())
+    monkeypatch.setattr(llamacpp.download, "fetch", fetch)
+    monkeypatch.setattr(llamacpp.LlamaCppEngine, "_check_runs", lambda self, exe: None)
+    seen = {"devices": ["Vulkan0: AMD Radeon RX 7800 XT (RADV NAVI32)"]}
+    monkeypatch.setattr(llamacpp.LlamaCppEngine, "devices", lambda self, exe: seen["devices"])
+    engine = llamacpp.LlamaCppEngine()
+    assert engine.install(Job())["build"] == "CPU"
+    switched = engine.install(Job(), {"backend": "vulkan"})
+    assert switched["build"] == "Vulkan"
+    exe = Path(switched["path"])
+    assert exe.read_text() == f"https://x/{names['vulkan']}", "the Vulkan build replaced the CPU one"
+    again = Job()
+    assert engine.install(again)["build"] == "Vulkan" and "already installed" in again.lines[-1]
+    assert "warning" not in switched and switched["devices"] == seen["devices"]
+
+    # Without a Vulkan driver the Vulkan build sees no device and would run on the CPU: the install says so.
+    seen["devices"] = []
+    monkeypatch.setattr(llamacpp, "_recorded_build", lambda folder: "CPU")
+    blind = engine.install(Job(), {"backend": "vulkan"})
+    assert "found no Vulkan device" in blind["warning"]
+
+
+def test_llamacpp_lists_the_devices_a_build_sees(monkeypatch):
+    class Out:
+        returncode = 0
+        stdout = "Available devices:\n  Vulkan0: llvmpipe (LLVM 20.1.2, 256 bits) (48169 MiB, 46566 MiB free)\n"
+        stderr = "load_backend: loaded Vulkan backend\n"
+
+    monkeypatch.setattr(llamacpp.system, "run", lambda cmd, timeout=None: Out())
+    assert llamacpp.LlamaCppEngine.devices(Path("llama-server")) == ["Vulkan0: llvmpipe (LLVM 20.1.2, 256 bits) (48169 MiB, 46566 MiB free)"]
+    Out.stdout = "Available devices:\n  (none)\n"
+    assert llamacpp.LlamaCppEngine.devices(Path("llama-server")) == []
+
+
+def test_a_config_saved_with_a_byte_order_mark_still_loads(tmp_path, monkeypatch):
+    """Windows PowerShell 5.1 (run.bat) wrote config.json with a BOM, and every request then failed with a 500."""
+    path = tmp_path / "config.json"
+    path.write_bytes(b"\xef\xbb\xbf" + json.dumps({"version": 1, "profiles": {}}).encode())
+    monkeypatch.setenv("CONFIG_PATH", str(path))
+    assert api_server.load_config()["version"] == 1
+    assert config.load_full()["profiles"] == {}
+    start = (PROJECT / "scripts" / "start.ps1").read_text(encoding="utf-8")
+    assert 'Set-Content -LiteralPath ".\config.json"' not in start and "UTF8Encoding $false" in start

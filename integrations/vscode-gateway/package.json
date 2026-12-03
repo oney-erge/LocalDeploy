@@ -1,0 +1,35 @@
+{
+  "name": "localdeploy-gateway",
+  "displayName": "LocalDeploy Gateway Starter",
+  "description": "Starts the local LocalDeploy and Ollama gateway for VS Code agent clients.",
+  "version": "1.1.0",
+  "publisher": "localdeploy-local",
+  "engines": { "vscode": "^1.94.0" },
+  "categories": ["Other"],
+  "activationEvents": ["onStartupFinished"],
+  "main": "./extension.js",
+  "extensionKind": ["ui"],
+  "contributes": {
+    "viewsContainers": {
+      "secondarySidebar": [{ "id": "localdeploy-kilo", "title": "Kilo Code", "icon": "kilo-view.svg" }]
+    },
+    "commands": [{ "command": "localdeploy.gateway.start", "title": "LocalDeploy: Start Gateway" }],
+    "configuration": {
+      "title": "LocalDeploy Gateway",
+      "properties": {
+        "localdeploy.gateway.scriptPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Absolute path to LocalDeploy's start-agent-gateway.ps1."
+        },
+        "localdeploy.gateway.healthUrl": {
+          "type": "string",
+          "default": "http://127.0.0.1:8000/health",
+          "scope": "machine",
+          "description": "LocalDeploy loopback health URL."
+        }
+      }
+    }
+  }
+}

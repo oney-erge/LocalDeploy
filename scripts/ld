@@ -1,0 +1,4 @@
+#!/usr/bin/env sh
+# LocalDeploy from the terminal: ./scripts/ld status | recommend coding | pick coding | run local/coder "hi" ...
+root="$(cd "$(dirname "$0")/.." && pwd)"
+exec "$root/.venv/bin/python" -m localdeploy "$@"

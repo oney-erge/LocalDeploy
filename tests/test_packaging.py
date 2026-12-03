@@ -34,7 +34,7 @@ def test_web_dir_ships_all_ui_assets():
         assert (web_dir() / asset).is_file(), asset
     expected_modules = {
         "app.js", "shared.js", "system.js", "models.js", "chat.js",
-        "benchmark.js", "benchmark-views.js",
+        "benchmark.js", "benchmark-views.js", "hub.js", "strata.js",
     }
     assert {path.name for path in (web_dir() / "js").glob("*.js")} == expected_modules
 

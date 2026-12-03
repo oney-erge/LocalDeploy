@@ -32,15 +32,6 @@ foreach ($script in (Get-ChildItem -LiteralPath ".\scripts" -Filter "*.ps1" | Fo
     }
 }
 
-Write-Host "Checking optional llama.cpp startup is non-blocking"
-$previousEnableLlamaCpp = $env:ENABLE_LLAMA_CPP
-try {
-    $env:ENABLE_LLAMA_CPP = "true"
-    & ".\scripts\start_llamacpp.ps1" -Optional
-}
-finally {
-    $env:ENABLE_LLAMA_CPP = $previousEnableLlamaCpp
-}
 
 Write-Host "Checking API import and safety validation"
 @'

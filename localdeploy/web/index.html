@@ -4,8 +4,10 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>LocalDeploy</title>
-    <link rel="icon" type="image/png" href="favicon.png?v=20261120-ui35" />
-    <link rel="stylesheet" href="styles.css?v=20261120-ui35" />
+    <link rel="icon" type="image/png" href="favicon.png?v=20261203-ui36" />
+    <link rel="stylesheet" href="styles.css?v=20261203-ui36" />
+    <link rel="stylesheet" href="strata.css?v=20261203-ui36" />
+    <link rel="stylesheet" href="hub.css?v=20261203-ui36" />
     <script>
       // Applied synchronously, before CSS renders, so a saved preference never flashes the other theme.
       try {
@@ -19,14 +21,18 @@
   <body>
     <header class="topbar">
       <button class="brand brand-button" id="brand-home" type="button" title="Go to setup">
-        <img class="brand-icon" src="logo.svg?v=20261120-ui35" alt="" />
+        <img class="brand-icon" src="logo.svg?v=20261203-ui36" alt="" />
         <span>LocalDeploy</span>
       </button>
       <nav class="tabs" role="tablist">
         <button class="tab active" data-tab="serve" role="tab" aria-selected="true">🖥 Setup &amp; Deploy</button>
+        <button class="tab" data-tab="models" role="tab" aria-selected="false">🧩 Models</button>
+        <button class="tab" data-tab="library" role="tab" aria-selected="false">📚 Library</button>
         <button class="tab" data-tab="chat" role="tab" aria-selected="false">💬 Chat</button>
+        <button class="tab" data-tab="clients" role="tab" aria-selected="false">🔌 Clients</button>
         <button class="tab" data-tab="bench" role="tab" aria-selected="false">📊 Benchmark &amp; Compare</button>
         <button class="tab" data-tab="monitor" role="tab" aria-selected="false">📈 Monitor</button>
+        <button class="tab" data-tab="settings" role="tab" aria-selected="false">⚙ Settings</button>
       </nav>
       <div class="topbar-right">
         <div id="hw-chip" class="chip hidden" title="Detected GPU / VRAM"></div>
@@ -37,6 +43,7 @@
     </header>
 
     <main>
+      <div id="hub-jobs" class="hub-jobs hidden"></div>
       <!-- ===================== TAB 1: Setup & Deploy ===================== -->
       <section id="tab-serve" class="tab-panel active">
         <div class="hint">
@@ -416,6 +423,38 @@
           <div id="serve-result" class="result"></div>
         </div>
 
+        <!-- ============ 5a. STRATA (large MoE models across GPU, RAM and SSD) ============ -->
+        <div class="card" id="strata-card">
+          <div class="card-head">
+            <div>
+              <h2>Strata</h2>
+              <p class="muted small">Runs very large local models by splitting them across GPU, system RAM and SSD. Download, deploy, monitor and speed-test here; deployed models are registered in Kilo Code automatically.</p>
+            </div>
+            <div class="row gap" style="align-items: center">
+              <span id="strata-pill" class="badge off" title="Strata runtime status">Strata: …</span>
+              <button class="btn" id="btn-strata-refresh" data-icon="↻">Refresh</button>
+            </div>
+          </div>
+          <div id="strata-body" class="muted">Loading Strata status…</div>
+          <div class="pull-progress hidden" id="strata-job">
+            <div class="pull-progress-head">
+              <div><span class="eyebrow">Strata job</span> <strong id="strata-job-title">–</strong></div>
+              <div class="row gap" style="align-items: center">
+                <span id="strata-job-percent" class="run-percent"></span>
+                <button class="btn danger compact" id="btn-strata-job-cancel" hidden>Cancel</button>
+              </div>
+            </div>
+            <div class="run-progress-track large"><div id="strata-job-bar" class="run-progress-fill" style="width:0%"></div></div>
+            <div id="strata-job-msg" class="muted small"></div>
+            <pre id="strata-job-log" class="log"></pre>
+            <div id="strata-job-result"></div>
+          </div>
+          <details id="strata-catalog-details" style="margin-top: 0.75rem">
+            <summary class="muted">Strata model catalog &mdash; discover, check fit, create a profile</summary>
+            <div id="strata-catalog-body" class="muted">Open to load the catalog.</div>
+          </details>
+        </div>
+
         <!-- ============ 5b. DEPLOYMENT MANIFESTS (Release R5) ============ -->
         <details class="card advanced-zone" id="manifest-zone">
           <summary class="advanced-summary">
@@ -555,6 +594,73 @@
       </section>
 
       <!-- ===================== TAB 2: Chat playground ===================== -->
+      <!-- ===================== TAB 2: Benchmark & Compare ===================== -->
+      <!-- ===================== Models: running, names, deployments, groups ===================== -->
+      <section id="tab-models" class="tab-panel">
+        <div id="hub-doctor-banner" class="hub-banner hidden"></div>
+        <div class="card">
+          <div class="card-head"><div><h2>Running now</h2><p class="muted small">What holds GPU and RAM, and when each model unloads. Several models can run side by side; the least recently used is stopped when room is needed.</p></div></div>
+          <div id="hub-running"><p class="muted">Loading…</p></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><div><h2>Names</h2><p class="muted small">Clients ask for a name (for example <code>local/coder</code>). Change the deployment behind a name here and no client needs to change. A name loads its model on the first request.</p></div></div>
+          <div id="hub-names"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><div><h2>Deployments</h2><p class="muted small">A model file on an engine, with its settings. Profiles appear here too. Memory is estimated from the model file and replaced by the measured footprint after the first start.</p></div></div>
+          <div id="hub-deployments"></div>
+          <details class="hub-new">
+            <summary>New deployment</summary>
+            <div class="hub-fields">
+              <div class="hub-field"><label>Id</label><input id="hub-dep-id" placeholder="coder-qwen38-27b" /></div>
+              <div class="hub-field"><label>Engine</label><select id="hub-dep-engine"><option value="llamacpp">llama.cpp</option><option value="ollama">Ollama</option><option value="vllm">vLLM (WSL)</option><option value="afterimage">Afterimage (WSL, BF16)</option></select></div>
+              <div class="hub-field"><label>Model</label><input id="hub-dep-model" placeholder="ollama:qwen3.8:27b, a .gguf path, hf:org/repo/file.gguf, or an HF repo id" /></div>
+              <div class="hub-field"><label>Kind</label><select id="hub-dep-kind"><option>chat</option><option>embed</option><option>rerank</option></select></div>
+              <div class="hub-field"><label>Context (tokens)</label><input id="hub-dep-context" type="number" placeholder="65536" /></div>
+              <div class="hub-field"><label>Unload after idle (min, 0 = never)</label><input id="hub-dep-ttl" type="number" placeholder="30" /></div>
+              <div class="hub-field"><label>Name (optional)</label><input id="hub-dep-name" placeholder="local/coder" /></div>
+              <div class="hub-field"><label><input id="hub-dep-pin" type="checkbox" /> Pin (never evicted)</label></div>
+            </div>
+            <button class="btn primary" id="hub-dep-save">Save deployment</button>
+          </details>
+        </div>
+        <div class="card">
+          <div class="card-head"><div><h2>Groups</h2><p class="muted small">Deployments started together. <b>shared</b> runs them side by side; <b>exclusive</b> stops everything else first.</p></div></div>
+          <div id="hub-groups"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><div><h2>Setup wizard</h2><p class="muted small">Proposes names, deployments and groups from the models on this machine, plus small downloads for anything missing (embeddings, rerank). Nothing changes until you apply it.</p></div>
+            <button class="btn primary" id="hub-wizard-run">Propose a setup</button></div>
+          <div id="hub-wizard-out"></div>
+        </div>
+      </section>
+
+      <!-- ===================== Library: every model store ===================== -->
+      <section id="tab-library" class="tab-panel">
+        <div class="card">
+          <div class="card-head"><div><h2>Model library</h2><p class="muted small">Every model on this machine: Ollama, Strata, the Hugging Face cache, GGUF folders and Afterimage (WSL). Identical files are flagged; deleting shows what it frees and refuses models in use.</p></div>
+            <button class="btn" id="hub-lib-refresh">Rescan</button></div>
+          <div id="hub-lib-summary" class="row gap wrap"></div>
+          <div class="row gap wrap hub-form"><select id="hub-lib-store"><option value="">All stores</option></select><input id="hub-lib-filter" placeholder="Filter by name" />
+            <label class="small"><input id="hub-lib-unused" type="checkbox" /> unused only</label></div>
+          <div id="hub-lib-table"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><div><h2>Find models online</h2><p class="muted small">Hugging Face GGUF repos, with a fit badge per quant for this machine. Exact fit reads only the file header. Downloads resume and are checked against the published SHA-256.</p></div></div>
+          <div class="row gap wrap hub-form"><input id="hub-browse-q" placeholder="qwen3 coder gguf" size="32" /><button class="btn" id="hub-browse-go">Search</button></div>
+          <div id="hub-browse-out"></div>
+          <div id="hub-browse-files"></div>
+        </div>
+      </section>
+
+      <!-- ===================== Clients ===================== -->
+      <section id="tab-clients" class="tab-panel">
+        <div class="card">
+          <div class="card-head"><div><h2>Clients</h2><p class="muted small">Adds a <code>localdeploy</code> provider with your names to each client, keeping its other providers (a backup is saved first). Claude Code gets a launcher that points one session at the gateway.</p></div></div>
+          <div id="hub-clients"><p class="muted">Loading…</p></div>
+        </div>
+      </section>
+
       <section id="tab-chat" class="tab-panel">
         <div class="chat-shell">
           <header class="chat-topbar">
@@ -885,10 +991,34 @@
           <div id="monitor-requests-empty" class="muted small">No requests recorded yet - this fills in once you chat with or benchmark a loaded model.</div>
         </div>
       </section>
+      <!-- ===================== Settings: engines, Ollama, doctor, quality, events ===================== -->
+      <section id="tab-settings" class="tab-panel">
+        <div class="card">
+          <div class="card-head"><div><h2>Doctor</h2><p class="muted small">Configuration problems, each with a fix. Fixes keep a backup of what they change.</p></div></div>
+          <div id="hub-doctor"><p class="muted">Loading…</p></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><div><h2>Engines</h2><p class="muted small">Inference engines LocalDeploy can run. llama.cpp is installed from the official release (SHA-256 checked); vLLM and Afterimage run inside WSL2 on Windows.</p></div></div>
+          <div id="hub-engines"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><div><h2>Ollama settings</h2><p class="muted small">Server-wide settings for Ollama. LocalDeploy saves them for your user and restarts Ollama with them.</p></div></div>
+          <div id="hub-ollama"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><div><h2>Quantization quality check</h2><p class="muted small">Runs the same benchmark tests on a reference (for example the BF16 original through Afterimage) and a quantized candidate, greedy decoding, and reports the score difference.</p></div></div>
+          <div class="row gap wrap hub-form"><label class="small">Reference <select id="hub-q-ref"></select></label><label class="small">Candidate <select id="hub-q-cand"></select></label>
+            <label class="small">Tests <input id="hub-q-limit" type="number" value="8" size="3" /></label><button class="btn primary" id="hub-q-run">Run check</button></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><div><h2>Recent events</h2></div></div>
+          <div id="hub-events"></div>
+        </div>
+      </section>
     </main>
 
     <div id="ui-tooltip" class="ui-tooltip" role="tooltip" aria-hidden="true"></div>
     <div id="toasts" class="toasts" aria-live="polite"></div>
-    <script type="module" src="js/app.js?v=20261120-ui35"></script>
+    <script type="module" src="js/app.js?v=20261203-ui36"></script>
   </body>
 </html>

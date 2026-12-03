@@ -54,15 +54,26 @@ def choose_port(host: str, port: int, *, explicit: bool, attempts: int = 10) -> 
 
 
 def main(argv: list[str] | None = None) -> int:
+    args_in = sys.argv[1:] if argv is None else list(argv)
+    from .terminal import COMMANDS
+
+    if args_in and args_in[0] in COMMANDS:
+        # ``localdeploy status``, ``localdeploy run local/coder "hi"``, ...: a client of the running gateway.
+        from .terminal import main as terminal_main
+
+        terminal_main(args_in)
+        return 0
     parser = argparse.ArgumentParser(
         prog="localdeploy",
         description="Pick, deploy & benchmark the best local AI model for your machine.",
+        epilog="Terminal commands for a running LocalDeploy: " + ", ".join(sorted(COMMANDS))
+        + " (localdeploy <command> --help).",
     )
     parser.add_argument("--host", help="bind address (default: API_HOST or 127.0.0.1)")
     parser.add_argument("--port", type=int, help="port (default: API_PORT or 8000)")
     parser.add_argument("--no-browser", action="store_true", help="don't open the UI in a browser")
     parser.add_argument("--version", action="version", version=f"localdeploy {__version__}")
-    args = parser.parse_args(argv)
+    args = parser.parse_args(args_in)
 
     home = app_home()
     home.mkdir(parents=True, exist_ok=True)

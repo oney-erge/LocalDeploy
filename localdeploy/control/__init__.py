@@ -73,3 +73,15 @@ router.include_router(updates.router)
 from . import community  # noqa: E402
 
 router.include_router(community.router)
+from . import strata  # noqa: E402
+
+router.include_router(strata.router)
+
+from . import hub  # noqa: E402
+
+router.include_router(hub.router)
+
+from ..hub import ollama_api  # noqa: E402
+
+router.include_router(ollama_api.router)
+router.include_router(ollama_api.root_router)

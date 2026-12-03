@@ -1,0 +1,487 @@
+{
+ "_comment": "Hand-picked models per use case. Every ref is checked by scripts/refresh_catalogs.py. 'measured' holds results from real runs with LocalDeploy (machine named). Sizes are download sizes in GB.",
+ "reviewed": "2026-12-03",
+ "models": [
+  {
+   "id": "strata-qwen38-flash-next-iq3s",
+   "name": "Qwen3.8-Flash-Next IQ3_S (Strata)",
+   "params_b": 176.9,
+   "active_params_b": 6,
+   "use_cases": {
+    "coding": 1,
+    "long": 1,
+    "chat": 2
+   },
+   "capabilities": [
+    "tools",
+    "vision",
+    "thinking"
+   ],
+   "context": 262144,
+   "needs": {
+    "min_vram_gb": 12,
+    "min_ram_gb": 60
+   },
+   "license": "apache-2.0",
+   "description": "The strongest model a single consumer GPU can run, through Strata: dense layers and an expert cache on the GPU, experts in RAM. Runs alone.",
+   "variants": [
+    {
+     "ref": "strata:qwen/IQ3_S",
+     "engine": "strata",
+     "quant": "IQ3_S",
+     "size_gb": 83.6,
+     "context": 131072
+    }
+   ],
+   "measured": {
+    "RTX 5090 32 GB, 64 GB RAM": "165-207 tok/s on coding prompts; 128K context; needle found at 122K"
+   },
+   "measured_tps": {
+    "RTX 5090": 186
+   }
+  },
+  {
+   "id": "qwen3.8-27b",
+   "name": "Qwen3.8 27B",
+   "params_b": 27.3,
+   "use_cases": {
+    "coding": 2,
+    "chat": 1,
+    "vision": 1,
+    "long": 3
+   },
+   "capabilities": [
+    "tools",
+    "vision",
+    "thinking"
+   ],
+   "context": 262144,
+   "needs": {
+    "min_vram_gb": 20
+   },
+   "license": "apache-2.0",
+   "description": "Dense 27B with vision and MTP heads; llama.cpp drafts with MTP for about 2.4x faster generation.",
+   "variants": [
+    {
+     "ref": "ollama:qwen3.8:27b",
+     "engine": "llamacpp",
+     "quant": "Q4_K_M",
+     "size_gb": 17.7,
+     "context": 65536
+    },
+    {
+     "ref": "qwen3.8:27b",
+     "engine": "ollama",
+     "quant": "Q4_K_M",
+     "size_gb": 17.7
+    }
+   ],
+   "measured": {
+    "RTX 5090 32 GB": "184-192 tok/s on llama.cpp with MTP drafting (78-81 without); 3,500 tok/s prompt reading"
+   },
+   "measured_tps": {
+    "RTX 5090": 184
+   }
+  },
+  {
+   "id": "qwen3.6-35b-a3b",
+   "name": "Qwen3.6 35B-A3B (MoE)",
+   "params_b": 35.5,
+   "active_params_b": 3,
+   "use_cases": {
+    "coding": 3,
+    "long": 2,
+    "chat": 3
+   },
+   "capabilities": [
+    "tools",
+    "vision",
+    "thinking"
+   ],
+   "context": 262144,
+   "needs": {
+    "min_vram_gb": 8,
+    "min_ram_gb": 32
+   },
+   "license": "apache-2.0",
+   "description": "Mixture of experts with 3B active: fast, and on smaller GPUs its experts move to RAM and it stays usable.",
+   "variants": [
+    {
+     "ref": "qwen3.6:35b",
+     "engine": "ollama",
+     "quant": "Q4_K_M",
+     "size_gb": 22.6
+    },
+    {
+     "ref": "ollama:qwen3.6:35b",
+     "engine": "llamacpp",
+     "quant": "Q4_K_M",
+     "size_gb": 22.6,
+     "context": 65536
+    }
+   ]
+  },
+  {
+   "id": "qwen3-coder-30b",
+   "name": "Qwen3-Coder 30B-A3B (MoE)",
+   "params_b": 30.5,
+   "active_params_b": 3.3,
+   "use_cases": {
+    "coding": 4
+   },
+   "capabilities": [
+    "tools"
+   ],
+   "context": 262144,
+   "needs": {
+    "min_vram_gb": 8,
+    "min_ram_gb": 32
+   },
+   "license": "apache-2.0",
+   "description": "Coding-tuned mixture of experts; fast, no vision.",
+   "variants": [
+    {
+     "ref": "qwen3-coder:30b",
+     "engine": "ollama",
+     "quant": "Q4_K_M",
+     "size_gb": 19
+    }
+   ]
+  },
+  {
+   "id": "devstral-24b",
+   "name": "Devstral 24B",
+   "params_b": 24,
+   "use_cases": {
+    "coding": 5
+   },
+   "capabilities": [
+    "tools"
+   ],
+   "context": 131072,
+   "needs": {
+    "min_vram_gb": 16
+   },
+   "license": "apache-2.0",
+   "description": "Agentic coding model from Mistral, tuned for repository work.",
+   "variants": [
+    {
+     "ref": "devstral:24b",
+     "engine": "ollama",
+     "quant": "Q4_K_M",
+     "size_gb": 14
+    }
+   ]
+  },
+  {
+   "id": "gpt-oss-20b",
+   "name": "gpt-oss 20B (MoE)",
+   "params_b": 21,
+   "active_params_b": 3.6,
+   "use_cases": {
+    "chat": 2,
+    "coding": 6
+   },
+   "capabilities": [
+    "tools",
+    "thinking"
+   ],
+   "context": 131072,
+   "needs": {
+    "min_vram_gb": 16
+   },
+   "license": "apache-2.0",
+   "description": "OpenAI's open-weight reasoning model; quick mixture of experts.",
+   "variants": [
+    {
+     "ref": "gpt-oss:20b",
+     "engine": "ollama",
+     "quant": "MXFP4",
+     "size_gb": 14
+    }
+   ]
+  },
+  {
+   "id": "qwen3.5-9b",
+   "name": "Qwen3.5 9B",
+   "params_b": 9,
+   "use_cases": {
+    "fast": 1,
+    "chat": 4,
+    "coding": 7,
+    "vision": 3
+   },
+   "capabilities": [
+    "tools",
+    "vision",
+    "thinking"
+   ],
+   "context": 262144,
+   "needs": {
+    "min_vram_gb": 8
+   },
+   "license": "apache-2.0",
+   "description": "The best small all-rounder: tools, vision and long context in 6.6 GB.",
+   "variants": [
+    {
+     "ref": "qwen3.5:9b",
+     "engine": "ollama",
+     "quant": "Q4_K_M",
+     "size_gb": 6.6
+    }
+   ],
+   "measured": {
+    "RTX 5090 32 GB": "184 tok/s streaming on Ollama; 5 of 5 agent checks through local/fast"
+   },
+   "measured_tps": {
+    "RTX 5090": 184
+   }
+  },
+  {
+   "id": "qwen3.5-4b",
+   "name": "Qwen3.5 4B",
+   "params_b": 4,
+   "use_cases": {
+    "fast": 2,
+    "chat": 6,
+    "coding": 8
+   },
+   "capabilities": [
+    "tools",
+    "vision",
+    "thinking"
+   ],
+   "context": 262144,
+   "needs": {
+    "min_vram_gb": 4
+   },
+   "license": "apache-2.0",
+   "description": "For 4-6 GB GPUs or as a helper model next to a big one.",
+   "variants": [
+    {
+     "ref": "qwen3.5:4b",
+     "engine": "ollama",
+     "quant": "Q4_K_M",
+     "size_gb": 3.3
+    }
+   ]
+  },
+  {
+   "id": "qwen3.5-2b",
+   "name": "Qwen3.5 2B",
+   "params_b": 2,
+   "use_cases": {
+    "fast": 3,
+    "chat": 8
+   },
+   "capabilities": [
+    "tools",
+    "vision"
+   ],
+   "context": 262144,
+   "needs": {
+    "min_vram_gb": 0
+   },
+   "license": "apache-2.0",
+   "description": "Runs on almost anything, including the CPU.",
+   "variants": [
+    {
+     "ref": "qwen3.5:2b",
+     "engine": "ollama",
+     "quant": "Q4_K_M",
+     "size_gb": 2.7
+    }
+   ]
+  },
+  {
+   "id": "gemma3-12b",
+   "name": "Gemma 3 12B",
+   "params_b": 12,
+   "use_cases": {
+    "chat": 5,
+    "vision": 4
+   },
+   "capabilities": [
+    "vision"
+   ],
+   "context": 131072,
+   "needs": {
+    "min_vram_gb": 10
+   },
+   "license": "gemma",
+   "description": "Google's mid-size model; strong writing and vision.",
+   "variants": [
+    {
+     "ref": "gemma3:12b",
+     "engine": "ollama",
+     "quant": "Q4_K_M",
+     "size_gb": 8.2
+    }
+   ]
+  },
+  {
+   "id": "qwen3-vl-8b",
+   "name": "Qwen3-VL 8B",
+   "params_b": 8,
+   "use_cases": {
+    "vision": 2
+   },
+   "capabilities": [
+    "vision",
+    "tools"
+   ],
+   "context": 262144,
+   "needs": {
+    "min_vram_gb": 8
+   },
+   "license": "apache-2.0",
+   "description": "A vision specialist: screenshots, documents, charts.",
+   "variants": [
+    {
+     "ref": "qwen3-vl:8b",
+     "engine": "ollama",
+     "quant": "Q4_K_M",
+     "size_gb": 6.2
+    }
+   ]
+  },
+  {
+   "id": "qwen3-vl-4b",
+   "name": "Qwen3-VL 4B",
+   "params_b": 4,
+   "use_cases": {
+    "vision": 5
+   },
+   "capabilities": [
+    "vision",
+    "tools"
+   ],
+   "context": 262144,
+   "needs": {
+    "min_vram_gb": 4
+   },
+   "license": "apache-2.0",
+   "description": "Vision on small GPUs.",
+   "variants": [
+    {
+     "ref": "qwen3-vl:4b",
+     "engine": "ollama",
+     "quant": "Q4_K_M",
+     "size_gb": 3.3
+    }
+   ]
+  },
+  {
+   "id": "qwen3-embedding-0.6b",
+   "name": "Qwen3-Embedding 0.6B",
+   "params_b": 0.6,
+   "use_cases": {
+    "embed": 1
+   },
+   "capabilities": [
+    "embedding"
+   ],
+   "context": 32768,
+   "needs": {
+    "min_vram_gb": 0
+   },
+   "license": "apache-2.0",
+   "description": "Small, strong multilingual embeddings for code and document search.",
+   "variants": [
+    {
+     "ref": "hf:Qwen/Qwen3-Embedding-0.6B-GGUF/Qwen3-Embedding-0.6B-Q8_0.gguf",
+     "engine": "llamacpp",
+     "quant": "Q8_0",
+     "size_gb": 0.64
+    },
+    {
+     "ref": "qwen3-embedding:0.6b",
+     "engine": "ollama",
+     "quant": "Q8_0",
+     "size_gb": 0.6
+    }
+   ],
+   "measured": {
+    "RTX 5090 / Ryzen 16-core": "1024-dim; loads in 1.5 s; runs on the CPU next to a full GPU"
+   }
+  },
+  {
+   "id": "embeddinggemma-300m",
+   "name": "EmbeddingGemma 300M",
+   "params_b": 0.3,
+   "use_cases": {
+    "embed": 2
+   },
+   "capabilities": [
+    "embedding"
+   ],
+   "context": 2048,
+   "needs": {
+    "min_vram_gb": 0
+   },
+   "license": "gemma",
+   "description": "Tiny embeddings model for short passages.",
+   "variants": [
+    {
+     "ref": "embeddinggemma:300m",
+     "engine": "ollama",
+     "quant": "BF16",
+     "size_gb": 0.6
+    }
+   ]
+  },
+  {
+   "id": "qwen3-reranker-0.6b",
+   "name": "Qwen3-Reranker 0.6B",
+   "params_b": 0.6,
+   "use_cases": {
+    "rerank": 1
+   },
+   "capabilities": [
+    "rerank"
+   ],
+   "context": 32768,
+   "needs": {
+    "min_vram_gb": 0
+   },
+   "license": "apache-2.0",
+   "description": "Reranks search results; pairs with Qwen3-Embedding.",
+   "variants": [
+    {
+     "ref": "hf:ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF/qwen3-reranker-0.6b-q8_0.gguf",
+     "engine": "llamacpp",
+     "quant": "Q8_0",
+     "size_gb": 0.64
+    }
+   ],
+   "measured": {
+    "RTX 5090 / Ryzen 16-core": "put the right document first (0.988) in the live check"
+   }
+  },
+  {
+   "id": "bge-reranker-v2-m3",
+   "name": "BGE Reranker v2 M3",
+   "params_b": 0.57,
+   "use_cases": {
+    "rerank": 2
+   },
+   "capabilities": [
+    "rerank"
+   ],
+   "context": 8192,
+   "needs": {
+    "min_vram_gb": 0
+   },
+   "license": "apache-2.0",
+   "description": "Multilingual reranker, widely used.",
+   "variants": [
+    {
+     "ref": "hf:gpustack/bge-reranker-v2-m3-GGUF/bge-reranker-v2-m3-Q4_K_M.gguf",
+     "engine": "llamacpp",
+     "quant": "Q4_K_M",
+     "size_gb": 0.44
+    }
+   ]
+  }
+ ]
+}

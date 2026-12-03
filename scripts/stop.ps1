@@ -103,9 +103,11 @@ else {
 }
 
 Stop-PidFile -Path ".\logs\llama_server.pid" -Label "llama.cpp server" -CommandLineLike "*llama-server*"
-Get-Process "llama-server" -ErrorAction SilentlyContinue | ForEach-Object {
-    Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
-    Write-Step "Stopped llama.cpp server (PID: $($_.Id))"
+# Stop only the model servers LocalDeploy started (it records their PIDs). Other llama-server processes on this
+# machine, including Ollama's own runners, are left alone.
+if (Test-Path ".\.venv\Scripts\python.exe") {
+    $stoppedModels = & ".\.venv\Scripts\python.exe" -c "from localdeploy.hub import scheduler; print(', '.join(scheduler.stop_managed()))" 2>$null
+    if ($stoppedModels) { Write-Step "Stopped model servers: $stoppedModels" }
 }
 
 # Servers LocalDeploy started itself (managed chat models, decision models) leave a pid file; it is stale once they are stopped.

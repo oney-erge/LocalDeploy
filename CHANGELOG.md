@@ -2,6 +2,82 @@
 
 All notable changes to this project should be documented here.
 
+## Unreleased
+
+### One scheduler, one CLI, one UI (the model hub merged with 0.7.0)
+
+- **One lifecycle for every server LocalDeploy starts.** `"managed": true` llama.cpp profiles now run on the hub's
+  scheduler: several fit side by side, the least recently used idle one makes room, a crashed one restarts, a changed
+  profile restarts on its next request. The request leases of 0.7.0 carry over and now cover hub names too (streams
+  included): a server that is answering, or whose last request timed out, is never evicted, idle-stopped or replaced,
+  and Free memory names it instead of stopping it.
+- **One llama-server lookup** for chat and decision models: the profile's `server_path`, `LLAMACPP_SERVER_PATH`, a build
+  installed from Settings -> Engines, PATH, or WinGet.
+- **One command:** the hub's terminal commands are `localdeploy status`, `recommend`, `pick`, `get`, `run`, `stop`,
+  `check`, `library`, `downloads`, `doctor`, ... (`localdeploy` alone still starts the server).
+- **One tool-calling path:** `/v1/messages` (Anthropic) runs on the same chat route as `/v1/chat/completions`. A backend's
+  "prompt does not fit the context" error is a 400 `context_length_exceeded`, which agent clients answer by compacting.
+- **UI:** Models, Library, Clients and Settings tabs and the Strata card join the 0.7.0 UI (asset version `ui36`).
+- **Removed:** `scripts/start_llamacpp.ps1` (set `"managed": true` on a llama.cpp profile instead), and the hub's
+  `LLAMACPP_EXTERNAL` switch (a llama.cpp profile without `managed` is a server you run yourself).
+- **Continue** now gets valid YAML: a fresh Continue install writes `models: []`, and the text LocalDeploy appended
+  after it hid every model. The names are merged into the parsed file; embedding names get Continue's embed role.
+  Checked with Continue 2.0.0 and its CLI.
+- **LM Studio's picks** (its `lmstudio-community` GGUF builds) are a Discover source.
+- **Offline mode** also switches off the llama.cpp installer and Strata's remote inspection; the egress self-test
+  covers every hub internet action.
+- **macOS:** `start.sh` read `.env` with a here-document inside a process substitution, which macOS's bash 3.2 cannot
+  parse, so it never started on a Mac.
+- **CI** also runs `start.ps1` on a Windows machine without Python and checks that it says what to install.
+- **Windows:** `start.ps1` under Windows PowerShell 5.1 (what `run.bat` uses) wrote `config.json` with a byte-order mark, and the server then answered every request that reads the configuration with a 500. It now writes plain UTF-8, and both configuration readers accept a byte-order mark.
+- **llama.cpp install** lists the devices the build sees and warns when a CUDA, Vulkan or Metal build finds none, instead of running on the CPU without saying so.
+- **Docs:** the generated curated list is `docs/RECOMMENDED_MODELS.md`; `docs/MODELS.md` keeps the benchmark runs.
+  The doc generator and checker see routes in included routers again (FastAPI 0.165 no longer copies them).
+
+### Discover, Get & run, and release quality
+
+- **Discover** searches Hugging Face, the Ollama library, LM Studio's picks, Strata, llmfit and a curated list at once (`GET /hub/discover`), with exact memory estimates read from the model file's header before a download.
+- **Recommender** (`localdeploy recommend`, `GET /hub/recommend`): the best models for this machine per use case, from its GPU, VRAM, RAM and memory bandwidth, with a one-sentence reason and a predicted (later measured) speed. Works without a GPU: speed is predicted from RAM bandwidth, and when nothing is fast enough the best of the slower models is returned and labelled so.
+- **Get & run** (`localdeploy get`, `POST /hub/get-and-run`) and **pick the best model** (`localdeploy pick`): download through a queue that survives restarts, deploy, name, start and quick-check in one step.
+- **Quick check** (`localdeploy check`) on every engine, and **compare** two or more names on the same prompts.
+- **Ollama-compatible API** (`/api/*`): apps that only speak Ollama, including the `ollama` CLI, can use every engine. **`localdeploy <command>`** does all of the above from the terminal (`localdeploy` alone still starts the server).
+- **Your own servers** (LM Studio, Docker Model Runner, TabbyAPI, KoboldCpp, Jan, llamafile) are found and can sit behind a name.
+- **Reliability:** crashed servers restart after 30 s, 2 min and 10 min; failures are explained in plain words from the log; a busy server is waited for, not restarted; per-deployment logs.
+- **llama.cpp for every platform:** the installer picks CUDA, Vulkan (AMD, Intel), Metal (macOS) or CPU on Windows, Linux and macOS, x64 and arm64, and checks that the build starts.
+- **One code path each:** one client-config writer, one job runner, one request forwarder for names and Strata profiles, the old fixed-port llama.cpp path and four superseded scripts removed.
+- **Docs** rewritten; `docs/API.md` and `docs/RECOMMENDED_MODELS.md` are generated from the code, and a checker fails when a doc names something that does not exist.
+- **CI:** pytest on Linux and Windows, the start/stop scripts on Windows, and an end-to-end clean install (`scripts/install_check.py`) on `ubuntu:24.04` and macOS.
+- **Fixes:** `scripts/stop.ps1` stopped every `llama-server` on the machine, including Ollama's; `start.ps1` force-stopped whatever held its port; `start.sh` was not executable in git; a fresh install named a default model that was not installed.
+
+### Model hub
+
+- **One place for every local model** ([docs/HUB.md](docs/HUB.md)): new Models, Library, Clients and Settings tabs and the `/hub/*` API. Profiles keep their routes.
+- **Engine plug-ins** with one interface: Ollama, llama.cpp (official build installed and SHA-256 checked; runs Ollama's own model files in place), Strata, Afterimage (WSL2) and vLLM (WSL2, installed on request).
+- **Names and groups:** clients ask for `local/coder`, `local/fast`, `local/embed`, `local/rerank` and so on; the model behind a name can change without touching any client. A name loads its model on the first request.
+- **Scheduler:** deployments run side by side within the VRAM/RAM budget, the least recently used one is evicted when room is needed, and idle ones unload (vLLM sleeps). Pinned deployments, exclusive deployments and group members are respected. Footprints are measured after each start.
+- **Estimates from the model file:** a GGUF reader (local or over HTTP range requests) splits MoE experts from dense weights and computes the KV cost per token.
+- **Library** across Ollama, Strata, the Hugging Face cache, GGUF folders and Afterimage, with what uses each model, shared and duplicate files, and a delete preview. Hugging Face search with fit badges and verified, resumable downloads.
+- **Embeddings and rerank** through `/v1/embeddings` and the new `/v1/rerank` for hub names.
+- **Defaults measured on an RTX 5090:** llama.cpp loads without memory-mapping when the model fits the GPU (1.5 GB of RAM instead of 15.7 GB, 3.6 s instead of 10.7 s); MTP drafting is on when a model has MTP heads (2.4× faster here); the prompt cache is saved at stop and restored at start (a 56K-token prompt answered in 0.4 s after a restart).
+- **Tuning, doctor, setup wizard, Ollama settings, client set-up** (Kilo, OpenCode, Continue, a Claude Code launcher) and a **quantization quality check** against the BF16 original through Afterimage.
+- **Fixes:** the prompt-size guard crashed on JSON-schema `type` fields (Claude Code's tool schemas); the test suite no longer unloads or pulls models in the machine's real Ollama.
+
+### Strata backend
+
+- **New backend `strata`** ([docs/STRATA.md](docs/STRATA.md)). Profiles with a `strata` block map one-to-one onto `strata launch` flags, so any Strata-supported model (or your own GGUF files) works without code changes. A data-driven catalog (`localdeploy/strata/catalog.json`, overridable by `strata_catalog.local.json`) covers model discovery, and `/strata/inspect` checks a Hugging Face repo before downloading it.
+- **Lifecycle:** install (SHA-256-checked installer), plan, resumable download with live progress, deploy with a memory pre-flight, readiness check and warm-up, stop, switch. Deploying a Strata model unloads Ollama models first; Replace served model and Free memory also stop Strata.
+- **Memory estimate:** `/system/fit-check` for Strata profiles models the GPU / RAM / SSD split (dense layers + KV + expert cache on the GPU, experts in RAM, n-gram table on the SSD). It separates "won't fit" from "fits but blocked right now" and names the processes holding VRAM.
+- **Monitoring and benchmarking:** `/strata/metrics` (server state, tok/s, GPU, RAM, context); a speed test with exact token counts (time to first token, prompt and decode tok/s per context length, needle retrieval, target tok/s); `scripts/strata_e2e.py` for agent-style end-to-end checks.
+- **API serving:** `/v1/chat/completions` and `/v1/messages` forward requests for Strata profiles as they are (streaming, tools, `reasoning_content`) and keep LocalDeploy's guardrails. Unknown OpenAI request fields are now kept instead of dropped.
+- **Kilo Code:** deployed models are merged into `~/.config/kilo/kilo.jsonc` (backup kept, other providers untouched) and verified with Kilo's own CLI. Long-running settings cover provider timeouts, compaction and Strata's server defaults.
+- **UI:** a Strata card on Setup & Deploy (`localdeploy/web/js/strata.js`, `localdeploy/web/strata.css`).
+- **Fixes from the first live deploy:**
+  - Kilo now lists one model per profile, not two. `limit.input` no longer subtracts Kilo's compaction buffer twice, so compaction starts at about 82K tokens of a 128K window instead of 65K.
+  - "Serving" now marks only the profile Strata actually runs. Several profiles can share a port.
+  - A server that is already running no longer counts against its own memory estimate, and free RAM just above the experts is a note, not a blocker.
+  - The test suite can no longer stop a real Strata server or touch Kilo's config, Strata's run defaults or keep-awake. Before, `/models/free` in a route test stopped the live deployment.
+  - `scripts/strata_e2e.py` runs the test repository without `python -I`, which since Python 3.11 drops the script's folder from `sys.path`. Its tool checks judge the protocol, not which tool the model picks first.
+
 ## 0.7.0 - 2026-11-20
 
 - The README, the API guide and the package description now describe every way to use LocalDeploy, not only the OpenAI-compatible

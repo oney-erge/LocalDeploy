@@ -23,7 +23,22 @@ For API-only startup, use `.\run.ps1 -NoBrowser` on Windows or `./run.sh --no-br
 
 The launchers read `API_HOST` and `API_PORT` from `.env`. When the server binds to `0.0.0.0`, the local browser link still uses `127.0.0.1`. On macOS and Linux, `start.sh` starts an installed Ollama server when needed. Use `START_OLLAMA=false` when Ollama is managed elsewhere, and `./scripts/stop.sh --ollama` to stop a server started by the launcher.
 
-llama.cpp is optional. Normal startup skips an incomplete llama.cpp configuration and leaves Ollama features available. Run `.\scripts\start_llamacpp.ps1` when you are intentionally starting a GGUF profile and want configuration errors to stop the launch.
+llama.cpp is optional: install it from **Settings → Engines** (or point `LLAMACPP_SERVER_PATH` at your own `llama-server`). LocalDeploy then starts `llama-server` itself for managed llama.cpp profiles and for deployments, on the first request.
+
+## The tabs
+
+| Tab | What it is for |
+| --- | --- |
+| **Setup & Deploy** | Hardware, recommended models, the model catalog, the quant advisor, pulling and importing, deploying profiles, and the Strata card |
+| **Models** | What is running (VRAM/RAM bars, idle timers, Stop), names, deployments (memory estimate, measured footprint, Start/Stop/Tune), groups, the setup wizard |
+| **Library** | Every model on disk across Ollama, Strata, the Hugging Face cache, GGUF folders and WSL; what uses each; delete with a preview; "Run on llama.cpp"; Hugging Face search with fit badges and verified downloads |
+| **Chat** | Chat with a loaded profile, with attachments and markdown |
+| **Clients** | One click to add the names to Kilo Code, OpenCode and Continue, or write the Claude Code launcher |
+| **Benchmark & Compare** | Benchmark runs, leaderboard, report cards |
+| **Monitor** | Live GPU and memory use, request history and sustained-usage alerts |
+| **Settings** | Doctor (problems with one-click fixes), engines (install/update llama.cpp and vLLM), Ollama server settings, the quantization quality check, recent events |
+
+Discover across every catalog, the recommender and Get & run are also available as `localdeploy` commands ([CLI.md](CLI.md)) and through the `/hub` API ([HUB.md](HUB.md)).
 
 ## Setup and Deploy
 

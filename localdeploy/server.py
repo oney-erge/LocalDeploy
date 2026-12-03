@@ -35,10 +35,12 @@ from localdeploy.backends.openai_compatible import (
     embed_openai_compatible,
     stream_openai_compatible,
 )
+from localdeploy.backends.strata import call_strata, strata_health_cached
 from localdeploy.utils import (
     BackendCallError,
     api_token,
     app_home,
+    enable_strata,
     enable_web_ui,
     env_bool,
     env_float,
@@ -58,7 +60,7 @@ APP_DIR = Path(__file__).resolve().parents[1]
 APP_HOME = app_home()
 load_dotenv(APP_HOME / ".env")
 
-SUPPORTED_BACKENDS = {"ollama", "llamacpp", "lmstudio", "vllm", "docker", "openai", decision.DECISION_BACKEND}
+SUPPORTED_BACKENDS = {"ollama", "llamacpp", "strata", "lmstudio", "vllm", "docker", "openai", decision.DECISION_BACKEND}
 
 
 class ChatRequest(BaseModel):
@@ -105,6 +107,8 @@ class EstimateRequest(VisionRequest):
 
 
 class OpenAIChatMessage(BaseModel):
+    model_config = {"extra": "allow"}  # keep fields such as reasoning_content when a client echoes history back
+
     role: str
     content: Any = None
     name: Optional[str] = None
@@ -113,6 +117,10 @@ class OpenAIChatMessage(BaseModel):
 
 
 class OpenAIChatCompletionRequest(BaseModel):
+    # Unknown fields (reasoning_effort, top_k, stop, parallel_tool_calls, ...) are kept so Strata-backed
+    # profiles can be served by a transparent proxy; other backends simply ignore them.
+    model_config = {"extra": "allow"}
+
     model: str = Field(default="gemma3_4b_ollama_safe")
     messages: List[OpenAIChatMessage]
     temperature: Optional[float] = None
@@ -131,6 +139,7 @@ class OpenAIChatCompletionRequest(BaseModel):
     tools: Optional[List[Dict[str, Any]]] = None
     tool_choice: Optional[Any] = None
     parallel_tool_calls: Optional[bool] = None
+    stream_options: Optional[Dict[str, Any]] = None
 
 
 class OpenAIEmbeddingRequest(BaseModel):
@@ -178,6 +187,7 @@ class LocalLLMResponse(BaseModel):
     max_output_tokens_used: Optional[int] = None
     warning: Optional[str] = None
     error: Optional[str] = None
+    usage: Optional[Dict[str, Any]] = None  # backend-reported token counts when available (Strata)
 
 
 def get_config_path() -> Path:
@@ -204,7 +214,8 @@ def load_config() -> Dict[str, Any]:
             "global_defaults": {"safe_mode": True, "stream": False, "require_gpu_only": False},
             "profiles": {},
         }
-    with path.open("r", encoding="utf-8") as handle:
+    # utf-8-sig: a file saved with a byte-order mark (Windows PowerShell 5.1, Notepad) reads the same.
+    with path.open("r", encoding="utf-8-sig") as handle:
         return json.load(handle)
 
 
@@ -320,6 +331,18 @@ def clamp_or_error(
     return requested
 
 
+def llamacpp_enabled() -> bool:
+    """On when LocalDeploy's llama.cpp is installed, unless ENABLE_LLAMA_CPP says otherwise."""
+    if os.getenv("ENABLE_LLAMA_CPP") is not None:
+        return env_bool("ENABLE_LLAMA_CPP", False)
+    try:
+        from localdeploy.hub.engines.llamacpp import find_server
+
+        return find_server() is not None
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def resolve_profile(
     config: Dict[str, Any],
     request_data: Dict[str, Any],
@@ -371,6 +394,8 @@ def resolve_profile(
             )
     elif require_gpu_only():
         gpu_layers = str(profile.get("gpu_layers") or "").strip().lower()
+        if backend == "strata":
+            return profile_name, profile, "GPU-only mode is enabled; Strata splits models across GPU, RAM and SSD, so it is refused."
         if backend != "llamacpp":
             return profile_name, profile, (
                 f"GPU-only mode is enabled, but profile '{profile_name}' uses backend '{backend}'. "
@@ -382,11 +407,14 @@ def resolve_profile(
                 "Set gpu_layers to 'all' so startup fails instead of falling back to CPU."
             )
 
-    if backend == "llamacpp" and not env_bool("ENABLE_LLAMA_CPP", False):
+    if backend == "strata" and not enable_strata():
+        return profile_name, profile, "Strata backend is disabled. Set ENABLE_STRATA=true."
+
+    if backend == "llamacpp" and not llamacpp_enabled():
         return (
             profile_name,
             profile,
-            "llama.cpp backend is disabled. Set ENABLE_LLAMA_CPP=true after starting a local llama-server.",
+            "llama.cpp backend is disabled. Install llama.cpp from Settings → Engines (or set ENABLE_LLAMA_CPP=true).",
         )
 
     if backend != decision.DECISION_BACKEND:  # decision models run in-process; the HTTP adapter checks its own URL
@@ -718,6 +746,7 @@ def make_success_response(
             max_output_tokens_used=prepared["max_output_tokens_used"],
             warning=warning,
             error=None,
+            usage=prepared.get("usage"),
         )
     )
 
@@ -786,6 +815,9 @@ def run_local_request(kind: str, request_data: Dict[str, Any]) -> Dict[str, Any]
         elif prepared["backend"] in {"lmstudio", "vllm", "docker", "openai"}:
             details = call_openai_compatible(prepared)
             content = details.get("content") or ""
+        elif prepared["backend"] == "strata":
+            content = call_strata(prepared)
+            details = {"content": content, "tool_calls": [], "metrics": {}}
         else:
             raise BackendCallError(f"Unsupported backend '{prepared['backend']}'.")
     except BackendCallError as exc:
@@ -1001,8 +1033,27 @@ def openai_error_status(error: str) -> int:
     return 502
 
 
+_CONTEXT_OVERFLOW_TERMS = (
+    "context length", "context window", "context size", "context_length_exceeded",
+    "prompt is too long", "exceed_context_size", "input is too long",
+)
+
+
+def is_context_overflow(error: str) -> bool:
+    """A backend's "the prompt does not fit the context" message, which agent clients answer by compacting history."""
+    lowered = error.lower()
+    return any(term in lowered for term in _CONTEXT_OVERFLOW_TERMS)
+
+
 def openai_error_response(result: Dict[str, Any]) -> JSONResponse:
     error = str(result.get("error") or "LocalDeploy request failed.")
+    if is_context_overflow(error):
+        # A recognizable 400, so agent clients compact their history instead of losing messages.
+        return JSONResponse(
+            status_code=400,
+            content={"error": {"message": f"Maximum context length exceeded: {error}",
+                               "type": "invalid_request_error", "param": None, "code": "context_length_exceeded"}},
+        )
     return JSONResponse(
         status_code=openai_error_status(error),
         content={
@@ -1313,7 +1364,7 @@ def _extract_token(request: Request) -> str:
     auth = request.headers.get("authorization", "")
     if auth.lower().startswith("bearer "):
         return auth[7:].strip()
-    return request.headers.get("x-api-token") or request.query_params.get("token", "")
+    return request.headers.get("x-api-token") or request.headers.get("x-api-key") or request.query_params.get("token", "")
 
 
 @app.middleware("http")
@@ -1357,7 +1408,22 @@ def health() -> Dict[str, Any]:
         models, ollama_error = ollama_models_cached(ollama_base)
         ollama_reachable = ollama_error is None
     llama_base = os.getenv("LLAMACPP_BASE_URL", "http://127.0.0.1:8080")
-    llama_status = llama_health_cached(llama_base) if env_bool("ENABLE_LLAMA_CPP", False) else {"enabled": False}
+    external_llamacpp = env_bool("ENABLE_LLAMA_CPP", False)
+    llama_status = (
+        llama_health_cached(llama_base) if external_llamacpp else {"enabled": llamacpp_enabled(), "managed": True}
+    )
+    strata_base = os.getenv("STRATA_BASE_URL", "http://127.0.0.1:8080")
+    # Like Ollama and llama.cpp above, /health never waits on a Strata that is not in use: it is probed only when an
+    # enabled profile runs on it, and the answer is remembered for a few seconds.
+    strata_in_use = enable_strata() and any(
+        str(p.get("backend")) == "strata" and p.get("enabled") for p in (config.get("profiles") or {}).values()
+    )
+    strata_status = (
+        dict(strata_health_cached(strata_base)) if strata_in_use else {"enabled": enable_strata(), "in_use": False}
+    )
+    strata_status["base_url"] = strata_base
+    if external_llamacpp and enable_strata() and strata_base.rstrip("/") == llama_base.rstrip("/"):
+        strata_status["warning"] = "STRATA_BASE_URL and LLAMACPP_BASE_URL are the same port; only one server can listen there."
     return {
         "success": True,
         "server": "ok",
@@ -1373,6 +1439,7 @@ def health() -> Dict[str, Any]:
         "llamacpp": llama_status,
         "managed_llamacpp": llamacpp_managed.status(),
         "decision": {"loaded": decision.status()},
+        "strata": strata_status,
         "limits": get_global_limits(),
     }
 
@@ -1396,6 +1463,17 @@ def models() -> Dict[str, Any]:
         for name, profile in config.get("profiles", {}).items()
         if profile.get("backend") == "llamacpp"
     ]
+    strata_profiles = [
+        {
+            "profile": name,
+            "model_id": profile.get("model_id"),
+            "enabled": profile.get("enabled", False),
+            "quantization": profile.get("quantization"),
+            "context_limit": profile.get("context_limit"),
+        }
+        for name, profile in config.get("profiles", {}).items()
+        if profile.get("backend") == "strata"
+    ]
     return {
         "success": True,
         "ollama": {
@@ -1404,6 +1482,7 @@ def models() -> Dict[str, Any]:
             "error": ollama_error,
         },
         "llamacpp_profiles": llama_profiles,
+        "strata_profiles": strata_profiles,
     }
 
 
@@ -1411,6 +1490,13 @@ def models() -> Dict[str, Any]:
 def openai_models() -> Dict[str, Any]:
     config = load_config()
     data = []
+    if enable_web_ui():
+        try:
+            from localdeploy.hub.proxy import models_list
+
+            data.extend(models_list())  # hub names first: local/coder, local/fast, ...
+        except Exception:  # noqa: BLE001 - the model list must never fail because of the hub
+            pass
     for name, profile in config.get("profiles", {}).items():
         if not profile.get("enabled", False):
             continue
@@ -1455,6 +1541,15 @@ def chat(request: ChatRequest) -> Dict[str, Any]:
 
 @app.post("/v1/chat/completions", response_model=None)
 def openai_chat_completions(request: OpenAIChatCompletionRequest) -> Any:
+    # Names and Strata profiles are forwarded unchanged (streaming, tools and reasoning pass through) to the
+    # engine that serves them, which is started on the first request.
+    hub_target = _hub_target(request.profile or request.model) or _profile_passthrough(request.profile or request.model)
+    if hub_target:
+        from localdeploy.hub.proxy import forward
+
+        body = request.model_dump(exclude_none=True)
+        body["model"] = request.profile or request.model
+        return forward(hub_target, "chat", body)
     if request.stream:
         return openai_stream_response(request)
     payload, has_images = openai_request_to_local_payload(request)
@@ -1464,8 +1559,58 @@ def openai_chat_completions(request: OpenAIChatCompletionRequest) -> Any:
     return openai_chat_completion_response(request, result)
 
 
+@app.post("/v1/messages", response_model=None)
+def anthropic_messages(request: Dict[str, Any]) -> Any:
+    from localdeploy.anthropic_api import messages_response
+
+    hub_target = _hub_target(request.get("model")) or _profile_passthrough(request.get("model"))
+    if hub_target:
+        from localdeploy.hub.proxy import forward
+
+        return forward(hub_target, "messages", request)
+    return messages_response(request)
+
+
+def _profile_passthrough(model: Any) -> Optional[str]:
+    if not isinstance(model, str):
+        return None
+    from localdeploy.hub.proxy import profile_target
+
+    return profile_target(model)
+
+
+def _hub_target(model: Any) -> Optional[str]:
+    """The hub deployment behind a client-facing name (local/coder, ...), or None for profiles and unknown names."""
+    if not enable_web_ui() or not isinstance(model, str):
+        return None
+    try:
+        from localdeploy.hub.proxy import target
+
+        return target(model)
+    except Exception:  # noqa: BLE001 - a broken hub config must not break profile routing
+        return None
+
+
+@app.post("/v1/rerank", response_model=None)
+@app.post("/rerank", response_model=None)
+def rerank(request: Dict[str, Any]) -> Any:
+    hub_target = _hub_target(request.get("model"))
+    if not hub_target:
+        return JSONResponse(status_code=404, content={"error": {
+            "message": "Rerank needs a hub name for a rerank model (for example local/rerank). Create one on the Deploy tab.",
+            "type": "localdeploy_error", "code": "rerank_model_not_found"}})
+    from localdeploy.hub.proxy import forward
+
+    return forward(hub_target, "rerank", request)
+
+
 @app.post("/v1/embeddings")
 def openai_embeddings(request: OpenAIEmbeddingRequest) -> Any:
+    hub_target = _hub_target(request.model)
+    if hub_target:
+        from localdeploy.hub.proxy import forward
+
+        return forward(hub_target, "embeddings", request.model_dump(exclude_none=True))
     values = [request.input] if isinstance(request.input, str) else request.input
     if not isinstance(values, list) or not values or not all(isinstance(value, str) for value in values):
         return JSONResponse(
@@ -1950,10 +2095,16 @@ def benchmark(request: BenchmarkRequest) -> Dict[str, Any]:
 # Web UI and control-plane endpoints are additive and opt-out via ENABLE_WEB_UI.
 # When disabled, the server behaves exactly as it did before this package existed.
 if enable_web_ui():
-    from fastapi.responses import FileResponse
+    import mimetypes
 
+    from fastapi.responses import FileResponse
     from localdeploy.control import router as web_router
 
+    # Static file types come from the Windows registry, where .js can be application/javascript or even
+    # text/plain (which browsers refuse for module scripts). Serve the UI's own types the same on every machine.
+    for _ext, _type in ((".js", "text/javascript"), (".mjs", "text/javascript"), (".css", "text/css"),
+                        (".svg", "image/svg+xml"), (".json", "application/json")):
+        mimetypes.add_type(_type, _ext)
     app.include_router(web_router)
     app.mount("/ui", StaticFiles(directory=str(web_dir()), html=True), name="ui")
 
