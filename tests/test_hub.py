@@ -286,6 +286,40 @@ def test_gateway_routes_hub_names_to_the_engine(hub_config, monkeypatch):
     assert "local/coder" in models and "gemma3_4b_ollama_safe" in models
 
 
+def test_a_forwarded_request_holds_its_deployment_until_the_answer_is_passed_on(hub_config, monkeypatch):
+    seen = {}
+
+    class _Stream(_Upstream):
+        def iter_content(self, chunk_size=None):
+            seen["busy_while_streaming"] = scheduler.busy("big")
+            yield b"data: {}\n\n"
+
+    def fake_post(url, json=None, stream=False, **kwargs):  # noqa: A002
+        seen["busy_during_request"] = scheduler.busy("big")
+        return _Stream({"ok": True}) if stream else _Upstream({"ok": True})
+
+    monkeypatch.setattr(proxy.requests, "post", fake_post)
+    client = TestClient(api_server.app)
+    body = {"model": "local/coder", "messages": [{"role": "user", "content": "hi"}]}
+    assert client.post("/v1/chat/completions", json=body).status_code == 200
+    assert seen["busy_during_request"] and not scheduler.busy("big")
+    assert client.post("/v1/chat/completions", json={**body, "stream": True}).status_code == 200
+    assert seen["busy_while_streaming"] and not scheduler.busy("big")
+    with pytest.raises(scheduler.Busy):  # an explicit stop of a busy deployment is refused, not forced
+        scheduler._LEASES["big"] = 1
+        scheduler.stop("big")
+    scheduler._LEASES.clear()
+
+    def timeout(url, **kwargs):
+        raise proxy.requests.Timeout("no answer")
+
+    monkeypatch.setattr(proxy.requests, "post", timeout)
+    assert client.post("/v1/chat/completions", json=body).status_code == 504
+    assert scheduler.busy("big"), "an unanswered request may still be generating"
+    scheduler.stop("big", force=True)
+    assert not scheduler.busy("big")
+
+
 def test_prompt_size_guard_accepts_json_schema_type_fields():
     from localdeploy.hub.proxy import _text_size
 

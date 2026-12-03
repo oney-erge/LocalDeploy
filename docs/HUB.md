@@ -13,6 +13,8 @@ The hub makes LocalDeploy one place to find, deploy, run side by side and serve 
 
 A name loads its model on the first request. Clients only see names.
 
+How profiles appear as deployments: a `"managed": true` llama.cpp profile runs on the llama.cpp engine, started and stopped by the scheduler like any deployment. Its context, flash attention, KV cache types, GPU layers, batch sizes, threads, `server_args` and `server_path` become engine settings, and `idle_stop_seconds` becomes its idle timeout. Any other llama.cpp profile, and LM Studio, vLLM, Docker Model Runner and OpenAI-compatible profiles, are servers you run yourself: they appear as `external` deployments at the profile's URL and are never started or stopped. Strata profiles are Strata deployments. Decision profiles are served by `/v1/systemone` only.
+
 ## Start here
 
 1. **Settings → Doctor** lists configuration problems with one-click fixes. Examples: a default model that is not installed, two engines on one port, Ollama limited to one loaded model, duplicate profiles. Each fix keeps a backup of what it changes.
@@ -37,7 +39,9 @@ The scheduler (`localdeploy/hub/scheduler.py`) admits each start against the VRA
 
 - **Memory sources.** It counts what it started, every model loaded in Ollama (whoever loaded it), and a running Strata.
 - **Eviction.** When room is needed it stops the least recently used deployment that frees the memory that is short. Pinned deployments are never stopped. Members of a group being started are never stopped to make room for each other; the group start fails with a clear message instead.
+- **Requests hold their deployment.** A deployment that is answering a request, or whose last request ended without an answer (a timeout or a lost connection, so it may still be generating), is not stopped to make room, stopped when idle, or replaced; a stop from the UI says it is busy. A start that cannot get room any other way is refused with that reason. **Free memory** stops everything else and names what it left running.
 - **Exclusive deployments** (Strata) stop everything else first. The engine's own memory check then decides whether it can start.
+- **Changed settings** (an edited profile or deployment) restart a server on its next request, once it is idle.
 - **Footprints are measured** after each start and replace the estimate next time. A start where llama.cpp had to put part of the model in RAM is recorded separately, so it never lowers the estimate.
 - **Idle deployments are unloaded** after `ttl_minutes` (0 = never). vLLM is put to sleep instead: it frees VRAM and keeps the weights in RAM. Ollama unloads by itself through `keep_alive`.
 - **Deployments survive a gateway restart.** Processes run detached, and the next gateway adopts them.

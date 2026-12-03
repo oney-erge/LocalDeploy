@@ -25,7 +25,7 @@ import shutil
 import subprocess
 import time
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import unquote, urlsplit
 
 import requests
@@ -895,7 +895,9 @@ def models_free() -> Dict[str, Any]:
         llamacpp_error = str(exc)
     from ..hub import scheduler
 
-    hub_stopped = scheduler.stop_managed()  # llama.cpp, vLLM and Afterimage deployments LocalDeploy started
+    hub_busy: List[str] = []
+    # llama.cpp, vLLM and Afterimage deployments LocalDeploy started; one that is answering a request stays.
+    hub_stopped = scheduler.stop_managed(force=False, skipped=hub_busy)
     try:
         count, err = _ollama.unload_all()
     except BackendCallError as exc:
@@ -908,12 +910,16 @@ def models_free() -> Dict[str, Any]:
         name = m.get("name")
         if name:
             monitor.note_stop(name)
-    if llamacpp is False:
+    if llamacpp is False or hub_busy:
         return {
             "success": False,
             "status": "busy" if llamacpp_error is None else "error",
-            "unloaded": count,
-            "error": llamacpp_error or "The managed llama.cpp server has active or uncertain work and was not stopped.",
+            "unloaded": count + strata_stopped + len(hub_stopped),
+            "busy": hub_busy,
+            "error": llamacpp_error or (
+                f"Still answering a request, or its last request ended without an answer, so not stopped: "
+                f"{', '.join(hub_busy) or 'the managed llama.cpp server'}. Everything else was unloaded."
+            ),
         }
     unloaded = count + (1 if llamacpp else 0) + strata_stopped + len(hub_stopped)
     return {

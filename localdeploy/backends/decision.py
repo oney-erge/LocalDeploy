@@ -340,11 +340,15 @@ def _winget_llamacpp(name: str) -> Optional[str]:
 
 
 def find_llama_server(configured: str = "") -> Optional[str]:
-    """llama-server, looked for the way scripts/start_llamacpp.ps1 looks: the configured path or command, else
-    PATH, else a WinGet install. A configured value that does not resolve is not replaced by another copy."""
+    """llama-server: the configured path or command, else the one the llama.cpp engine uses (a build installed from
+    Settings -> Engines, PATH, or a WinGet install). A configured value that does not resolve is not replaced by
+    another copy."""
     if configured:
         return configured if Path(configured).is_file() else shutil.which(configured)
-    return shutil.which("llama-server") or _winget_llamacpp("llama-server")
+    from ..hub.engines.llamacpp import find_server
+
+    found = find_server()
+    return str(found) if found else (shutil.which("llama-server") or _winget_llamacpp("llama-server"))
 
 
 def find_llama_quantize(server: Optional[str] = None) -> Optional[str]:

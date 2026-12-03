@@ -115,6 +115,10 @@ def _profile_deployment(name: str, profile: Dict[str, Any]) -> Dict[str, Any]:
         dep.update({"model": profile.get("model_id"), "settings": llamacpp_profile_settings(profile)})
         if profile.get("idle_stop_seconds"):
             dep["ttl_minutes"] = max(1, -(-int(profile["idle_stop_seconds"]) // 60))
+        else:
+            dep["ttl_minutes"] = 0  # a managed profile stays loaded until it is stopped, switched or evicted for room
+        if profile.get("port"):
+            dep["port"] = int(profile["port"])
     elif backend in _EXTERNAL_BACKENDS:
         # A server someone else runs (a llama-server started by hand, LM Studio, vLLM, Docker Model Runner, ...):
         # reached at the profile's URL, never started or stopped by LocalDeploy.
@@ -141,7 +145,8 @@ def _profile_base_url(profile: Dict[str, Any], backend: str) -> str:
 def llamacpp_profile_settings(profile: Dict[str, Any]) -> Dict[str, Any]:
     """A managed llama.cpp profile's fields as llama.cpp engine settings. Only what the profile sets is passed, so
     llama.cpp's own --fit places the layers when gpu_layers is left unset."""
-    settings: Dict[str, Any] = {}
+    # llama.cpp's own defaults where the profile is silent: f16 KV cache, flash attention on where it is supported.
+    settings: Dict[str, Any] = {"kv": "f16", "flash_attn": "auto"}
     if profile.get("flash_attention") is not None:
         settings["flash_attn"] = "on" if profile["flash_attention"] else "off"
     k, v = profile.get("kv_cache_type_k"), profile.get("kv_cache_type_v")
@@ -168,6 +173,10 @@ def llamacpp_profile_settings(profile: Dict[str, Any]) -> Dict[str, Any]:
         extra.append("--mlock")
     if extra:
         settings["extra_args"] = extra
+    if str(profile.get("server_path") or "").strip():
+        settings["binary"] = str(profile["server_path"]).strip()
+    if not profile.get("supports_vision") or "--mmproj" in extra:
+        settings["no_mmproj"] = True  # a vision projector next to the model file is used only when the profile asks
     return settings
 
 

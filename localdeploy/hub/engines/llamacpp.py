@@ -39,15 +39,21 @@ def installed_builds() -> List[Path]:
 
 
 def find_server(binary: Optional[str] = None) -> Optional[Path]:
-    """The llama-server to use: a deployment's own binary, LLAMA_SERVER_PATH, the newest managed build, or PATH."""
-    for candidate in (binary, os.getenv("LLAMA_SERVER_PATH")):
+    """The llama-server to use: a deployment's or profile's own binary, LLAMACPP_SERVER_PATH (LLAMA_SERVER_PATH is
+    read too), the newest build installed from Settings -> Engines, PATH, or a WinGet install."""
+    for candidate in (binary, os.getenv("LLAMACPP_SERVER_PATH"), os.getenv("LLAMA_SERVER_PATH")):
         if candidate and Path(candidate).expanduser().exists():
             return Path(candidate).expanduser()
     builds = installed_builds()
     if builds:
         return builds[0] / _EXE
     found = shutil.which("llama-server")
-    return Path(found) if found else None
+    if found:
+        return Path(found)
+    from ...backends.decision import _winget_llamacpp
+
+    winget = _winget_llamacpp("llama-server")
+    return Path(winget) if winget else None
 
 
 _HELP_CACHE: Dict[str, str] = {}
@@ -252,7 +258,7 @@ class LlamaCppEngine(Engine):
         else:
             build = f"{backend} build" if backend else "build"
             raise EngineError(f"No llama.cpp {build} for {where[0]}-{where[1]} in the recent releases. "
-                              "Install llama.cpp yourself and set LLAMA_SERVER_PATH.")
+                              "Install llama.cpp yourself and set LLAMACPP_SERVER_PATH.")
         tag = release["tag_name"]
         target = _builds_root() / tag
         if (target / _EXE).exists():
@@ -327,6 +333,8 @@ class LlamaCppEngine(Engine):
             path = Path(ref).expanduser()
         if not path.exists():
             raise EngineError(f"Model file not found: {path}")
+        if (dep.get("settings") or {}).get("no_mmproj"):
+            return {"model": path, "mmproj": None}
         if not mmproj:
             siblings = [p for p in path.parent.glob("*.gguf") if "mmproj" in p.name.lower()]
             mmproj = siblings[0] if len(siblings) == 1 and dep.get("kind", "chat") == "chat" else None
@@ -449,7 +457,7 @@ class LlamaCppEngine(Engine):
         elif settings.get("fit", True):
             # Builds without --fit (ik_llama.cpp, older llama.cpp) keep every layer on the CPU unless told otherwise.
             cmd.extend(self._explicit_placement(dep, settings, context, has))
-        if settings.get("parallel"):
+        if settings.get("parallel") and not {"-np", "--parallel"} & {str(a) for a in settings.get("extra_args") or []}:
             cmd.extend(["-np", str(settings["parallel"])])
         if kind == "chat":
             if settings.get("jinja"):

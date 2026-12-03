@@ -6,12 +6,16 @@
 - Footprints are measured after each start and stored, so later decisions use real numbers.
 - An idle reaper stops deployments whose idle timeout has passed (vLLM is put to sleep instead).
 - Models loaded into Ollama by other clients and Strata launches started elsewhere are counted too.
+- A request holds a lease on its deployment (``lease``). A deployment with an active request, or whose last request
+  ended without an answer (a timeout or a lost connection, so generation may still be running), is never evicted,
+  stopped when idle, or switched away; an explicit stop says it is busy instead.
 """
 from __future__ import annotations
 
 import threading
 import time
-from typing import Any, Dict, List, Optional
+from contextlib import contextmanager
+from typing import Any, Dict, Iterator, List, Optional
 
 from . import config, estimator, state, system
 from .engines import EngineError, get as get_engine, settings_hash
@@ -24,6 +28,78 @@ READY_TIMEOUT = 1800
 
 class NoRoom(EngineError):
     pass
+
+
+class Busy(EngineError):
+    """The deployment is answering a request, or the outcome of its last request is unknown."""
+
+
+# --- request leases (process-local: one gateway process owns its servers) ---------------------------------------
+
+_LEASES: Dict[str, int] = {}
+_UNCERTAIN: set = set()
+
+
+def busy(dep_id: str) -> bool:
+    with _LOCK:
+        return bool(_LEASES.get(dep_id)) or dep_id in _UNCERTAIN
+
+
+def lease_state(dep_id: str) -> Dict[str, Any]:
+    with _LOCK:
+        return {"active_requests": int(_LEASES.get(dep_id) or 0), "outcome_uncertain": dep_id in _UNCERTAIN}
+
+
+def _forget_lease(dep_id: str) -> None:
+    """The server is gone, so nothing it was generating can still be running."""
+    with _LOCK:
+        _UNCERTAIN.discard(dep_id)
+
+
+def acquire(dep_id: str, reason: str = "request") -> Dict[str, Any]:
+    """Make the deployment ready and take a lease on it; ``release`` ends the lease. Prefer ``lease``."""
+    with _LOCK:
+        run = ensure_ready(dep_id, reason=reason)
+        _LEASES[dep_id] = _LEASES.get(dep_id, 0) + 1
+    return run
+
+
+def release(dep_id: str, uncertain: bool = False) -> None:
+    """End a lease. ``uncertain``: the request ended without an answer, so the server may still be generating."""
+    with _LOCK:
+        _LEASES[dep_id] = max(0, _LEASES.get(dep_id, 0) - 1)
+        if not _LEASES[dep_id]:
+            _LEASES.pop(dep_id)
+        if uncertain:
+            _UNCERTAIN.add(dep_id)
+    state.touch(dep_id)
+
+
+def lost_answer(exc: BaseException) -> bool:
+    """Whether a request ended without an answer (a lost connection or a timeout), leaving generation possibly running."""
+    import requests
+
+    return isinstance(exc, requests.RequestException) or isinstance(exc.__cause__, requests.RequestException)
+
+
+@contextmanager
+def lease(dep_id: str, reason: str = "request") -> Iterator[Dict[str, Any]]:
+    """Make the deployment ready and keep it owned until the request ends. A request that ends without an answer
+    (a lost connection or a timeout) leaves the outcome unknown: the server may still be generating, so it is not
+    stopped or replaced automatically until it is known to have exited."""
+    run = acquire(dep_id, reason)
+    uncertain = False
+    try:
+        yield run
+    except Exception as exc:
+        uncertain = lost_answer(exc)
+        raise
+    finally:
+        release(dep_id, uncertain)
+
+
+def _held(resident: Dict[str, Any]) -> bool:
+    return bool(resident.get("pinned") or resident.get("busy"))
 
 
 def _ttl(dep: Dict[str, Any]) -> int:
@@ -76,6 +152,7 @@ def _residents(deps: Optional[Dict[str, Dict[str, Any]]] = None) -> List[Dict[st
             continue
         engine = get_engine(dep["engine"])
         if engine.managed_process and run.get("pid") and not system.pid_alive(run["pid"]):
+            _forget_lease(dep_id)
             if run.get("status") == "running":
                 _record_crash(dep, run)
             elif run.get("status") not in ("crashed", "failed"):
@@ -125,7 +202,8 @@ def _resident(dep: Dict[str, Any], run: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "dep_id": dep["id"], "engine": dep["engine"], "model": dep.get("model"), "pid": run.get("pid"), "port": run.get("port"),
         "vram_mb": run.get("vram_mb"), "ram_mb": run.get("ram_mb"), "last_used": run.get("last_used") or run.get("ready_at") or 0,
-        "started_at": run.get("started_at"), "pinned": bool(dep.get("pin")), "exclusive": _exclusive(dep) if dep.get("engine") else False,
+        "started_at": run.get("started_at"), "pinned": bool(dep.get("pin")), "busy": busy(dep["id"]),
+        "exclusive": _exclusive(dep) if dep.get("engine") else False,
         "ttl_minutes": _ttl(dep) if dep.get("engine") else None, "status": run.get("status") or "running",
         "source": dep.get("source"), "log_path": run.get("log_path"),
     }
@@ -192,13 +270,15 @@ def plan(dep: Dict[str, Any], current: Optional[List[Dict[str, Any]]] = None, ma
     evict: List[Dict[str, Any]] = []
     blocked: List[str] = []
     if _exclusive(dep):
-        evict = [r for r in current if not r["pinned"]]
-        blocked = [r["dep_id"] for r in current if r["pinned"]]
+        evict = [r for r in current if not _held(r)]
+        blocked = [r["dep_id"] for r in current if _held(r)]
     else:
-        evict = [r for r in current if r["exclusive"] and not r["pinned"]]
-        blocked = [r["dep_id"] for r in current if r["exclusive"] and r["pinned"]]
+        evict = [r for r in current if r["exclusive"] and not _held(r)]
+        blocked = [r["dep_id"] for r in current if r["exclusive"] and _held(r)]
     if blocked:
-        return {"fits": False, "estimate": est, "evict": [], "reason": f"Pinned deployments are in the way: {', '.join(blocked)}. Unpin or stop them first."}
+        return {"fits": False, "estimate": est, "evict": [],
+                "reason": f"Deployments that are pinned or answering a request are in the way: {', '.join(blocked)}. "
+                          "Wait for the request, or unpin or stop them first."}
     if _exclusive(dep):
         # It runs alone and sizes itself to the memory it finds (Strata fills the GPU with expert cache), so everything
         # else is stopped and the engine's own memory check decides whether it can start.
@@ -208,7 +288,7 @@ def plan(dep: Dict[str, Any], current: Optional[List[Dict[str, Any]]] = None, ma
     if dep["engine"] == "strata":
         need_vram = int(machine.get("vram_total_mb") or 0) - machine["vram_reserve_mb"]
         need_ram = 0  # Strata's own memory check runs inside its deploy and refuses when RAM is short
-    for candidate in sorted((r for r in current if r not in evict and not r["pinned"] and r["dep_id"] not in protect),
+    for candidate in sorted((r for r in current if r not in evict and not _held(r) and r["dep_id"] not in protect),
                             key=lambda r: r["last_used"] or 0):
         short_vram = need_vram > free_vram + freed_vram
         short_ram = need_ram > free_ram + freed_ram
@@ -235,6 +315,9 @@ def plan(dep: Dict[str, Any], current: Optional[List[Dict[str, Any]]] = None, ma
             short.append(f"VRAM: needs {need_vram / 1024:.1f} GB, {max(0, free_vram + freed_vram) / 1024:.1f} GB can be freed")
         if not fits_ram:
             short.append(f"RAM: needs {need_ram / 1024:.1f} GB, {max(0, free_ram + freed_ram) / 1024:.1f} GB can be freed")
+        busy_now = [r["dep_id"] for r in current if r.get("busy")]
+        if busy_now:
+            short.append(f"{', '.join(busy_now)} cannot be stopped while answering a request")
         return {"fits": False, "estimate": est, "evict": evict, "reason": "Not enough memory. " + "; ".join(short) + "."}
     return {"fits": True, "estimate": est, "evict": evict, "reason": "fits" if not evict else f"after stopping {', '.join(r['dep_id'] for r in evict)}"}
 
@@ -250,8 +333,11 @@ def _log(job: Any, text: str) -> None:
         job.log(text)
 
 
-def stop(dep_id: str, reason: str = "requested", job: Any = None) -> Dict[str, Any]:
+def stop(dep_id: str, reason: str = "requested", job: Any = None, force: bool = False) -> Dict[str, Any]:
     with _LOCK:
+        if not force and busy(dep_id):
+            raise Busy(f"{dep_id} is answering a request, or its last request ended without an answer and may still be "
+                       "running; it was not stopped. Wait for it, or restart LocalDeploy to stop it.")
         deps = config.deployments(include_disabled_profiles=True)
         dep = deps.get(dep_id)
         if dep is None and dep_id.startswith("ollama:"):
@@ -266,6 +352,7 @@ def stop(dep_id: str, reason: str = "requested", job: Any = None) -> Dict[str, A
         finally:
             invalidate()
         state.delete_run(dep_id)
+        _forget_lease(dep_id)
         state.event("stopped", f"{dep_id} stopped: {reason}", dep_id)
         return {"stopped": dep_id, "reason": reason}
 
@@ -284,6 +371,11 @@ def ensure_ready(dep_id: str, job: Any = None, reason: str = "request", protect:
             run = state.save_run(dep_id, status="running", last_used=time.time())
             state.event("woke", f"{dep_id} woke from sleep", dep_id)
         return run
+    if (run and run.get("status") == "running" and engine.managed_process and run.get("settings_hash")
+            and run["settings_hash"] != settings_hash(dep) and not busy(dep_id) and system.pid_alive(run.get("pid"))):
+        # Its settings changed since it started (a profile was edited): start it again with the new ones.
+        stop(dep_id, "settings changed", job)
+        run = None
     if run and run.get("status") == "running" and (not engine.managed_process or system.pid_alive(run.get("pid"))) and engine.ready(dep, run):
         state.touch(dep_id)
         return run
@@ -451,7 +543,7 @@ def reap_idle(now: Optional[float] = None) -> List[str]:
     deps = config.deployments(include_disabled_profiles=True)
     for run in state.all_runs():
         dep = deps.get(run["dep_id"])
-        if not dep or run.get("status") not in ("running",):
+        if not dep or run.get("status") not in ("running",) or busy(run["dep_id"]):
             continue
         engine = get_engine(dep["engine"])
         ttl = _ttl(dep)
@@ -490,15 +582,21 @@ def ensure_reaper(interval: float = 30.0) -> None:
     _REAPER.start()
 
 
-def stop_managed(job: Any = None) -> List[str]:
+def stop_managed(job: Any = None, force: bool = True, skipped: Optional[List[str]] = None) -> List[str]:
     """Stop every process LocalDeploy started itself (llama.cpp, vLLM, Afterimage), by the PIDs it recorded.
-    Ollama and Strata manage their own processes and are left alone. Used by scripts/stop.ps1."""
+    Ollama and Strata manage their own processes and are left alone. Used by scripts/stop.ps1 and at exit.
+
+    With ``force=False`` a deployment that is busy (see ``lease``) is left running and its id added to ``skipped``."""
     stopped: List[str] = []
     deps = config.deployments(include_disabled_profiles=True)
     for run in state.all_runs():
         dep = deps.get(run["dep_id"])
         engine = get_engine(dep["engine"]) if dep else get_engine(str(run.get("engine") or "llamacpp"))
         if not engine.managed_process:
+            continue
+        if not force and busy(run["dep_id"]):
+            if skipped is not None:
+                skipped.append(run["dep_id"])
             continue
         try:
             if dep:
@@ -509,6 +607,7 @@ def stop_managed(job: Any = None) -> List[str]:
         except Exception as exc:  # noqa: BLE001 - keep stopping the others
             _log(job, f"could not stop {run['dep_id']}: {exc}")
         state.delete_run(run["dep_id"])
-        state.event("stopped", f"{run['dep_id']} stopped: LocalDeploy is shutting down", run["dep_id"])
+        _forget_lease(run["dep_id"])
+        state.event("stopped", f"{run['dep_id']} stopped" + (": LocalDeploy is shutting down" if force else ""), run["dep_id"])
     invalidate()
     return stopped

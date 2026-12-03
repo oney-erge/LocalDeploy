@@ -7,7 +7,7 @@ LocalDeploy's guardrails still apply: prompt-size limit, output clamp, API token
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, Iterator, Optional
+from typing import Any, Callable, Dict, Iterator, Optional
 
 import requests
 from fastapi.responses import JSONResponse, Response, StreamingResponse
@@ -31,28 +31,39 @@ def _text_size(value: Any) -> int:
     return 0
 
 
-def _relay(upstream: requests.Response, stream: bool, extra_headers: Optional[Dict[str, str]] = None) -> Response:
-    """Pass an engine's answer through unchanged: server-sent events as they arrive, or the body as it is."""
+def _relay(upstream: requests.Response, stream: bool, extra_headers: Optional[Dict[str, str]] = None,
+           done: Optional[Callable[[bool], None]] = None) -> Response:
+    """Pass an engine's answer through unchanged: server-sent events as they arrive, or the body as it is.
+
+    ``done(uncertain)`` is called once the answer has been passed on (for a stream, when it ends); ``uncertain``
+    says the engine's connection was lost first, so it may still be generating."""
+    finish = done or (lambda _uncertain: None)
     headers = dict(extra_headers or {})
     content_type = upstream.headers.get("content-type", "application/json")
     if stream and upstream.ok:
         def chunks() -> Iterator[bytes]:
+            uncertain = False
             try:
                 for chunk in upstream.iter_content(chunk_size=None):
                     if chunk:
                         yield chunk
             except requests.RequestException as exc:  # a dropped engine ends the stream cleanly, not with a 500
+                uncertain = True
                 error = {"error": {"message": f"The model server's connection was lost mid-response: {exc}", "type": "localdeploy_error"}}
                 yield f"data: {json.dumps(error)}\n\ndata: [DONE]\n\n".encode()
             finally:
                 upstream.close()
+                finish(uncertain)
 
         headers.update({"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
         return StreamingResponse(chunks(), status_code=upstream.status_code, media_type="text/event-stream", headers=headers)
+    uncertain = True
     try:
         payload = upstream.content
+        uncertain = False
     finally:
         upstream.close()
+        finish(uncertain)
     return Response(content=payload, status_code=upstream.status_code, media_type=content_type.split(";")[0], headers=headers)
 
 
@@ -115,47 +126,57 @@ def forward(dep_id: str, api: str, body: Dict[str, Any]) -> Response:
         if size > int(limits["max_prompt_chars"]):
             return _error(400, f"Prompt is too large: {size} characters exceeds configured limit {limits['max_prompt_chars']}.", anthropic)
     try:
-        run = scheduler.ensure_ready(dep_id, reason=f"request for {body.get('model')}")
+        # A lease keeps the deployment from being evicted, idle-stopped or switched until the answer is passed on.
+        run = scheduler.acquire(dep_id, reason=f"request for {body.get('model')}")
     except scheduler.NoRoom as exc:
         return _error(503, f"Cannot load '{body.get('model')}': {exc}", anthropic, "no_room")
     except EngineError as exc:
         return _error(503, f"Cannot load '{body.get('model')}': {exc}", anthropic, "load_failed")
-    base = engine.base_url(dep, run).rstrip("/")
-    if not is_loopback_url(base):
-        return _error(400, f"Refusing non-local engine URL {base}.", anthropic)
-    upstream_body = {k: v for k, v in body.items() if k not in _LOCAL_ONLY}
-    requested = upstream_body.get("model")
-    upstream_body["model"] = engine.upstream_model(dep, run)
-    defaults = dict(dep.get("request_defaults") or {})
-    if dep["engine"] == "strata" and profile and api == "chat":
-        from ..backends.strata import reasoning_fields
-
-        defaults = {**reasoning_fields(profile), **defaults}
-    for key, value in defaults.items():
-        upstream_body.setdefault(key, value)  # a client's own choice always wins
-    clamped = None
-    cap = int(limits["max_output_tokens"])
-    for key in ("max_tokens", "max_completion_tokens"):
-        if isinstance(upstream_body.get(key), int) and upstream_body[key] > cap:
-            upstream_body[key] = clamped = cap
-    stream = bool(upstream_body.get("stream"))
-    headers = dict(engine.request_headers(dep))
-    if anthropic:
-        headers.setdefault("anthropic-version", "2023-06-01")
-    state.touch(dep_id)
     try:
-        upstream = requests.post(f"{base}{_PATHS[api]}", json=upstream_body, headers=headers, stream=stream,
-                                 timeout=(5, int(dep.get("timeout_seconds") or 7200)), allow_redirects=False)
-    except requests.ConnectionError:
-        return _error(503, f"{engine.title} is not answering at {base} for '{requested}'.", anthropic, "engine_down")
-    except requests.Timeout:
-        return _error(504, f"{engine.title} did not answer in time.", anthropic, "engine_timeout")
-    extra = {"X-LocalDeploy-Deployment": dep_id, "X-LocalDeploy-Backend": dep["engine"]}
-    if clamped:
-        extra["X-LocalDeploy-Max-Tokens-Clamped"] = str(clamped)
-    response = _relay(upstream, stream, extra)
-    state.touch(dep_id)
-    return response
+        base = engine.base_url(dep, run).rstrip("/")
+    except Exception:
+        scheduler.release(dep_id)
+        raise
+    if not is_loopback_url(base):
+        scheduler.release(dep_id)
+        return _error(400, f"Refusing non-local engine URL {base}.", anthropic)
+    try:
+        upstream_body = {k: v for k, v in body.items() if k not in _LOCAL_ONLY}
+        requested = upstream_body.get("model")
+        upstream_body["model"] = engine.upstream_model(dep, run)
+        defaults = dict(dep.get("request_defaults") or {})
+        if dep["engine"] == "strata" and profile and api == "chat":
+            from ..backends.strata import reasoning_fields
+
+            defaults = {**reasoning_fields(profile), **defaults}
+        for key, value in defaults.items():
+            upstream_body.setdefault(key, value)  # a client's own choice always wins
+        clamped = None
+        cap = int(limits["max_output_tokens"])
+        for key in ("max_tokens", "max_completion_tokens"):
+            if isinstance(upstream_body.get(key), int) and upstream_body[key] > cap:
+                upstream_body[key] = clamped = cap
+        stream = bool(upstream_body.get("stream"))
+        headers = dict(engine.request_headers(dep))
+        if anthropic:
+            headers.setdefault("anthropic-version", "2023-06-01")
+        state.touch(dep_id)
+        try:
+            upstream = requests.post(f"{base}{_PATHS[api]}", json=upstream_body, headers=headers, stream=stream,
+                                     timeout=(5, int(dep.get("timeout_seconds") or 7200)), allow_redirects=False)
+        except requests.ConnectionError:
+            scheduler.release(dep_id)  # nothing answered, so nothing is running for this request
+            return _error(503, f"{engine.title} is not answering at {base} for '{requested}'.", anthropic, "engine_down")
+        except requests.Timeout:
+            scheduler.release(dep_id, uncertain=True)  # the engine may still be generating
+            return _error(504, f"{engine.title} did not answer in time.", anthropic, "engine_timeout")
+        extra = {"X-LocalDeploy-Deployment": dep_id, "X-LocalDeploy-Backend": dep["engine"]}
+        if clamped:
+            extra["X-LocalDeploy-Max-Tokens-Clamped"] = str(clamped)
+    except Exception as exc:
+        scheduler.release(dep_id, scheduler.lost_answer(exc))
+        raise
+    return _relay(upstream, stream, extra, done=lambda uncertain: scheduler.release(dep_id, uncertain))
 
 
 def models_list() -> list:

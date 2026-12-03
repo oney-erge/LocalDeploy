@@ -4,6 +4,25 @@ All notable changes to this project should be documented here.
 
 ## Unreleased
 
+### One scheduler, one CLI, one UI (the model hub merged with 0.7.0)
+
+- **One lifecycle for every server LocalDeploy starts.** `"managed": true` llama.cpp profiles now run on the hub's
+  scheduler: several fit side by side, the least recently used idle one makes room, a crashed one restarts, a changed
+  profile restarts on its next request. The request leases of 0.7.0 carry over and now cover hub names too (streams
+  included): a server that is answering, or whose last request timed out, is never evicted, idle-stopped or replaced,
+  and Free memory names it instead of stopping it.
+- **One llama-server lookup** for chat and decision models: the profile's `server_path`, `LLAMACPP_SERVER_PATH`, a build
+  installed from Settings -> Engines, PATH, or WinGet.
+- **One command:** the hub's terminal commands are `localdeploy status`, `recommend`, `pick`, `get`, `run`, `stop`,
+  `check`, `library`, `downloads`, `doctor`, ... (`localdeploy` alone still starts the server).
+- **One tool-calling path:** `/v1/messages` (Anthropic) runs on the same chat route as `/v1/chat/completions`. A backend's
+  "prompt does not fit the context" error is a 400 `context_length_exceeded`, which agent clients answer by compacting.
+- **UI:** Models, Library, Clients and Settings tabs and the Strata card join the 0.7.0 UI (asset version `ui36`).
+- **Removed:** `scripts/start_llamacpp.ps1` (set `"managed": true` on a llama.cpp profile instead), and the hub's
+  `LLAMACPP_EXTERNAL` switch (a llama.cpp profile without `managed` is a server you run yourself).
+- **Docs:** the generated curated list is `docs/RECOMMENDED_MODELS.md`; `docs/MODELS.md` keeps the benchmark runs.
+  The doc generator and checker see routes in included routers again (FastAPI 0.165 no longer copies them).
+
 ### Discover, Get & run, and release quality
 
 - **Discover** searches Hugging Face, the Ollama library, Strata, llmfit and a curated list at once (`GET /hub/discover`), with exact memory estimates read from the model file's header before a download.
