@@ -326,6 +326,9 @@ jobs:
       CONFIG_PATH: config.json
       DEFAULT_MODEL_PROFILE: ""
       GITHUB_TOKEN: ${{ github.token }}  # GitHub's API limits anonymous calls from shared runners
+      # llama.cpp's Vulkan backend skips CPU-type devices such as lavapipe unless they are named here; without it
+      # the Vulkan build quietly runs on the CPU, which install_check.py --backend vulkan now catches.
+      GGML_VK_VISIBLE_DEVICES: "0"
 
     steps:
       - name: Install the prerequisites the README lists

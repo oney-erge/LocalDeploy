@@ -6,7 +6,7 @@ Each work package names its owner. **Opus** does the UI rewrite, the videos and 
 
 ## Where things stand
 
-Built and verified on the RTX 5090 (branch `agent/model-hub`, see [HUB.md](HUB.md)):
+Built and verified on the RTX 5090, and part of `main` since PR #112 (see [HUB.md](HUB.md)):
 
 - **Engines and models.**
   - Five engines behind one plug-in interface: Ollama, llama.cpp (official build, checksum-verified), Strata, Afterimage (WSL), vLLM (WSL).
@@ -22,17 +22,19 @@ Built and verified on the RTX 5090 (branch `agent/model-hub`, see [HUB.md](HUB.m
   - Hugging Face GGUF search with per-quant fit badges and verified downloads.
 - **Tools.** Doctor, setup wizard, tuning, quality check, client set-up (Kilo, OpenCode, a Claude Code launcher) and Ollama settings.
 
-## Status of the Sonnet packages (2026-12-03, branch `agent/sonnet-roadmap`)
+## Status of the Sonnet packages (2026-12-03, merged into `main` with PR #112)
 
-| Package | Done and checked live | Not done, blocked or deferred |
+All five Sonnet packages are done. What is left needs the new UI (Opus, W2) or hardware this project does not have.
+
+| Package | Done and checked | Left |
 | --- | --- | --- |
-| W1 Discover | Catalog sources: Hugging Face, Ollama library, Strata, llmfit, curated. Recommender, Get & run, persistent download queue, pick-best. Get & run verified live for an Ollama tag, a Hugging Face GGUF, a Strata catalog entry and a safetensors repo on vLLM; on this PC coding gives Strata, Qwen3.8 27B, Qwen3.6 35B | LM Studio's catalog is not a source yet. The UI is Opus's (W2) |
-| W4 Engines | Ollama-compatible API (the real `ollama` CLI works against it); the `ld` CLI; your own OpenAI-compatible servers as the `external` engine; `stop.ps1` stops only what LocalDeploy started; Open WebUI removed; crash restarts with back-off, log viewer, plain failure reasons, download queue that survives restarts; ik_llama.cpp builds in WSL without root | ik_llama.cpp built and benchmarked: on the 35B-A3B fully on the GPU, mainline on Windows is 2.2× faster at generating and 3.3× at reading prompts (HUB.md, Known limits), so mainline stays the default; ik with experts in RAM is untested. Continue: config writing is tested, but installing the extension to try it for real needs the owner's OK. ExLlamaV3/TabbyAPI and MLX not evaluated |
-| W5 Measure | Quick check (speed on every engine, five graded questions; embed and rerank throughput), N-way compare | UI is Opus's |
-| W6 Cleanup | One client writer, one job runner, one forwarder for names and Strata profiles, exact fit estimates from the file, lifecycle through the scheduler, the old llama.cpp path removed; every doc rewritten; API.md and MODELS.md generated; a doc checker in the tests | Deferred until the old UI is gone (W2): migrating profiles to deployments and names, and removing `/system/recommend` and the registry check-updates routes, which only the old UI uses. Kept on purpose: the Ollama translation for Ollama profiles, because Ollama's OpenAI endpoint cannot set a per-profile context. Screenshots wait for the new UI |
-| W7 Release | CI, all green on GitHub: pytest on Linux and Windows, docs check, `start.ps1`/`stop.ps1` on a fresh Windows runner, Docker, and an end-to-end clean install (`scripts/install_check.py`: start, llama.cpp install, Get & run a 135M model, chat through the OpenAI and Ollama APIs) on `ubuntu:24.04` without a GPU (CPU build) and on macOS arm64 (Metal build). llama.cpp builds for CUDA, Vulkan, Metal and CPU on Windows, Linux and macOS. The recommender and scheduler handle machines without a GPU, Apple's unified memory and 7–8 GB of RAM | Vulkan is not tried on real AMD or Intel hardware, and Metal only on GitHub's virtual Mac. Windows without Python is not tested (`start.ps1` offers winget). Packaging: see decision 6 |
+| W1 Discover | Catalog sources: Hugging Face, the Ollama library, LM Studio's picks (its `lmstudio-community` GGUF builds; its old JSON catalog stopped changing in 2024), Strata, llmfit and a curated list. Recommender, Get & run, a download queue that survives restarts, pick-best. Get & run checked live for an Ollama tag, a Hugging Face GGUF, a Strata catalog entry and a safetensors repo on vLLM | The pages are Opus's (W2) |
+| W4 Engines | Ollama-compatible API (the real `ollama` CLI works against it); `localdeploy status / recommend / pick / get / run / ...`; your own OpenAI-compatible servers as the `external` engine (LM Studio, Docker Model Runner, TabbyAPI and others are found on their ports; LM Studio, vLLM and Docker profiles appear there too); one scheduler for every server LocalDeploy starts, with request leases; `stop.ps1` stops only what LocalDeploy started; crash restarts, log viewer, plain failure reasons. Continue checked for real (extension 2.0.0 and its CLI): this found and fixed invalid YAML on a fresh install. ik_llama.cpp measured both ways: slower when the model fits the GPU, 1.5–1.7× faster at reading prompts with MoE experts in RAM (HUB.md). TABBY_RESULT. MLX_RESULT | Nothing for Sonnet |
+| W5 Measure | Quick check (speed on every engine, five graded questions; embed and rerank throughput), N-way compare, results stored and used by the recommender | The model-card display is Opus's (W2) |
+| W6 Cleanup | One client writer, one job runner, one request forwarder, one llama.cpp lifecycle (main's managed profiles run on the hub scheduler), one llama-server lookup, one tool-calling path (`/v1/messages` on main's chat route), exact fit estimates from the model file; every profile is a deployment; docs rewritten, API.md and RECOMMENDED_MODELS.md generated, a doc checker in the tests | Main's `/registry/recommend` and `/registry/search-models` still sit next to `/hub/recommend` and `/hub/discover`, because the current UI calls them; they go when the React UI (W2) uses `/hub/*` |
+| W7 Release | CI: pytest on Linux (3.11–3.13) and Windows, the launcher contract, docs and egress checks, Docker, the wheel, `start.ps1`/`stop.ps1` on a fresh Windows runner and on one without Python (it says what to install), and the end-to-end clean install (install llama.cpp, Get & run a 135M model, chat through the OpenAI and Ollama APIs) on `ubuntu:24.04` with the CPU build, on `ubuntu:24.04` with the Vulkan build on Mesa's software Vulkan, and on macOS with the Metal build. Offline mode covers every hub download. Packaging: `pip install localdeploy` and main's experimental desktop builds (decision 6) | Vulkan on a real AMD or Intel GPU and Metal on a real Mac, when someone has one |
 
-Found by the clean-machine tests and CI, and fixed: `start.sh` was not executable in git; a fresh install named a default model that was not installed; with no GPU the recommender suggested a dense 27B for chat; a missing system library (`libgomp1`) was reported as a missing model file; on a Mac every model was refused for lack of VRAM (unified memory) and a 6 GB RAM reserve left a 7 GB machine nothing; Windows served the UI's JavaScript with the registry's MIME type; a GitHub rate limit crashed the llama.cpp installer.
+Found by the clean-machine tests and CI, and fixed: `start.sh` was not executable in git; a fresh install named a default model that was not installed; with no GPU the recommender suggested a dense 27B for chat; a missing system library (`libgomp1`) was reported as a missing model file; on a Mac every model was refused for lack of VRAM (unified memory) and a 6 GB RAM reserve left a 7 GB machine nothing; Windows served the UI's JavaScript with the registry's MIME type; a GitHub rate limit crashed the llama.cpp installer; main's `start.sh` could not start on a Mac (bash 3.2); `OFFLINE=true` still let the llama.cpp installer reach GitHub; installing another build of an installed llama.cpp release changed nothing.
 
 What a user could not do before W1–W7:
 
@@ -267,8 +269,8 @@ Each step ends with a PR the owner merges.
 ## Decisions for the owner
 
 1. **Website:** autoplay the silent loops for everyone with a pause button (recommended), or keep pausing for reduced motion.
-2. **UI build:** commit the built React bundle so users need no Node (recommended), or build at install.
+2. **UI build:** commit the built React bundle so users need no Node (recommended), or build at install. Note: `AGENTS.md` (from main) says the frontend is native ES modules with no npm build step; a committed bundle keeps that true for users, but `AGENTS.md` then needs a line on building the React source.
 3. **Video tooling:** Remotion (recommended; free for individuals), or the Playwright + Pillow pipeline YBM uses.
-4. **Ollama library browsing** depends on parsing ollama.com pages (no official API). OK, with a bundled fallback?
-5. **Installing Continue** in VS Code to test it: OK?
-6. **Packaging:** keep `git clone` plus the start scripts and Docker for now (recommended), and after W2 ship a portable Windows zip: embedded Python, the built UI, and a start shortcut, with no installer and no admin rights. A real installer with a tray icon needs a code-signing certificate, or Windows SmartScreen warns every user. That is worth it only once people ask for it.
+4. **Ollama library browsing** depends on parsing ollama.com pages (no official API). Done that way, with a bundled snapshot when the site changes or cannot be reached.
+5. **Installing Continue** in VS Code to test it: allowed on 2026-12-03, and done (Continue 2.0.0 and its CLI).
+6. **Packaging:** settled by main: `pip install localdeploy` from PyPI, `git clone` with the `run.*` launchers, Docker, and main's experimental desktop builds ([PACKAGING.md](PACKAGING.md)). A portable Windows zip or a signed installer is worth it only once people ask; it needs the React UI (W2) first.
