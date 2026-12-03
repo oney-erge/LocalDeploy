@@ -81,8 +81,12 @@ Never claim a check ran unless its output was observed.
 
 - Preserve unrelated changes and keep commits focused.
 - Use the configured repository-owner identity.
-- Do not add assistant names, co-author trailers, session links, or tool
-  attribution to Git artifacts.
+- The repository owner is the only author and contributor. Never add an
+  assistant, AI tool or bot as author, committer or co-author, and never add
+  co-author trailers, session links, "Generated with" lines or other tool
+  attribution to commits, branches, tags, pull requests (titles, descriptions,
+  comments), release notes, code comments or docs. Naming a tool the product
+  integrates with is fine; crediting a tool for the work is not.
 - Finish with what changed, what was verified, what was skipped, and remaining
   privacy, compatibility, or release risk.
 
