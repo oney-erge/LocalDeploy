@@ -163,6 +163,16 @@ def pick_assets(release: Dict[str, Any], cuda_major: Optional[int], target: Tupl
     return []
 
 
+BUILD_FILE = "localdeploy-build.txt"  # which build (CUDA, Vulkan, Metal, CPU) an install folder holds
+
+
+def _recorded_build(folder: Path) -> Optional[str]:
+    try:
+        return (folder / BUILD_FILE).read_text(encoding="utf-8").strip() or None
+    except OSError:
+        return None
+
+
 def build_label(assets: List[Dict[str, Any]]) -> str:
     name = assets[0]["name"] if assets else ""
     for key, label in (("-cuda-", "CUDA"), ("-vulkan-", "Vulkan"), ("-macos-", "Metal")):
@@ -266,9 +276,16 @@ class LlamaCppEngine(Engine):
                               "Install llama.cpp yourself and set LLAMACPP_SERVER_PATH.")
         tag = release["tag_name"]
         target = _builds_root() / tag
+        label = build_label(assets)
+        replaced: Optional[Path] = None
         if (target / _EXE).exists():
-            job.log(f"{tag} is already installed")
-            return {"installed": True, "version": tag, "path": str(target / _EXE)}
+            current = _recorded_build(target)
+            if not backend or current == label:
+                job.log(f"{tag} is already installed" + (f" ({current})" if current else ""))
+                return {"installed": True, "version": tag, "build": current or label, "path": str(target / _EXE)}
+            # Another build of this release was asked for (Vulkan instead of CUDA, say): it replaces the old one.
+            job.log(f"replacing the {current or 'installed'} build of {tag} with the {label} build")
+            replaced = target.with_name(f".{tag}.replaced")
         staging = _builds_root() / f".{tag}.staging"
         shutil.rmtree(staging, ignore_errors=True)
         staging.mkdir(parents=True)
@@ -290,10 +307,21 @@ class LlamaCppEngine(Engine):
                 shutil.move(str(item), staging / item.name)
         if sys.platform != "win32":
             (staging / _EXE).chmod(0o755)
+        (staging / BUILD_FILE).write_text(label, encoding="utf-8")
+        if replaced:
+            # Only now, with the new build ready, is the old one moved aside, so a failed download leaves it working.
+            shutil.rmtree(replaced, ignore_errors=True)
+            try:
+                target.rename(replaced)
+            except OSError as exc:
+                shutil.rmtree(staging, ignore_errors=True)
+                raise EngineError(f"llama.cpp {tag} is in use; stop its deployments, then install the {label} build. ({exc})") from exc
         staging.rename(target)
+        if replaced:
+            shutil.rmtree(replaced, ignore_errors=True)
         _HELP_CACHE.clear()
-        job.log(f"installed llama.cpp {tag} ({build_label(assets)}) at {target}")
-        result = {"installed": True, "version": tag, "build": build_label(assets), "path": str(target / _EXE),
+        job.log(f"installed llama.cpp {tag} ({label}) at {target}")
+        result = {"installed": True, "version": tag, "build": label, "path": str(target / _EXE),
                   "assets": [a["name"] for a in assets]}
         problem = self._check_runs(target / _EXE)
         if problem:

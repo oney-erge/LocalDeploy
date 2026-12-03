@@ -691,3 +691,42 @@ def test_lm_studio_picks_are_its_gguf_builds(monkeypatch):
     assert calls[0]["author"] == "lmstudio-community" and calls[0]["filter"] == "gguf"
     assert [c["id"] for c in cards] == ["lmstudio:lmstudio-community/Qwen3.5-9B-GGUF"]
     assert cards[0]["source"] == "lmstudio" and cards[0]["name"] == "Qwen3.5-9B" and "llamacpp" in cards[0]["engines"]
+
+
+def test_llamacpp_install_switches_a_release_to_the_build_asked_for(monkeypatch, tmp_path):
+    import zipfile
+
+    class Job:
+        def __init__(self):
+            self.lines = []
+
+        def log(self, text):
+            self.lines.append(text)
+
+        def update(self, **_fields):
+            pass
+
+    names = {"cpu": "llama-b1-bin-win-cpu-x64.zip", "vulkan": "llama-b1-bin-win-vulkan-x64.zip"}
+    release = {"tag_name": "b1", "assets": [{"name": n, "size": 1, "digest": "sha256:x", "browser_download_url": f"https://x/{n}"}
+                                            for n in names.values()]}
+
+    def fetch(url, dest, sha256=None, job=None, **_kw):
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(dest, "w") as archive:
+            archive.writestr(llamacpp._EXE, url)  # noqa: SLF001 - the "binary" records which archive it came from
+        return dest
+
+    monkeypatch.setattr(llamacpp, "_github_releases", lambda: [release])
+    monkeypatch.setattr(llamacpp, "this_platform", lambda: ("win", "x64"))
+    monkeypatch.setattr(llamacpp, "_cuda_major", lambda: None)
+    monkeypatch.setattr(llamacpp, "gpu_vendors", lambda: set())
+    monkeypatch.setattr(llamacpp.download, "fetch", fetch)
+    monkeypatch.setattr(llamacpp.LlamaCppEngine, "_check_runs", lambda self, exe: None)
+    engine = llamacpp.LlamaCppEngine()
+    assert engine.install(Job())["build"] == "CPU"
+    switched = engine.install(Job(), {"backend": "vulkan"})
+    assert switched["build"] == "Vulkan"
+    exe = Path(switched["path"])
+    assert exe.read_text() == f"https://x/{names['vulkan']}", "the Vulkan build replaced the CPU one"
+    again = Job()
+    assert engine.install(again)["build"] == "Vulkan" and "already installed" in again.lines[-1]

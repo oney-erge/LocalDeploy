@@ -87,6 +87,14 @@ def main() -> int:
                                       "check": True}, timeout=900)
     check = run.get("quickcheck") or {}
     print(f"   deployment {run.get('deployment')}, names {run.get('names')}, decode {check.get('decode_tps')} tok/s")
+    if args.backend == "vulkan":
+        # The build can fall back to the CPU quietly; its log names the Vulkan device it actually uses.
+        lines = gw.call("GET", f"/hub/deployments/{run.get('deployment')}/logs?tail=2000").get("lines") or []
+        devices = [line for line in lines if "vulkan" in line.lower() and ("found" in line.lower() or "vulkan0" in line.lower())]
+        for line in devices[:4]:
+            print("   |", line[:200])
+        if not devices:
+            raise SystemExit("FAIL the Vulkan build did not report a Vulkan device in its log")
 
     print("3. chat through the OpenAI API")
     answer = gw.call("POST", "/v1/chat/completions", {
