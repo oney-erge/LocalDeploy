@@ -258,6 +258,7 @@ jobs:
           Write-Host $out
           if ($LASTEXITCODE -eq 0) { throw "start.ps1 succeeded without Python" }
           if ($out -notmatch "Python 3\.11\+ was not found" -or $out -notmatch "winget install Python") { throw "start.ps1 did not say what to install" }
+          exit 0  # start.ps1's expected exit code 1 would otherwise become this step's result
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
