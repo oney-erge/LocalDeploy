@@ -338,7 +338,7 @@ if (-not (Test-Path -LiteralPath $python)) {
             $pyCmd = Install-PythonGuide
         }
         if (-not $pyCmd) {
-            throw "Python 3.10+ was not found. Install it from https://www.python.org/downloads/ and re-run this script."
+            throw "Python 3.11+ was not found. Install it from https://www.python.org/downloads/ (or: winget install Python.Python.3.12) and re-run this script."
         }
         Write-Step "Creating Python virtual environment"
         & $pyCmd -m venv .venv

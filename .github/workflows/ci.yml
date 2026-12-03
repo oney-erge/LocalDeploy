@@ -247,6 +247,18 @@ jobs:
         with:
           persist-credentials: false
 
+      # A Windows machine without Python: start.ps1 must stop with what to install, not a stack trace. Runs first,
+      # before setup-python, with PATH cut down to Windows itself so no python, python3 or py is found.
+      - name: Without Python, start.ps1 says what to install
+        shell: pwsh
+        run: |
+          $env:PATH = "C:\Windows\System32;C:\Windows\System32\WindowsPowerShell\v1.0;C:\Windows\System32\Wbem"
+          if (Get-Command python, python3, py -ErrorAction SilentlyContinue) { throw "Python is still reachable" }
+          $out = & powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/start.ps1 -NoPrompt -NoBrowser 2>&1 | Out-String
+          Write-Host $out
+          if ($LASTEXITCODE -eq 0) { throw "start.ps1 succeeded without Python" }
+          if ($out -notmatch "Python 3\.11\+ was not found" -or $out -notmatch "winget install Python") { throw "start.ps1 did not say what to install" }
+
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
