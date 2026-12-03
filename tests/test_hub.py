@@ -636,6 +636,30 @@ def test_continue_config_is_valid_yaml_with_the_names(hub_config, tmp_path, monk
     assert coder["provider"] == "openai" and coder["apiBase"].endswith(":8000/v1")
 
 
+def test_continue_config_merges_into_continues_own_default(hub_config, tmp_path, monkeypatch):
+    """Continue writes ``models: []`` (and other keys after it) on first start; appending text after that was
+    invalid YAML. The names are merged into the parsed file, and an older text block is replaced."""
+    import yaml
+
+    from localdeploy.hub import clients
+
+    path = tmp_path / "continue" / "config.yaml"
+    path.parent.mkdir(parents=True)
+    path.write_text("name: Main Config\nversion: 1.0.0\nschema: v1\nmodels: []\ncontext:\n  - provider: code\n"
+                    "# --- LocalDeploy names (managed by LocalDeploy) ---\n  - name: local/old\n", encoding="utf-8")
+    monkeypatch.setattr(clients, "_capabilities", lambda dep: {"context": 65536, "vision": False, "reasoning": True})
+    clients.configure("continue")
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert data["name"] == "Main Config" and data["context"] == [{"provider": "code"}]
+    names = {m["name"]: m["roles"] for m in data["models"]}
+    assert names["local/coder"] == ["chat", "edit", "apply"] and names["local/embed"] == ["embed"]
+    assert "local/old" not in names
+    path.write_text("models: [ broken", encoding="utf-8")
+    with pytest.raises(ValueError, match="not valid YAML"):
+        clients.configure("continue")
+    assert path.read_text(encoding="utf-8") == "models: [ broken", "an unreadable file is left as it is"
+
+
 def test_a_busy_self_managed_server_is_waited_for_not_restarted(monkeypatch):
     """Strata missed a health check under load; the hub must not restart a model its engine reports as running."""
     from localdeploy.hub.engines import strata as strata_engine

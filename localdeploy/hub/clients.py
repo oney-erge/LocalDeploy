@@ -266,23 +266,51 @@ def configure(client_id: str, set_default: Optional[str] = None, small_default: 
     raise ValueError(f"Unknown client '{client_id}'.")
 
 
+def _continue_models() -> List[Dict[str, Any]]:
+    """Continue model entries: every chat name (chat, edit, apply) and every embedding name (codebase indexing)."""
+    base = f"{gateway_url()}/v1"
+    out = [{"name": name, "provider": "openai", "model": name, "apiBase": base, "roles": ["chat", "edit", "apply"]}
+           for name in sorted(model_entries())]
+    deps = config.deployments(include_disabled_profiles=True)
+    for name, dep_id in sorted(client_names().items()):
+        if (deps.get(dep_id) or {}).get("kind") == "embed":
+            out.append({"name": name, "provider": "openai", "model": name, "apiBase": base, "roles": ["embed"]})
+    return out
+
+
 def _configure_continue() -> Dict[str, Any]:
+    """Merge the names into Continue's config.yaml. Entries pointing at this gateway are LocalDeploy's and are
+    replaced; every other model and setting is kept (comments are not, so a backup is made first)."""
+    import yaml
+
+    from ..utils import api_token
+
     path = _continue_path()
     if not path.parent.exists():
         raise ValueError("Continue is not installed (no ~/.continue folder).")
-    lines = ["", "# --- LocalDeploy names (managed by LocalDeploy; edit names on its Deploy tab) ---"]
-    for name in sorted(model_entries()):
-        lines += [f"  - name: {name}", "    provider: openai", f"    model: {name}", f"    apiBase: {gateway_url()}/v1",
-                  "    roles: [chat, edit, apply]"]
-    text = path.read_text(encoding="utf-8") if path.is_file() else "name: Local\nversion: 1.0.0\nschema: v1\nmodels:\n"
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
     marker = "# --- LocalDeploy names"
-    if marker in text:
-        text = text[: text.index(marker)].rstrip("\n ") + "\n"
-    if "models:" not in text:
-        text += "models:\n"
+    if marker in text:  # the block older versions appended as text
+        text = text[: text.index(marker)]
+    try:
+        data = yaml.safe_load(text) or {}
+    except yaml.YAMLError as exc:
+        raise ValueError(f"{path} is not valid YAML, so it was not changed. Fix or remove it, then try again. ({exc})") from exc
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} does not hold a Continue configuration, so it was not changed.")
+    data = {"name": "Local", "version": "1.0.0", "schema": "v1", **data}
+    base = f"{gateway_url()}/v1"
+    kept = [m for m in (data.get("models") or []) if not (isinstance(m, dict) and str(m.get("apiBase", "")).rstrip("/") == base)]
+    added = _continue_models()
+    data["models"] = kept + added
     backup = clientfiles.backup(path)
-    path.write_text(text.rstrip("\n") + "\n".join(lines) + "\n", encoding="utf-8")
-    return {"path": str(path), "backup": str(backup) if backup else None, "models": sorted(model_entries())}
+    path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    result: Dict[str, Any] = {"path": str(path), "backup": str(backup) if backup else None,
+                              "models": [m["name"] for m in added]}
+    if api_token():
+        result["note"] = ("API_TOKEN is set: add `apiKey: <the token>` to these models in Continue, or Continue's "
+                          "requests are refused.")
+    return result
 
 
 def write_claude_launcher(model: str = "local/coder", small_model: str = "local/fast") -> Dict[str, Any]:

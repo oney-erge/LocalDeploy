@@ -35,7 +35,9 @@ LocalDeploy writes the same provider to `~/.config/opencode/opencode.jsonc`. Thi
 
 ## Continue
 
-LocalDeploy appends a managed block of `openai` models (one per name, `apiBase: http://127.0.0.1:8000/v1`) to `~/.continue/config.yaml`. Running it again replaces the block instead of repeating it. Continue must be installed first.
+LocalDeploy merges its names into `~/.continue/config.yaml` as `openai` models with `apiBase: http://127.0.0.1:8000/v1`: chat names get the chat, edit and apply roles, and embedding names (such as `local/embed`) the embed role, for codebase indexing. Entries pointing at the gateway are LocalDeploy's and are replaced on the next run; your other models and settings stay. The file is parsed and written as YAML, so comments in it are not kept (a backup is made first), and a file that is not valid YAML is left alone. Continue must be installed first. With `API_TOKEN` set, add `apiKey` to these entries yourself.
+
+Checked with Continue 2.0.0 for VS Code and its CLI 1.5.47 (`cn -p ... --config ~/.continue/config.yaml`): a fresh install writes `models: []`, and the merged file answers through the gateway.
 
 ## Claude Code
 
