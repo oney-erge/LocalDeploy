@@ -819,3 +819,27 @@ def test_requests_through_a_name_reach_the_monitor_log():
     proxy._record({"engine": "llamacpp", "model": "tiny.gguf", "context": 4096}, "local/chat", "chat", True, 0.4, tail)
     last = monitor._request_history[-1]
     assert (last["profile"], last["backend"], last["output_tokens"], last["tokens_per_second"], last["success"]) == ("local/chat", "llamacpp", 42, 312.5, True)
+
+
+def test_library_answers_from_a_stale_scan_and_rescans_behind_it(monkeypatch):
+    import threading
+    import time
+
+    from localdeploy.hub import library
+
+    scans, done = [], threading.Event()
+
+    def scan():
+        scans.append(1)
+        library._CACHE.update({"at": time.time(), "items": [{"id": "new"}]})
+        done.set()
+        return library._CACHE["items"]
+
+    monkeypatch.setattr(library, "_scan", scan)
+    monkeypatch.setitem(library._CACHE, "items", [{"id": "old"}])
+    monkeypatch.setitem(library._CACHE, "at", time.time() - library.CACHE_SECONDS - 5)
+    assert library.items() == [{"id": "old"}]  # answered at once
+    assert done.wait(5) and scans == [1]  # and rescanned in the background
+    assert library.items() == [{"id": "new"}]
+    monkeypatch.setitem(library._CACHE, "items", None)  # an explicit invalidation scans before answering
+    assert library.items() == [{"id": "new"}] and scans == [1, 1]

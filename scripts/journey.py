@@ -127,6 +127,22 @@ class Journey:
         page.on("requestfailed", lambda req: self.failed.append(f"{req.method} {req.url} ({req.failure})"[:400]))
         page.on("response", lambda res: res.status >= 500 and self.failed.append(f"{res.request.method} {res.url} -> {res.status}"[:400]))
         page.on("dialog", lambda dialog: dialog.accept())
+        # Answers still streaming: side by side has no Stop button to watch, so count the requests instead.
+        self.streams = 0
+        is_chat = lambda req: req.method == "POST" and "/v1/chat/completions" in req.url  # noqa: E731
+        page.on("request", lambda req: is_chat(req) and self._streams(+1))
+        page.on("requestfinished", lambda req: is_chat(req) and self._streams(-1))
+        page.on("requestfailed", lambda req: is_chat(req) and self._streams(-1))
+
+    def _streams(self, change: int) -> None:
+        self.streams += change
+
+    def wait_streams(self, timeout_s: float = 300) -> None:
+        deadline = time.monotonic() + timeout_s
+        while self.streams > 0:
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"{self.streams} answer(s) still streaming after {timeout_s:.0f} s")
+            self.page.wait_for_timeout(250)
 
     # Actions. With a recorder they look like a person's: the pointer travels, typing has a rhythm.
 
@@ -419,19 +435,30 @@ def demo(j: Journey, name: str, prompt: str, compare_with: Optional[str], pick: 
         return page.get_by_test_id("picks").locator("> div p.font-semibold").first.inner_text()
 
     def search() -> str:
-        j.fill(page.get_by_label("Search models"), "qwen3")
+        # Every source at once, then one source, then a model's quants with what fits.
+        j.fill(page.get_by_label("Search models"), "qwen3.8 27b")
         j.click(page.get_by_role("button", name="Search"))
+        sources = page.get_by_test_id("result-sources")
+        expect(sources).to_be_visible(timeout=90_000)
+        j.pause(2.0)
+        j.click(sources.get_by_role("button", name=re.compile(r"^Hugging Face \d+")))
         results = page.get_by_test_id("results").locator("> button")
-        expect(results.first).to_be_visible(timeout=90_000)
-        j.pause(1.5)
-        card = results.filter(has=page.get_by_text(re.compile(r"^(fits|tight|on CPU)$"))).first
-        target = card if card.count() else results.first
+        target = results.filter(has_text="unsloth/Qwen3.8-27B-GGUF").first
+        expect(target).to_be_visible(timeout=90_000)
+        j.pause(1.2)
         j.click(target)
-        expect(page.get_by_role("dialog").locator("[data-testid=variants]")).to_be_visible(timeout=60_000)
+        dialog = page.get_by_role("dialog")
+        expect(dialog.locator("[data-testid=variants] tbody tr").first).to_be_visible(timeout=60_000)
+        j.pause(2.0)
+        row = variant_row(dialog, page, "Q4_K_M").first
+        check = row.get_by_role("button", name="Check fit")
+        if check.count():
+            j.click(check)
+            expect(check).to_have_count(0, timeout=60_000)
         j.pause(3.0)
         page.keyboard.press("Escape")
         j.pause(0.8)
-        return target.locator("span").first.inner_text()
+        return " ".join(row.inner_text().split())
 
     def get_and_run() -> str:
         page.evaluate("window.scrollTo({top: 0, behavior: 'smooth'})")
@@ -477,7 +504,7 @@ def demo(j: Journey, name: str, prompt: str, compare_with: Optional[str], pick: 
         j.click(page.get_by_role("button", name="Send to both"))
         j.mark("compare-start")
         expect(page.get_by_test_id("assistant-message")).to_have_count(2, timeout=120_000)
-        expect(page.get_by_role("button", name="Stop")).to_have_count(0, timeout=300_000)
+        j.wait_streams()
         j.mark("compare-done")
         j.pause(3.0)
         return ""

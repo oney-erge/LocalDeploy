@@ -12,6 +12,7 @@ import hashlib
 import os
 import re
 import shutil
+import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -22,6 +23,10 @@ from .engines import EngineError, get as get_engine, registry
 _MODEL_EXT = (".gguf", ".safetensors")
 _CACHE: Dict[str, Any] = {"at": 0.0, "items": None}
 CACHE_SECONDS = 60
+# Older than CACHE_SECONDS but younger than this: answer with it and rescan behind it. A scan reads WSL and the Strata
+# CLI and can take ten seconds; Discover's recommendations should not wait for it.
+STALE_SECONDS = 600
+_RESCANNING = threading.Lock()
 
 
 def quick_key(path: Path) -> Optional[str]:
@@ -164,8 +169,27 @@ def _references(dep: Dict[str, Any], item: Dict[str, Any]) -> bool:
 
 
 def items(refresh: bool = False) -> List[Dict[str, Any]]:
-    if not refresh and _CACHE["items"] is not None and time.time() - _CACHE["at"] < CACHE_SECONDS:
-        return _CACHE["items"]
+    cached, age = _CACHE["items"], time.time() - _CACHE["at"]
+    if not refresh and cached is not None:
+        if age < CACHE_SECONDS:
+            return cached
+        if age < STALE_SECONDS:
+            if _RESCANNING.acquire(blocking=False):
+                threading.Thread(target=_rescan_in_background, name="localdeploy-library-scan", daemon=True).start()
+            return cached
+    return _scan()
+
+
+def _rescan_in_background() -> None:
+    try:
+        _scan()
+    except Exception:  # noqa: BLE001 - the next request scans again
+        pass
+    finally:
+        _RESCANNING.release()
+
+
+def _scan() -> List[Dict[str, Any]]:
     found: List[Dict[str, Any]] = []
     for engine in registry().values():
         try:

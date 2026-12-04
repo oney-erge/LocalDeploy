@@ -29,6 +29,7 @@ def _warm_caches() -> None:
             try:
                 downloads.ensure_worker()  # resume downloads a restart interrupted
                 scheduler.residents()
+                library.items()  # the model stores, which Discover's recommendations read
             except Exception:  # noqa: BLE001 - only a cache warm-up
                 pass
 
