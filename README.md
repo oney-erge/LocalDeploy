@@ -14,7 +14,9 @@
 </p>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/oney-erge/LocalDeploy/main/docs/screenshots/discover.png" alt="LocalDeploy's Discover page recommending a model that fits this machine, with its quant, memory and expected speed" width="820" />
+  <a href="https://oneyerge.com/media/localdeploy-tour.mp4"><img src="https://raw.githubusercontent.com/oney-erge/LocalDeploy/main/docs/assets/hero.webp" alt="LocalDeploy on an RTX 5090: models recommended for the machine, Get &amp; run of Qwen3.6 35B-A3B, and an answer streaming at about 300 tokens per second" width="820" /></a>
+  <br />
+  <a href="https://oneyerge.com/media/localdeploy-tour.mp4">Watch the 1-minute tour</a>
 </p>
 
 Which model, which quant, which engine, and will it fit? LocalDeploy reads your
