@@ -304,6 +304,7 @@ def new_user(j: Journey, engine: str, model: dict[str, str], name: str, prompt: 
         check = row.get_by_role("button", name="Check fit")
         if check.count():
             j.click(check)
+            expect(check).to_have_count(0, timeout=60_000)  # the exact figure from the header replaces the size guess
         expect(row.get_by_text(re.compile(r"^(fits|tight|on CPU|won't fit)$"))).to_be_visible(timeout=60_000)
         j.pause(1.0)
         return row.inner_text().replace("\n", " ")

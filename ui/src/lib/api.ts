@@ -288,7 +288,8 @@ export type Variant = {
   engine: string;
   quant?: string;
   size_bytes?: number | null;
-  fit?: { verdict?: string; headline?: string } | null;
+  // An estimate, or (Hugging Face listings) a guess from the file size: "fits", "hybrid", "too big", "unknown".
+  fit?: { verdict?: string; headline?: string } | string | null;
 };
 
 export type CatalogCard = {

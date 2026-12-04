@@ -76,6 +76,8 @@ def test_gguf_split_parts_and_quant_names(tmp_path):
         "x-00001-of-00003.gguf", "x-00002-of-00003.gguf", "x-00003-of-00003.gguf"]
     assert gguf.quant_from_name("Qwen3-8B-UD-Q5_K_XL.gguf") == "UD-Q5_K_XL"
     assert gguf.quant_from_name("model-IQ3_S-00001-of-00002.gguf") == "IQ3_S"
+    assert gguf.quant_from_name("SmolLM2-135M-Instruct-Q4_0_4_4.gguf") == "Q4_0_4_4"  # ARM repacks are their own files
+    assert gguf.quant_from_name("SmolLM2-135M-Instruct-Q4_0.gguf") == "Q4_0"
     with pytest.raises(gguf.GGUFError):
         (tmp_path / "bad.gguf").write_bytes(b"nope")
         gguf.read_file(tmp_path / "bad.gguf")

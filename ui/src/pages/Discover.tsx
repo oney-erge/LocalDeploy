@@ -90,8 +90,14 @@ function variantLabel(variant: Variant): string {
   return quant && !tag.toLowerCase().includes(quant.toLowerCase()) ? `${tag} · ${quant}` : tag;
 }
 
+// Hugging Face listings carry a quick guess from the file size alone ("fits", "hybrid", "too big"); Check fit
+// reads the model's header for the exact figure.
+const SIZE_GUESS: Record<string, string> = { fits: "fits", hybrid: "partial", "too big": "wont_fit" };
+
 function VariantRow({ variant, useCase, onGet }: { variant: Variant; useCase: string; onGet: (v: Variant) => void }) {
-  const [estimate, setEstimate] = useState<Estimate | null>(variant.fit ? (variant.fit as Estimate) : null);
+  const known = variant.fit && typeof variant.fit === "object" && variant.fit.verdict ? (variant.fit as Estimate) : null;
+  const guess = typeof variant.fit === "string" ? SIZE_GUESS[variant.fit] : undefined;
+  const [estimate, setEstimate] = useState<Estimate | null>(known);
   const check = useMutation({
     mutationFn: () =>
       api.get<{ success: boolean; error?: string; estimate: Estimate }>(`/hub/discover-estimate?ref=${encodeURIComponent(variant.ref)}&use_case=${useCase}`).then(ok),
@@ -111,9 +117,12 @@ function VariantRow({ variant, useCase, onGet }: { variant: Variant; useCase: st
             <span className="text-xs text-muted">{estimate.headline || `${gb(estimate.vram_mb)} VRAM + ${gb(estimate.ram_mb)} RAM`}</span>
           </div>
         ) : (
-          <Button size="sm" variant="ghost" busy={check.isPending} onClick={() => check.mutate()} title="Reads only the model file's header">
-            <Gauge className="h-3.5 w-3.5" aria-hidden /> Check fit
-          </Button>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {guess && <FitBadge estimate={{ verdict: guess, headline: "From the file size. Check fit reads the model's header for the exact figure." }} />}
+            <Button size="sm" variant="ghost" busy={check.isPending} onClick={() => check.mutate()} title="Reads only the model file's header">
+              <Gauge className="h-3.5 w-3.5" aria-hidden /> Check fit
+            </Button>
+          </div>
         )}
         {check.error && <span className="text-xs text-bad">{(check.error as Error).message}</span>}
       </td>
