@@ -75,7 +75,8 @@ dependencies = { file = ["requirements.txt"] }
 include = ["localdeploy*"]
 
 [tool.setuptools.package-data]
-localdeploy = ["web/*", "web/assets/*"]
+# Data the code reads at run time: the web UI build, the curated model list, the Strata catalog.
+localdeploy = ["web/*", "web/assets/*", "hub/catalog/*.json", "strata/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

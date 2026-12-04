@@ -786,3 +786,12 @@ def test_modelscope_cards_pull_through_ollama_and_skip_later_parts(monkeypatch):
     card = modelscope.search("big")[0]
     assert card["source"] == "modelscope" and card["engines"] == ["ollama"]
     assert [v["ref"].rsplit(":", 1)[1] for v in card["variants"]] == ["Big-Q4_K_M-00001-of-00002.gguf", "Big-Q8_0.gguf"]
+
+
+def test_discover_detail_answers_with_the_card_under_model(monkeypatch):
+    # The web UI reads data.model (Discover's model dialog); tests/test_ui_playwright.py fakes this same shape.
+    from localdeploy.control import hub as hub_routes
+
+    monkeypatch.setattr(hub_routes.catalog, "detail", lambda source, key: {"name": key, "source": source, "variants": []})
+    data = TestClient(api_server.app).get("/hub/discover/huggingface/bartowski/Tiny-GGUF").json()
+    assert data == {"success": True, "model": {"name": "bartowski/Tiny-GGUF", "source": "huggingface", "variants": []}}

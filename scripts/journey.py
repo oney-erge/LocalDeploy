@@ -304,7 +304,7 @@ def new_user(j: Journey, engine: str, model: dict[str, str], name: str, prompt: 
         check = row.get_by_role("button", name="Check fit")
         if check.count():
             j.click(check)
-        expect(row.get_by_text(re.compile(r"^(fits|tight|won't fit)$"))).to_be_visible(timeout=60_000)
+        expect(row.get_by_text(re.compile(r"^(fits|tight|on CPU|won't fit)$"))).to_be_visible(timeout=60_000)
         j.pause(1.0)
         return row.inner_text().replace("\n", " ")
 
@@ -423,7 +423,7 @@ def demo(j: Journey, name: str, prompt: str, compare_with: Optional[str]) -> Non
         results = page.get_by_test_id("results").locator("> button")
         expect(results.first).to_be_visible(timeout=90_000)
         j.pause(1.5)
-        card = results.filter(has=page.get_by_text(re.compile(r"^(fits|tight)$"))).first
+        card = results.filter(has=page.get_by_text(re.compile(r"^(fits|tight|on CPU)$"))).first
         target = card if card.count() else results.first
         j.click(target)
         expect(page.get_by_role("dialog").locator("[data-testid=variants]")).to_be_visible(timeout=60_000)
@@ -465,8 +465,8 @@ def demo(j: Journey, name: str, prompt: str, compare_with: Optional[str]) -> Non
         if not compare_with:
             return "skipped: no --compare-with"
         j.click(page.get_by_role("button", name="Side by side"))
-        j.select(page.get_by_label("Left", exact=True), name)
-        j.select(page.get_by_label("Right", exact=True), compare_with)
+        j.select(page.get_by_label("Left model", exact=True), name)
+        j.select(page.get_by_label("Right model", exact=True), compare_with)
         box = page.get_by_label("Message to both models")
         j.fill(box, "Explain a mixture-of-experts model in two sentences.")
         j.click(page.get_by_role("button", name="Send to both"))

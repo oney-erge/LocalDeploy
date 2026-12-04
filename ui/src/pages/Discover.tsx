@@ -72,7 +72,9 @@ export function GetAndRun({ variant, useCase, onClose }: { variant: { ref: strin
 function FitBadge({ estimate }: { estimate?: { verdict?: string; headline?: string } | null }) {
   if (!estimate?.verdict) return null;
   const tone = verdictTone(estimate.verdict);
-  const word = tone === "good" ? "fits" : tone === "warn" ? "tight" : tone === "bad" ? "won't fit" : estimate.verdict;
+  const v = estimate.verdict.toLowerCase();
+  // "slow" means it runs entirely on the CPU: on a machine without a GPU that is every model, not a tight fit.
+  const word = ["slow", "cpu"].includes(v) ? "on CPU" : tone === "good" ? "fits" : tone === "warn" ? "tight" : tone === "bad" ? "won't fit" : estimate.verdict;
   return (
     <Badge tone={tone === "muted" ? "muted" : tone} title={estimate.headline}>
       {word}
@@ -127,7 +129,11 @@ function VariantRow({ variant, useCase, onGet }: { variant: Variant; useCase: st
 function ModelDetail({ card, useCase, onClose }: { card: CatalogCard; useCase: string; onClose: () => void }) {
   const detail = useQuery({
     queryKey: ["discover-detail", card.source, card.key],
-    queryFn: () => api.get<CatalogCard & { success?: boolean; error?: string }>(`/hub/discover/${card.source}/${card.key.split("/").map(encodeURIComponent).join("/")}`).then(ok),
+    queryFn: () =>
+      api
+        .get<{ success: boolean; error?: string; model: CatalogCard }>(`/hub/discover/${card.source}/${card.key.split("/").map(encodeURIComponent).join("/")}`)
+        .then(ok)
+        .then((data) => data.model),
   });
   const [chosen, setChosen] = useState<Variant | null>(null);
   const model = detail.data || card;

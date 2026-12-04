@@ -336,7 +336,7 @@ export default function ChatPage() {
         <Card className="flex h-[calc(100vh-11rem)] min-h-[28rem] flex-col">
           <div className="mb-3 flex flex-wrap items-end gap-2">
             <Field label={compare ? "Left" : "Model"} className="min-w-56 flex-1">
-              <Select value={current} onChange={(e) => setModel(e.target.value)}>
+              <Select value={current} onChange={(e) => setModel(e.target.value)} aria-label={compare ? "Left model" : "Model"}>
                 {chatModels.map((m) => (
                   <option key={m.id} value={m.id}>
                     {label(m.id)}
@@ -346,7 +346,7 @@ export default function ChatPage() {
             </Field>
             {compare && (
               <Field label="Right" className="min-w-56 flex-1">
-                <Select value={second} onChange={(e) => setModelB(e.target.value)}>
+                <Select value={second} onChange={(e) => setModelB(e.target.value)} aria-label="Right model">
                   {chatModels.map((m) => (
                     <option key={m.id} value={m.id}>
                       {label(m.id)}
