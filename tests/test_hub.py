@@ -795,3 +795,15 @@ def test_discover_detail_answers_with_the_card_under_model(monkeypatch):
     monkeypatch.setattr(hub_routes.catalog, "detail", lambda source, key: {"name": key, "source": source, "variants": []})
     data = TestClient(api_server.app).get("/hub/discover/huggingface/bartowski/Tiny-GGUF").json()
     assert data == {"success": True, "model": {"name": "bartowski/Tiny-GGUF", "source": "huggingface", "variants": []}}
+
+
+def test_paths_are_shown_from_home_without_the_user_name():
+    import os
+
+    from localdeploy.hub import paths
+
+    home = Path.home()
+    assert paths.shown(home / ".config" / "kilo.jsonc") == os.path.join("~", ".config", "kilo.jsonc")
+    assert paths.shown(home) == "~"
+    sibling = str(home) + "x" + os.sep + "file"  # a folder next to home is not home
+    assert paths.shown(sibling) == sibling
