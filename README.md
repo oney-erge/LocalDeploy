@@ -50,8 +50,8 @@ CPU) and picks a first model. Other ways in:
   deploy on the right engine, start, run a one-minute speed and quality check,
   and give it a name.
 - **Searches everywhere.** Hugging Face, the Ollama library, LM Studio's picks,
-  ModelScope and a curated list, plus your own GGUF files and URLs. Every result
-  says whether it fits before you download.
+  ModelScope and a curated list, plus your own GGUF files and URLs. Open a result
+  to see which of its quants fit before you download.
 - **Runs several models at once.** A scheduler fits them into VRAM and RAM,
   unloads idle ones and restarts a crashed server. Engines: llama.cpp, Ollama,
   vLLM, [Strata](docs/STRATA.md) for models larger than your GPU, and any

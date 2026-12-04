@@ -233,6 +233,10 @@ function Monitor() {
         </Note>
       ))}
       <div className="h-48" aria-label="Memory and load over time">
+        {samples.length < 3 ? (
+          // Two points draw a misleading straight line (the first CPU reading is often the startup's 100%).
+          <p className="flex h-full items-center justify-center text-sm text-muted">Collecting samples, one every 5 seconds…</p>
+        ) : (
         <ResponsiveContainer width="100%" height="100%">
           <AreaChart data={samples} margin={{ left: -20, right: 8, top: 8 }}>
             <CartesianGrid strokeDasharray="3 3" stroke="var(--color-line)" />
@@ -245,6 +249,7 @@ function Monitor() {
             <Area type="monotone" dataKey="CPU" stroke="#8a63d2" fill="none" isAnimationActive={false} />
           </AreaChart>
         </ResponsiveContainer>
+        )}
       </div>
       {requests.length > 0 && (
         <div className="mt-3 overflow-x-auto">

@@ -13,12 +13,19 @@ if a step fails or the page logged an error.
     python scripts/journey.py --base-url http://127.0.0.1:8000 --out journey-report
     python scripts/journey.py --engine ollama          # Docker: the image bundles Ollama
 
+``--record DIR`` films the session for the launch videos instead: a visible pointer that moves and clicks
+like a person, typing at a reading pace, and every painted frame (CDP screencast, 1920x1080) with a
+timeline of the steps. ``--story demo`` is the tour those videos cut from; it expects an engine and enough
+GPU memory for the recommended coding model.
+
 Needs Playwright with Chromium (`python -m playwright install chromium`).
 """
 from __future__ import annotations
 
 import argparse
+import base64
 import json
+import math
 import platform
 import re
 import sys
@@ -28,7 +35,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from playwright.sync_api import Locator, Page, expect, sync_playwright
+from playwright.sync_api import BrowserContext, Locator, Page, expect, sync_playwright
 
 # A small model a CPU runner downloads and answers with in seconds.
 MODELS = {
@@ -36,6 +43,32 @@ MODELS = {
     "ollama": {"source": "ollama", "query": "smollm2", "card": "smollm2", "variant": "135m"},
 }
 JOB_END = ("done", "failed", "error", "cancelled")
+PAGES = {"": "Home", "discover": "Discover", "library": "Library", "run": "Run", "chat": "Chat", "benchmark": "Benchmark", "clients": "Clients", "settings": "Settings"}
+
+# A pointer and click ripple drawn into the page, since a headless browser paints none.
+POINTER_JS = """
+(() => {
+  const install = () => {
+    if (document.getElementById("__pointer")) return;
+    const p = document.createElement("div");
+    p.id = "__pointer";
+    p.innerHTML = '<svg width="26" height="26" viewBox="0 0 24 24"><path d="M5 3l14 8.2-6.1 1.6L10 19z" fill="#111827" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg>';
+    Object.assign(p.style, {position: "fixed", left: "-60px", top: "-60px", zIndex: 2147483647, pointerEvents: "none"});
+    document.documentElement.appendChild(p);
+    addEventListener("mousemove", (e) => { p.style.left = e.clientX - 5 + "px"; p.style.top = e.clientY - 3 + "px"; }, true);
+    addEventListener("mousedown", (e) => {
+      const r = document.createElement("div");
+      Object.assign(r.style, {position: "fixed", left: e.clientX - 16 + "px", top: e.clientY - 16 + "px", width: "32px", height: "32px",
+        borderRadius: "50%", background: "rgba(47,109,246,.35)", zIndex: 2147483646, pointerEvents: "none",
+        transition: "transform .5s ease-out, opacity .5s ease-out"});
+      document.documentElement.appendChild(r);
+      requestAnimationFrame(() => { r.style.transform = "scale(2.2)"; r.style.opacity = "0"; });
+      setTimeout(() => r.remove(), 600);
+    }, true);
+  };
+  if (document.readyState === "loading") addEventListener("DOMContentLoaded", install); else install();
+})();
+"""
 
 
 @dataclass
@@ -43,37 +76,113 @@ class Step:
     name: str
     ok: bool = False
     seconds: float = 0.0
+    started_at: float = 0.0
+    ended_at: float = 0.0
     note: str = ""
     screenshot: str = ""
     console_errors: list[str] = field(default_factory=list)
     failed_requests: list[str] = field(default_factory=list)
 
 
+class Recorder:
+    """Every frame the page paints (JPEG, its swap time), for a video cut later. Time is wall-clock seconds."""
+
+    def __init__(self, context: BrowserContext, page: Page, out: Path, size: tuple[int, int]) -> None:
+        self.dir = out / "frames"
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self.frames: list[tuple[str, float]] = []
+        self.marks: list[tuple[float, str]] = []
+        self.cdp = context.new_cdp_session(page)
+        self.cdp.on("Page.screencastFrame", self._frame)
+        self.cdp.send("Page.startScreencast", {"format": "jpeg", "quality": 92, "maxWidth": size[0], "maxHeight": size[1], "everyNthFrame": 1})
+
+    def _frame(self, params: dict[str, Any]) -> None:
+        name = f"{len(self.frames):06d}.jpg"
+        (self.dir / name).write_bytes(base64.b64decode(params["data"]))
+        self.frames.append((name, params["metadata"].get("timestamp") or time.time()))
+        self.cdp.send("Page.screencastFrameAck", {"sessionId": params["sessionId"]})
+
+    def mark(self, label: str) -> None:
+        self.marks.append((time.time(), label))
+
+    def finish(self, steps: list[Step]) -> None:
+        try:
+            self.cdp.send("Page.stopScreencast")
+        except Exception:  # noqa: BLE001 - the page may already be closing
+            pass
+        timeline = {"frames": self.frames, "marks": self.marks, "steps": [{"name": s.name, "start": s.started_at, "end": s.ended_at, "ok": s.ok} for s in steps]}
+        (self.dir.parent / "timeline.json").write_text(json.dumps(timeline), encoding="utf-8")
+
+
 class Journey:
-    def __init__(self, page: Page, base: str, out: Path, pace: float) -> None:
-        self.page, self.base, self.out, self.pace = page, base.rstrip("/"), out, pace
+    def __init__(self, page: Page, base: str, out: Path, pace: float, recorder: Optional[Recorder] = None) -> None:
+        self.page, self.base, self.out, self.pace, self.recorder = page, base.rstrip("/"), out, pace, recorder
         self.steps: list[Step] = []
         self.console: list[str] = []
         self.failed: list[str] = []
         self.facts: dict[str, Any] = {}
+        self.pointer = (640.0, 400.0)
         page.on("console", lambda msg: msg.type == "error" and self.console.append(msg.text[:400]))
         page.on("pageerror", lambda exc: self.console.append(f"page error: {exc}"[:400]))
         page.on("requestfailed", lambda req: self.failed.append(f"{req.method} {req.url} ({req.failure})"[:400]))
         page.on("response", lambda res: res.status >= 500 and self.failed.append(f"{res.request.method} {res.url} -> {res.status}"[:400]))
         page.on("dialog", lambda dialog: dialog.accept())
 
+    # Actions. With a recorder they look like a person's: the pointer travels, typing has a rhythm.
+
     def pause(self, seconds: float = 0.6) -> None:
         if self.pace:
             self.page.wait_for_timeout(seconds * 1000 * self.pace)
 
+    def point(self, target: Locator) -> None:
+        if not self.recorder:
+            return
+        target.scroll_into_view_if_needed()
+        box = target.bounding_box()
+        if not box:
+            return
+        x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+        x0, y0 = self.pointer
+        steps = max(10, min(36, int(math.hypot(x - x0, y - y0) / 18)))
+        for i in range(1, steps + 1):
+            t = i / steps
+            ease = t * t * (3 - 2 * t)
+            self.page.mouse.move(x0 + (x - x0) * ease, y0 + (y - y0) * ease)
+            self.page.wait_for_timeout(14)
+        self.pointer = (x, y)
+        self.pause(0.25)
+
+    def click(self, target: Locator) -> None:
+        self.point(target)
+        target.click()
+
+    def fill(self, target: Locator, text: str) -> None:
+        if self.recorder:
+            self.click(target)
+            target.fill("")
+            target.press_sequentially(text, delay=55)
+        else:
+            target.fill(text)
+
+    def select(self, target: Locator, value: str) -> None:
+        self.point(target)
+        target.select_option(value)
+
     def go(self, route: str) -> None:
-        self.page.goto(f"{self.base}/ui/#/{route}")
-        expect(self.page.locator("main h1").first).to_be_visible(timeout=20_000)
+        link = self.page.locator("aside").get_by_role("link", name=PAGES[route], exact=True)
+        if link.count():
+            self.click(link)
+        else:
+            self.page.goto(f"{self.base}/ui/#/{route}")
+        expect(self.page.locator("main h1").first).to_have_text(PAGES[route], timeout=20_000)
+
+    def mark(self, label: str) -> None:
+        if self.recorder:
+            self.recorder.mark(label)
 
     def run(self, name: str, action: Callable[[], Optional[str]]) -> bool:
-        step = Step(name)
+        step = Step(name, started_at=time.time())
         console_at, failed_at = len(self.console), len(self.failed)
-        started = time.monotonic()
         print(f"-> {name}", flush=True)
         try:
             step.note = action() or ""
@@ -81,10 +190,11 @@ class Journey:
         except Exception as exc:  # noqa: BLE001 - the report records every failure, whatever it is
             step.note = f"{type(exc).__name__}: {exc}".splitlines()[0][:600]
             traceback.print_exc()
-        step.seconds = round(time.monotonic() - started, 1)
+        step.ended_at = time.time()
+        step.seconds = round(step.ended_at - step.started_at, 1)
         shot = self.out / f"{len(self.steps) + 1:02d}-{re.sub(r'[^a-z0-9]+', '-', name.lower()).strip('-')}.png"
         try:
-            self.page.screenshot(path=str(shot), full_page=True)
+            self.page.screenshot(path=str(shot), full_page=not self.recorder)
             step.screenshot = shot.name
         except Exception as exc:  # noqa: BLE001
             step.note += f" (no screenshot: {exc})"
@@ -106,8 +216,28 @@ class Journey:
             raise RuntimeError(f"the job ended {state}: {job.inner_text()[-500:]}")
         return job.inner_text()
 
+    def wait_answer(self) -> str:
+        answer = self.page.get_by_test_id("assistant-message").last
+        expect(answer).to_be_visible(timeout=60_000)
+        expect(answer).not_to_have_text(re.compile(r"^\s*$"), timeout=300_000)
+        expect(self.page.get_by_role("button", name="Stop")).to_have_count(0, timeout=300_000)
+        text = answer.inner_text().strip()
+        if len(text) < 2:
+            raise AssertionError("the answer is empty")
+        return text
 
-def journey(j: Journey, engine: str, model: dict[str, str], name: str, prompt: str) -> None:
+
+def variant_row(scope: Locator, page: Page, variant: str) -> Locator:
+    first_cell = page.locator("td:first-child", has_text=re.compile(rf"^{re.escape(variant)}$", re.I))
+    return scope.locator("[data-testid=variants] tbody tr").filter(has=first_cell)
+
+
+def picks_ready(page: Page) -> None:
+    first = page.get_by_test_id("picks").locator("> div").first
+    expect(first.or_(page.get_by_text("No model fits this machine"))).to_be_visible(timeout=180_000)
+
+
+def new_user(j: Journey, engine: str, model: dict[str, str], name: str, prompt: str) -> None:
     page = j.page
 
     def first_open() -> str:
@@ -124,65 +254,66 @@ def journey(j: Journey, engine: str, model: dict[str, str], name: str, prompt: s
     def engine_ready() -> str:
         welcome = page.get_by_test_id("onboarding")
         if engine == "ollama":
-            expect(welcome.get_by_text(re.compile(r"Ollama installed|Ollama"))).to_be_visible(timeout=10_000)
+            expect(welcome.get_by_text(re.compile(r"Ollama"))).to_be_visible(timeout=10_000)
             return "Ollama is bundled"
         install = welcome.get_by_role("button", name="Install llama.cpp")
         if install.count() == 0:
             return "llama.cpp was already installed"
-        install.click()
+        j.click(install)
         log = j.wait_job(welcome, 900)
         expect(welcome.get_by_text(re.compile(r"llama\.cpp .*installed"))).to_be_visible(timeout=30_000)
         return log.splitlines()[-1][:200] if log else ""
 
     def recommendations() -> str:
         j.go("discover")
-        picks = page.get_by_test_id("picks")
-        expect(picks.locator("> div").first.or_(page.get_by_text("No model fits this machine"))).to_be_visible(timeout=180_000)
+        picks_ready(page)
         seen = []
         for tab in ("Chat", "Fast helper", "Embeddings"):
-            page.get_by_role("tab", name=tab).click()
-            expect(picks.locator("> div").first.or_(page.get_by_text("No model fits this machine"))).to_be_visible(timeout=180_000)
-            first = picks.locator("> div p.font-semibold").first
+            j.click(page.get_by_role("tab", name=tab))
+            picks_ready(page)
+            first = page.get_by_test_id("picks").locator("> div p.font-semibold").first
             seen.append(f"{tab}: {first.inner_text() if first.count() else 'none fits'}")
             j.pause(1.0)
         return "; ".join(seen)
 
     def search_everywhere() -> str:
-        page.get_by_label("Search models").fill("qwen3")
-        page.get_by_role("button", name="Search").click()
+        j.fill(page.get_by_label("Search models"), "qwen3")
+        j.click(page.get_by_role("button", name="Search"))
         results = page.get_by_test_id("results").locator("> button")
         expect(results.first).to_be_visible(timeout=90_000)
-        sources = sorted({results.nth(i).locator("span").nth(1).inner_text() for i in range(min(results.count(), 30))})
+        summary = page.get_by_test_id("result-sources")
         j.pause(1.0)
-        return f"{results.count()} results for qwen3 from {', '.join(sources)}"
+        return " ".join(summary.inner_text().split()) if summary.count() else f"{results.count()} results"
 
     def open_model() -> str:
         form = page.locator("form").filter(has=page.get_by_label("Search models"))
-        form.get_by_label("Search models").fill(model["query"])
-        form.get_by_label("Source").select_option(model["source"])
-        form.get_by_label("Use", exact=True).select_option("chat")
-        form.get_by_role("button", name="Search").click()
+        j.fill(form.get_by_label("Search models"), model["query"])
+        j.select(form.get_by_label("Source", exact=True), model["source"])
+        j.select(form.get_by_label("Use", exact=True), "chat")
+        j.click(form.get_by_role("button", name="Search"))
+        expect(page.get_by_test_id("results").locator("> button").first).to_be_visible(timeout=90_000)
+        more = page.get_by_role("button", name=re.compile(r"^Show all \d+"))
+        if more.count():
+            j.click(more)
         card = page.get_by_test_id("results").locator("> button").filter(has_text=model["card"]).first
-        expect(card).to_be_visible(timeout=90_000)
+        expect(card).to_be_visible(timeout=30_000)
         j.pause()
-        card.click()
-        dialog = page.get_by_role("dialog")
-        row = dialog.locator("[data-testid=variants] tbody tr").filter(has=page.locator("td:first-child", has_text=re.compile(rf"^{re.escape(model['variant'])}$", re.I)))
+        j.click(card)
+        row = variant_row(page.get_by_role("dialog"), page, model["variant"])
         expect(row).to_be_visible(timeout=60_000)
         check = row.get_by_role("button", name="Check fit")
         if check.count():
-            check.click()
+            j.click(check)
         expect(row.get_by_text(re.compile(r"^(fits|tight|won't fit)$"))).to_be_visible(timeout=60_000)
         j.pause(1.0)
         return row.inner_text().replace("\n", " ")
 
     def get_and_run() -> str:
         dialog = page.get_by_role("dialog")
-        row = dialog.locator("[data-testid=variants] tbody tr").filter(has=page.locator("td:first-child", has_text=re.compile(rf"^{re.escape(model['variant'])}$", re.I)))
-        row.get_by_role("button", name="Get & run").click()
-        dialog.get_by_label("Name clients use").fill(name)
+        j.click(variant_row(dialog, page, model["variant"]).get_by_role("button", name="Get & run"))
+        j.fill(dialog.get_by_label("Name clients use"), name)
         j.pause()
-        dialog.get_by_role("button", name="Get & run").click()
+        j.click(dialog.get_by_role("button", name="Get & run"))
         log = j.wait_job(dialog, 1200)
         j.pause(1.5)
         page.keyboard.press("Escape")
@@ -192,17 +323,12 @@ def journey(j: Journey, engine: str, model: dict[str, str], name: str, prompt: s
         j.go("chat")
         picker = page.get_by_label("Model", exact=True)
         expect(picker.locator(f"option[value='{name}']")).to_have_count(1, timeout=30_000)
-        picker.select_option(name)
+        j.select(picker, name)
         box = page.get_by_label("Message", exact=True)
-        box.fill(prompt)
+        j.fill(box, prompt)
         j.pause()
         box.press("Enter")
-        answer = page.get_by_test_id("assistant-message").last
-        expect(answer).to_be_visible(timeout=60_000)
-        expect(page.get_by_role("button", name="Send")).to_be_visible(timeout=300_000)
-        text = answer.inner_text().strip()
-        if len(text) < 2:
-            raise AssertionError("the answer is empty")
+        text = j.wait_answer()
         stats = page.get_by_test_id("message-stats").last
         j.facts["chat_stats"] = stats.inner_text() if stats.count() else ""
         j.pause(2.0)
@@ -210,8 +336,7 @@ def journey(j: Journey, engine: str, model: dict[str, str], name: str, prompt: s
 
     def monitor() -> str:
         j.go("")
-        running = page.get_by_test_id("running")
-        row = running.locator("> div").first
+        row = page.get_by_test_id("running").locator("> div").first
         expect(row).to_be_visible(timeout=30_000)
         j.facts["deployment"] = row.locator("span.font-medium").first.inner_text()
         expect(page.locator("table").filter(has=page.get_by_text("Recent requests"))).to_be_visible(timeout=30_000)
@@ -219,8 +344,8 @@ def journey(j: Journey, engine: str, model: dict[str, str], name: str, prompt: s
         return row.inner_text().replace("\n", " ")
 
     def stop() -> str:
-        running = page.get_by_test_id("running")
-        running.locator("> div").filter(has_text=j.facts["deployment"]).get_by_role("button", name="Stop").click()
+        row = page.get_by_test_id("running").locator("> div").filter(has_text=j.facts["deployment"])
+        j.click(row.get_by_role("button", name="Stop"))
         expect(page.get_by_text("Nothing is loaded")).to_be_visible(timeout=60_000)
         j.pause()
         return f"stopped {j.facts['deployment']}"
@@ -231,7 +356,7 @@ def journey(j: Journey, engine: str, model: dict[str, str], name: str, prompt: s
         card = page.get_by_test_id(f"deployment-{dep}")
         expect(card).to_be_visible(timeout=30_000)
         j.pause()
-        card.get_by_role("button", name=f"Delete {dep}").click()
+        j.click(card.get_by_role("button", name=f"Delete {dep}"))
         expect(card).to_have_count(0, timeout=30_000)
         return f"deleted the deployment {dep}; the file stays"
 
@@ -244,16 +369,16 @@ def journey(j: Journey, engine: str, model: dict[str, str], name: str, prompt: s
         expect(row).to_be_visible(timeout=30_000)
         label = row.locator("p.font-medium").first.inner_text().strip()
         j.pause()
-        row.get_by_role("button", name=re.compile(r"^Delete ")).click()
+        j.click(row.get_by_role("button", name=re.compile(r"^Delete ")))
         dialog = page.get_by_role("dialog")
         expect(dialog.get_by_text(re.compile(r"This frees"))).to_be_visible(timeout=30_000)
         frees = dialog.get_by_text(re.compile(r"This frees")).inner_text()
-        dialog.get_by_role("button", name=re.compile(r"^Delete( anyway)?$")).click()
+        j.click(dialog.get_by_role("button", name=re.compile(r"^Delete( anyway)?$")))
         expect(dialog).to_have_count(0, timeout=60_000)
         expect(table.locator("tbody tr").filter(has_text=label)).to_have_count(0, timeout=30_000)
         return f"{label}: {frees}"
 
-    steps: list[tuple[str, Callable[[], Optional[str]]]] = [
+    for title, action in [
         ("First open", first_open),
         ("Engine", engine_ready),
         ("Recommendations", recommendations),
@@ -265,8 +390,118 @@ def journey(j: Journey, engine: str, model: dict[str, str], name: str, prompt: s
         ("Stop", stop),
         ("Delete the deployment", delete_deployment),
         ("Delete the model file", delete_file),
-    ]
-    for title, action in steps:
+    ]:
+        if not j.run(title, action):
+            break
+
+
+def demo(j: Journey, name: str, prompt: str, compare_with: Optional[str]) -> None:
+    """The tour the launch videos cut from. Each step is one scene; the cut picks its moments by step name."""
+    page = j.page
+
+    def home() -> str:
+        page.goto(f"{j.base}/ui/")
+        expect(page.get_by_text("Connected", exact=True)).to_be_visible(timeout=30_000)
+        j.pause(2.0)
+        return ""
+
+    def recommended() -> str:
+        j.go("discover")
+        picks_ready(page)
+        j.pause(1.0)
+        j.point(page.get_by_test_id("picks").locator("> div").first)
+        j.pause(2.0)
+        for tab in ("Vision", "Fast helper", "Coding agent"):
+            j.click(page.get_by_role("tab", name=tab))
+            picks_ready(page)
+            j.pause(1.4)
+        return page.get_by_test_id("picks").locator("> div p.font-semibold").first.inner_text()
+
+    def search() -> str:
+        j.fill(page.get_by_label("Search models"), "qwen3")
+        j.click(page.get_by_role("button", name="Search"))
+        results = page.get_by_test_id("results").locator("> button")
+        expect(results.first).to_be_visible(timeout=90_000)
+        j.pause(1.5)
+        card = results.filter(has=page.get_by_text(re.compile(r"^(fits|tight)$"))).first
+        target = card if card.count() else results.first
+        j.click(target)
+        expect(page.get_by_role("dialog").locator("[data-testid=variants]")).to_be_visible(timeout=60_000)
+        j.pause(3.0)
+        page.keyboard.press("Escape")
+        j.pause(0.8)
+        return target.locator("span").first.inner_text()
+
+    def get_and_run() -> str:
+        page.evaluate("window.scrollTo({top: 0, behavior: 'smooth'})")
+        j.pause(0.8)
+        j.click(page.get_by_test_id("picks").get_by_role("button", name="Get & run").first)
+        dialog = page.get_by_role("dialog")
+        j.fill(dialog.get_by_label("Name clients use"), name)
+        j.click(dialog.get_by_role("button", name="Get & run"))
+        j.mark("job-start")
+        log = j.wait_job(dialog, 3600)
+        j.mark("job-done")
+        j.pause(3.0)
+        page.keyboard.press("Escape")
+        return log.splitlines()[-1][:200] if log else ""
+
+    def chat() -> str:
+        j.go("chat")
+        picker = page.get_by_label("Model", exact=True)
+        expect(picker.locator(f"option[value='{name}']")).to_have_count(1, timeout=30_000)
+        j.select(picker, name)
+        box = page.get_by_label("Message", exact=True)
+        j.fill(box, prompt)
+        box.press("Enter")
+        j.mark("answer-start")
+        j.wait_answer()
+        j.mark("answer-done")
+        j.pause(2.5)
+        stats = page.get_by_test_id("message-stats").last
+        return stats.inner_text() if stats.count() else ""
+
+    def side_by_side() -> str:
+        if not compare_with:
+            return "skipped: no --compare-with"
+        j.click(page.get_by_role("button", name="Side by side"))
+        j.select(page.get_by_label("Left", exact=True), name)
+        j.select(page.get_by_label("Right", exact=True), compare_with)
+        box = page.get_by_label("Message to both models")
+        j.fill(box, "Explain a mixture-of-experts model in two sentences.")
+        j.click(page.get_by_role("button", name="Send to both"))
+        j.mark("compare-start")
+        expect(page.get_by_test_id("assistant-message")).to_have_count(2, timeout=120_000)
+        expect(page.get_by_role("button", name="Stop")).to_have_count(0, timeout=300_000)
+        j.mark("compare-done")
+        j.pause(3.0)
+        return ""
+
+    def running() -> str:
+        j.go("")
+        expect(page.get_by_test_id("running").locator("> div").first).to_be_visible(timeout=30_000)
+        j.pause(1.0)
+        j.point(page.get_by_text("Monitor", exact=True))
+        j.pause(3.0)
+        return page.get_by_test_id("running").inner_text().replace("\n", " ")[:300]
+
+    def clients() -> str:
+        j.go("clients")
+        j.pause(1.0)
+        j.point(page.locator("main").get_by_text("Kilo Code").first)
+        j.pause(3.0)
+        return ""
+
+    for title, action in [
+        ("home", home),
+        ("recommended", recommended),
+        ("search", search),
+        ("get-and-run", get_and_run),
+        ("chat", chat),
+        ("side-by-side", side_by_side),
+        ("running", running),
+        ("clients", clients),
+    ]:
         if not j.run(title, action):
             break
 
@@ -275,6 +510,7 @@ def write_report(j: Journey, out: Path, args: argparse.Namespace, seconds: float
     ok = all(s.ok for s in j.steps) and len(j.steps) > 0 and not j.console
     report = {
         "ok": ok,
+        "story": args.story,
         "base_url": args.base_url,
         "engine": args.engine,
         "platform": f"{platform.system()} {platform.release()} {platform.machine()}",
@@ -286,7 +522,7 @@ def write_report(j: Journey, out: Path, args: argparse.Namespace, seconds: float
     }
     (out / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     lines = [
-        f"# New-user journey: {'passed' if ok else 'FAILED'}",
+        f"# {'New-user journey' if args.story == 'new-user' else 'Demo take'}: {'passed' if ok else 'FAILED'}",
         "",
         f"{report['platform']}, engine {args.engine}, {report['seconds']} s in all.",
         "",
@@ -308,29 +544,50 @@ def write_report(j: Journey, out: Path, args: argparse.Namespace, seconds: float
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--base-url", default="http://127.0.0.1:8000")
+    parser.add_argument("--story", choices=["new-user", "demo"], default="new-user")
     parser.add_argument("--engine", choices=sorted(MODELS), default="llamacpp")
-    parser.add_argument("--name", default="local/chat", help="the name the model answers to")
-    parser.add_argument("--prompt", default="Name three primary colors.")
+    parser.add_argument("--name", default=None, help="the name the model answers to (local/chat; local/coder in the demo)")
+    parser.add_argument("--prompt", default=None)
+    parser.add_argument("--compare-with", default=None, help="demo: a second name or profile for the side-by-side scene")
     parser.add_argument("--out", default="journey-report")
-    parser.add_argument("--video", action="store_true", help="also record a video of the session")
+    parser.add_argument("--video", action="store_true", help="also save Playwright's video of the session")
+    parser.add_argument("--record", action="store_true", help="film it for the launch videos: pointer, pace, frames and a timeline")
     parser.add_argument("--headed", action="store_true")
-    parser.add_argument("--pace", type=float, default=0.0, help="pause between actions, as a multiple of a natural pace (0 = none)")
-    parser.add_argument("--width", type=int, default=1440)
-    parser.add_argument("--height", type=int, default=900)
+    parser.add_argument("--pace", type=float, default=None, help="pause between actions, as a multiple of a natural pace (0 = none; 1 when recording)")
+    parser.add_argument("--width", type=int, default=None, help="CSS pixels (1440; 1280 when recording)")
+    parser.add_argument("--height", type=int, default=None, help="CSS pixels (900; 720 when recording)")
     args = parser.parse_args()
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
+    pace = args.pace if args.pace is not None else (1.0 if args.record else 0.0)
+    # Recording: a 1280x720 layout painted at 1.5x gives sharp 1920x1080 frames with text large enough for video.
+    width, height = args.width or (1280 if args.record else 1440), args.height or (720 if args.record else 900)
+    scale = 1.5 if args.record else 1
+    name = args.name or ("local/coder" if args.story == "demo" else "local/chat")
+    prompt = args.prompt or ("Write a Python function that checks whether a number is prime." if args.story == "demo" else "Name three primary colors.")
     started = time.monotonic()
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=not args.headed)
-        size = {"width": args.width, "height": args.height}
-        context = browser.new_context(viewport=size, **({"record_video_dir": str(out), "record_video_size": size} if args.video else {}))
+        size = {"width": width, "height": height}
+        context = browser.new_context(
+            viewport=size,
+            device_scale_factor=scale,
+            **({"record_video_dir": str(out), "record_video_size": size} if args.video else {}),
+        )
+        if args.record:
+            context.add_init_script(POINTER_JS)
         page = context.new_page()
-        j = Journey(page, args.base_url, out, args.pace)
+        recorder = Recorder(context, page, out, (int(width * scale), int(height * scale))) if args.record else None
+        j = Journey(page, args.base_url, out, pace, recorder)
         try:
-            journey(j, args.engine, MODELS[args.engine], args.name, args.prompt)
+            if args.story == "demo":
+                demo(j, name, prompt, args.compare_with)
+            else:
+                new_user(j, args.engine, MODELS[args.engine], name, prompt)
         finally:
+            if recorder:
+                recorder.finish(j.steps)
             context.close()
             browser.close()
     return 0 if write_report(j, out, args, time.monotonic() - started) else 1

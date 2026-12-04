@@ -381,6 +381,16 @@ def test_library_delete_rules(tmp_path, monkeypatch, hub_config):
 
 # --- doctor and clients ------------------------------------------------------------------------------------
 
+def test_doctor_says_nothing_about_a_default_before_there_is_a_model(monkeypatch):
+    # A fresh install has no default profile and nothing to make one of; the welcome card handles that.
+    monkeypatch.setattr(doctor, "_effective_default", lambda: None)
+    monkeypatch.setattr(doctor, "_best_default", lambda: None)
+    assert doctor.check_default_profile() == []
+    monkeypatch.setattr(doctor, "_best_default", lambda: "gemma_safe")
+    [issue] = doctor.check_default_profile()
+    assert issue["severity"] == "warning" and "None" not in issue["title"] and issue["fix"]["label"] == "Use gemma_safe"
+
+
 def test_doctor_finds_and_fixes_default_profile_and_port_clash(hub_config, monkeypatch):
     cfg_path = Path(api_server.get_config_path())
     cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
