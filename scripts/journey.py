@@ -450,15 +450,20 @@ def demo(j: Journey, name: str, prompt: str, compare_with: Optional[str], pick: 
         dialog = page.get_by_role("dialog")
         expect(dialog.locator("[data-testid=variants] tbody tr").first).to_be_visible(timeout=60_000)
         j.pause(2.0)
-        row = variant_row(dialog, page, "Q4_K_M").first
+        row = variant_row(dialog, page, "UD-Q4_K_XL").first
         check = row.get_by_role("button", name="Check fit")
         if check.count():
             j.click(check)
             expect(check).to_have_count(0, timeout=60_000)
-        j.pause(3.0)
+        j.pause(2.0)
+        bigger = variant_row(dialog, page, "Q8_0").first
+        if bigger.count():
+            j.point(bigger)  # the size that no longer fits next to its context
+        j.pause(2.0)
+        text = " ".join(row.inner_text().split())
         page.keyboard.press("Escape")
         j.pause(0.8)
-        return " ".join(row.inner_text().split())
+        return text
 
     def get_and_run() -> str:
         page.evaluate("window.scrollTo({top: 0, behavior: 'smooth'})")

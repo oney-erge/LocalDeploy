@@ -146,3 +146,26 @@ def test_download_queue_deduplicates_and_pauses():
 def test_quick_check_samples_one_test_per_category():
     tests = quickcheck._quality_tests()  # noqa: SLF001
     assert len(tests) == 5 and len({t.category for t in tests}) == 5
+
+
+def test_repo_files_lists_models_not_their_helper_files(monkeypatch):
+    from localdeploy.hub import browse
+
+    tree = [
+        {"type": "file", "path": "mtp-Qwen3.8-27B-Q4_0.gguf", "size": 1_400_000_000},
+        {"type": "file", "path": "mmproj-F16.gguf", "size": 900_000_000},
+        {"type": "file", "path": "Qwen3.8-27B-Q4_0.gguf", "size": 16_100_000_000},
+    ]
+
+    class Reply:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return tree
+
+    monkeypatch.setattr(browse, "_check_online", lambda: None)
+    monkeypatch.setattr(browse.requests, "get", lambda *a, **k: Reply())
+    listing = browse.repo_files("unsloth/Qwen3.8-27B-GGUF")
+    assert [q["name"] for q in listing["quants"]] == ["Qwen3.8-27B-Q4_0"]  # the MTP head is not a quant to run
+    assert [p["path"] for p in listing["projectors"]] == ["mmproj-F16.gguf"]
