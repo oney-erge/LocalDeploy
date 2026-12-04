@@ -89,7 +89,10 @@ function VariantRow({ variant, useCase, onGet }: { variant: Variant; useCase: st
   });
   return (
     <tr className="border-t border-line align-top">
-      <td className="py-2 font-mono text-xs">{variant.quant || variant.ref.split("/").pop()}</td>
+      {/* An Ollama tag ("135m", "8b-instruct-q8_0") says more than its quant, which is often just "default". */}
+      <td className="py-2 font-mono text-xs" title={variant.ref}>
+        {variant.engine === "ollama" ? variant.ref.split(":")[1] || variant.ref : variant.quant || variant.ref.split("/").pop()}
+      </td>
       <td className="py-2">{variant.engine}</td>
       <td className="py-2">{bytes(variant.size_bytes)}</td>
       <td className="py-2">
