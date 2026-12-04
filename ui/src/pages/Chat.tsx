@@ -18,7 +18,7 @@ import {
 } from "@assistant-ui/react";
 import { MarkdownTextPrimitive } from "@assistant-ui/react-markdown";
 import { ArrowUp, Brain, Columns2, Copy, ImagePlus, RotateCcw, Square, Wrench, X } from "lucide-react";
-import { api, streamChat, type ChatMessage } from "../lib/api";
+import { api, ApiError, streamChat, type ChatMessage } from "../lib/api";
 import { Badge, Button, Card, Field, Input, Select, Switch, Textarea } from "../components/ui";
 import { ErrorNote, PageHeader } from "../components/common";
 
@@ -66,7 +66,24 @@ function makeAdapter(model: () => string, settings: () => Settings): ChatModelAd
         }
       }
       const started = Date.now();
-      for await (const delta of streamChat(body, abortSignal)) {
+      // Side by side, the second model may need memory the first holds while it answers: wait for it, then retry.
+      const stream = async function* () {
+        for (let attempt = 0; ; attempt++) {
+          try {
+            yield* streamChat(body, abortSignal);
+            return;
+          } catch (error) {
+            if (!(error instanceof ApiError && error.code === "no_room") || attempt >= 60 || abortSignal.aborted) throw error;
+            yield { waiting: true as const };
+            await new Promise((resolve) => setTimeout(resolve, 2000));
+          }
+        }
+      };
+      for await (const delta of stream()) {
+        if ("waiting" in delta) {
+          yield { content: [{ type: "text" as const, text: "_Waiting for memory: the other model is still answering…_" }] };
+          continue;
+        }
         const content = [
           ...(delta.reasoning ? [{ type: "reasoning" as const, text: delta.reasoning }] : []),
           ...(delta.text ? [{ type: "text" as const, text: delta.text }] : []),
@@ -95,7 +112,7 @@ function makeAdapter(model: () => string, settings: () => Settings): ChatModelAd
               totalStreamTime: delta.elapsedMs,
               tokenCount: outputTokens,
               // Only a real stretch of generation gives a meaningful speed; a few tokens in a few milliseconds do not.
-              tokensPerSecond: outputTokens && outputTokens >= 8 && generationMs && generationMs >= 250 ? (outputTokens / generationMs) * 1000 : undefined,
+              tokensPerSecond: outputTokens && outputTokens >= 8 && generationMs && generationMs >= 100 ? (outputTokens / generationMs) * 1000 : undefined,
               totalChunks: 0,
               toolCallCount: delta.toolCalls.length,
             },
