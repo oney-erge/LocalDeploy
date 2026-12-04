@@ -284,7 +284,7 @@ def group_stop(name: str) -> Dict[str, Any]:
 
 @router.get("/running")
 def running_list() -> Dict[str, Any]:
-    return {"success": True, "running": scheduler.residents(), "budget": estimator.budget()}
+    return {"success": True, "running": scheduler.residents(), "budget": estimator.budget(), "names": config.names()}
 
 
 @router.post("/reap")

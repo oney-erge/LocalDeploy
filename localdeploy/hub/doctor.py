@@ -85,6 +85,10 @@ def check_opencode_project() -> List[Issue]:
     path = paths.APP_DIR / "opencode.json"
     if not path.is_file() or not config.names():
         return []  # before the first name exists there is nothing to point it at
+    from .clients import kilo_binary
+
+    if not (kilo_binary() or shutil.which("opencode")):
+        return []  # only Kilo and OpenCode read this file
     data = json.loads(path.read_text(encoding="utf-8"))
     model = str(data.get("model") or "")
     provider, _, name = model.partition("/")

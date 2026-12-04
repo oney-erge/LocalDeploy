@@ -339,13 +339,13 @@ def new_user(j: Journey, engine: str, model: dict[str, str], name: str, prompt: 
         j.go("")
         row = page.get_by_test_id("running").locator("> div").first
         expect(row).to_be_visible(timeout=30_000)
-        j.facts["deployment"] = row.locator("span.font-medium").first.inner_text()
+        j.facts["deployment"] = row.locator("[data-deployment]").first.get_attribute("data-deployment")
         expect(page.locator("table").filter(has=page.get_by_text("Recent requests"))).to_be_visible(timeout=30_000)
         j.pause(2.0)
         return row.inner_text().replace("\n", " ")
 
     def stop() -> str:
-        row = page.get_by_test_id("running").locator("> div").filter(has_text=j.facts["deployment"])
+        row = page.get_by_test_id("running").locator("> div").filter(has=page.locator(f"[data-deployment='{j.facts['deployment']}']"))
         j.click(row.get_by_role("button", name="Stop"))
         expect(page.get_by_text("Nothing is loaded")).to_be_visible(timeout=60_000)
         j.pause()

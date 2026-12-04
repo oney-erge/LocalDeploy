@@ -809,3 +809,13 @@ def test_paths_are_shown_from_home_without_the_user_name():
     assert paths.shown(home) == "~"
     sibling = str(home) + "x" + os.sep + "file"  # a folder next to home is not home
     assert paths.shown(sibling) == sibling
+
+
+def test_requests_through_a_name_reach_the_monitor_log():
+    from localdeploy.control import monitor
+    from localdeploy.hub import proxy
+
+    tail = b'data: {"choices":[],"usage":{"completion_tokens":42},"timings":{"predicted_n":42,"predicted_per_second":312.5}}\n\ndata: [DONE]\n\n'
+    proxy._record({"engine": "llamacpp", "model": "tiny.gguf", "context": 4096}, "local/chat", "chat", True, 0.4, tail)
+    last = monitor._request_history[-1]
+    assert (last["profile"], last["backend"], last["output_tokens"], last["tokens_per_second"], last["success"]) == ("local/chat", "llamacpp", 42, 312.5, True)

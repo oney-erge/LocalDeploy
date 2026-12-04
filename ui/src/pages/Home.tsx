@@ -113,7 +113,7 @@ function Onboarding({ engines }: { engines: Engine[] }) {
   );
 }
 
-function Running({ running, budget }: { running: Resident[]; budget?: Budget }) {
+function Running({ running, budget, names }: { running: Resident[]; budget?: Budget; names: Record<string, string> }) {
   const queryClient = useQueryClient();
   const stop = useMutation({
     mutationFn: (id: string) => api.post<{ success: boolean; error?: string }>(`/hub/deployments/${encodeURIComponent(id)}/stop`).then(ok),
@@ -145,7 +145,10 @@ function Running({ running, budget }: { running: Resident[]; budget?: Budget }) 
             <div key={r.dep_id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line px-3 py-2">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-medium">{r.dep_id}</span>
+                  {/* The name a client asked for (local/chat) reads better than the deployment id it points at. */}
+                  <span className="font-medium" data-deployment={r.dep_id}>
+                    {Object.keys(names).filter((n) => names[n] === r.dep_id).join(", ") || r.dep_id}
+                  </span>
                   <Badge>{r.engine}</Badge>
                   {r.busy && <Badge tone="accent">answering</Badge>}
                   {r.pinned && <Badge>pinned</Badge>}
@@ -283,7 +286,7 @@ function Monitor() {
 export default function HomePage() {
   const running = useQuery({
     queryKey: ["running"],
-    queryFn: () => api.get<{ running: Resident[]; budget: Budget }>("/hub/running"),
+    queryFn: () => api.get<{ running: Resident[]; budget: Budget; names?: Record<string, string> }>("/hub/running"),
     refetchInterval: 5000,
   });
   const engines = useQuery({ queryKey: ["engines"], queryFn: () => api.get<{ engines: Engine[] }>("/hub/engines") });
@@ -299,7 +302,7 @@ export default function HomePage() {
             <Onboarding engines={engines.data.engines} />
           </div>
         )}
-        <Running running={running.data?.running || []} budget={running.data?.budget} />
+        <Running running={running.data?.running || []} budget={running.data?.budget} names={running.data?.names || {}} />
         {!firstRun && (
           <Card>
             <CardTitle title="Pick the best model for me" hint="Ranks the curated list, the models on this disk and popular ones for a use case, then gets, runs and checks the top pick." />
