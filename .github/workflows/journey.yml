@@ -150,6 +150,9 @@ jobs:
           ./run.command --no-browser > start.log 2>&1 &
           for i in $(seq 1 300); do curl -fsS http://127.0.0.1:8000/health >/dev/null 2>&1 && break; sleep 1; done
           echo "Install to a running UI: $(( $(date +%s) - started )) s"
+          # A 7 GB runner with a browser open has about 1.2 GB beyond LocalDeploy's RAM reserve (a quarter of RAM), just
+          # short of a 135M model at its full context. Lower the reserve the way a user of a small Mac would.
+          python3 -c "import json; p='config.json'; c=json.load(open(p, encoding='utf-8-sig')); c.setdefault('hub', {}).setdefault('budget', {})['ram_reserve_mb'] = 768; json.dump(c, open(p, 'w'), indent=2)"
           "$RUNNER_TEMP/journey/bin/python" scripts/journey.py --out journey-report --video
 
       - name: Gateway log

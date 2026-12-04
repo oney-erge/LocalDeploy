@@ -836,6 +836,8 @@ def test_library_answers_from_a_stale_scan_and_rescans_behind_it(monkeypatch):
         return library._CACHE["items"]
 
     monkeypatch.setattr(library, "_scan", scan)
+    marked = []
+    monkeypatch.setattr(library, "_attach_usage", lambda items: marked.append(len(items)))  # loaded and used-by: always fresh
     monkeypatch.setitem(library._CACHE, "items", [{"id": "old"}])
     monkeypatch.setitem(library._CACHE, "at", time.time() - library.CACHE_SECONDS - 5)
     assert library.items() == [{"id": "old"}]  # answered at once
@@ -843,3 +845,4 @@ def test_library_answers_from_a_stale_scan_and_rescans_behind_it(monkeypatch):
     assert library.items() == [{"id": "new"}]
     monkeypatch.setitem(library._CACHE, "items", None)  # an explicit invalidation scans before answering
     assert library.items() == [{"id": "new"}] and scans == [1, 1]
+    assert marked == [1, 1]  # each cached answer re-marked what is loaded and what uses it

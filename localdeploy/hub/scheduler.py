@@ -311,10 +311,16 @@ def plan(dep: Dict[str, Any], current: Optional[List[Dict[str, Any]]] = None, ma
                     "reason": f"Runs with {reduced['placement']} placement ({estimator.SPEED_CLASS[reduced['placement']]})."}
     if not (fits_vram and fits_ram):
         short = []
+        def gb(need: int, room: int) -> str:
+            # Enough digits that "needs 1.2 GB, 1.2 GB can be freed" never reads as a contradiction.
+            digits = 1 if f"{need / 1024:.1f}" != f"{max(0, room) / 1024:.1f}" else 2
+            return f"needs {need / 1024:.{digits}f} GB, {max(0, room) / 1024:.{digits}f} GB can be freed"
+
         if not fits_vram:
-            short.append(f"VRAM: needs {need_vram / 1024:.1f} GB, {max(0, free_vram + freed_vram) / 1024:.1f} GB can be freed")
+            short.append(f"VRAM: {gb(need_vram, free_vram + freed_vram)}")
         if not fits_ram:
-            short.append(f"RAM: needs {need_ram / 1024:.1f} GB, {max(0, free_ram + freed_ram) / 1024:.1f} GB can be freed")
+            short.append(f"RAM: {gb(need_ram, free_ram + freed_ram)} (LocalDeploy keeps {machine['ram_reserve_mb'] / 1024:.1f} GB "
+                         "free for other programs; close some, or lower hub.budget.ram_reserve_mb in config.json)")
         busy_now = [r["dep_id"] for r in current if r.get("busy")]
         if busy_now:
             short.append(f"{', '.join(busy_now)} cannot be stopped while answering a request")

@@ -170,13 +170,12 @@ def _references(dep: Dict[str, Any], item: Dict[str, Any]) -> bool:
 
 def items(refresh: bool = False) -> List[Dict[str, Any]]:
     cached, age = _CACHE["items"], time.time() - _CACHE["at"]
-    if not refresh and cached is not None:
-        if age < CACHE_SECONDS:
-            return cached
-        if age < STALE_SECONDS:
-            if _RESCANNING.acquire(blocking=False):
-                threading.Thread(target=_rescan_in_background, name="localdeploy-library-scan", daemon=True).start()
-            return cached
+    if not refresh and cached is not None and age < STALE_SECONDS:
+        if age >= CACHE_SECONDS and _RESCANNING.acquire(blocking=False):
+            threading.Thread(target=_rescan_in_background, name="localdeploy-library-scan", daemon=True).start()
+        # What uses each model and what is loaded change with every start and stop: never answer those from the cache.
+        _attach_usage(cached)
+        return cached
     return _scan()
 
 
