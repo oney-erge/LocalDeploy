@@ -229,7 +229,7 @@ function Monitor() {
   const requests = (monitor.data?.requests || []).slice(-6).reverse();
   return (
     <Card>
-      <CardTitle title="Monitor" hint="Memory and load over the last minutes, sampled every 5 seconds while LocalDeploy runs." />
+      <CardTitle title="Monitor" hint="Memory and load over the last minutes, sampled every 5 seconds while this page is open." />
       {(monitor.data?.alerts || []).map((a) => (
         <Note key={a.text} className="mb-2">
           {a.text}

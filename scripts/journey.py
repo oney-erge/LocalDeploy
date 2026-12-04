@@ -396,7 +396,7 @@ def new_user(j: Journey, engine: str, model: dict[str, str], name: str, prompt: 
             break
 
 
-def demo(j: Journey, name: str, prompt: str, compare_with: Optional[str]) -> None:
+def demo(j: Journey, name: str, prompt: str, compare_with: Optional[str], pick: Optional[str] = None) -> None:
     """The tour the launch videos cut from. Each step is one scene; the cut picks its moments by step name."""
     page = j.page
 
@@ -436,7 +436,11 @@ def demo(j: Journey, name: str, prompt: str, compare_with: Optional[str]) -> Non
     def get_and_run() -> str:
         page.evaluate("window.scrollTo({top: 0, behavior: 'smooth'})")
         j.pause(0.8)
-        j.click(page.get_by_test_id("picks").get_by_role("button", name="Get & run").first)
+        cards = page.get_by_test_id("picks").locator("> div")
+        card = cards.filter(has_text=pick).first if pick else cards.first
+        j.point(card)
+        j.pause(1.2)
+        j.click(card.get_by_role("button", name="Get & run"))
         dialog = page.get_by_role("dialog")
         j.fill(dialog.get_by_label("Name clients use"), name)
         j.click(dialog.get_by_role("button", name="Get & run"))
@@ -550,6 +554,7 @@ def main() -> int:
     parser.add_argument("--name", default=None, help="the name the model answers to (local/chat; local/coder in the demo)")
     parser.add_argument("--prompt", default=None)
     parser.add_argument("--compare-with", default=None, help="demo: a second name or profile for the side-by-side scene")
+    parser.add_argument("--pick", default=None, help="demo: Get & run the coding pick whose name contains this (default: the first)")
     parser.add_argument("--out", default="journey-report")
     parser.add_argument("--video", action="store_true", help="also save Playwright's video of the session")
     parser.add_argument("--record", action="store_true", help="film it for the launch videos: pointer, pace, frames and a timeline")
@@ -583,7 +588,7 @@ def main() -> int:
         j = Journey(page, args.base_url, out, pace, recorder)
         try:
             if args.story == "demo":
-                demo(j, name, prompt, args.compare_with)
+                demo(j, name, prompt, args.compare_with, args.pick)
             else:
                 new_user(j, args.engine, MODELS[args.engine], name, prompt)
         finally:
