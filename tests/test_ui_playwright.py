@@ -270,12 +270,19 @@ def test_benchmark_runs_a_suite_and_a_quick_check(ui):
 
 
 def test_clients_connect_and_snippets(ui):
-    ui.fake_json("**/hub/clients/*/configure", {"success": True, "path": "C:/Users/me/.continue/config.yaml", "backup": None, "models": ["local/chat"]})
+    # Which apps are installed depends on the machine, so the list is fixed here; the snippets come from the gateway.
+    ui.fake_json("**/hub/clients", {"success": True, "gateway": ui.base, "names": ["local/chat", "local/coder"], "clients": [
+        {"id": "continue", "title": "Continue", "installed": True, "config_path": "~/.continue/config.yaml", "registered": [], "missing": ["local/chat"]},
+        {"id": "kilo", "title": "Kilo Code", "installed": False, "config_path": "~/.config/kilo/kilo.jsonc"},
+        {"id": "claude-code", "title": "Claude Code (launcher)", "installed": True, "config_path": "scripts/claude-local.ps1"}]}, method="GET")
+    ui.fake_json("**/hub/clients/*/configure", {"success": True, "path": "~/.continue/config.yaml", "backup": None, "models": ["local/chat"]})
     page = ui.open("clients")
     page.get_by_text("Addresses").wait_for()
-    card = page.locator("[data-testid^='client-']").first
-    card.get_by_role("button").last.click()
-    page.get_by_text("Written to").wait_for()
+    card = page.locator("[data-testid='client-continue']")
+    card.get_by_role("button", name="Connect").click()
+    card.get_by_text("Written to").wait_for()
+    assert page.locator("[data-testid='client-kilo']").get_by_role("button", name="Connect").is_disabled()
+    page.get_by_text("Python (openai SDK)").wait_for()
     ui.shot("clients")
 
 
