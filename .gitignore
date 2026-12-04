@@ -55,3 +55,6 @@ dist/
 CLAUDE.local.md
 .claude/settings.local.json
 .claude/scheduled_tasks.lock
+
+# TypeScript build cache of the web UI
+*.tsbuildinfo
