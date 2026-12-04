@@ -102,3 +102,13 @@ def test_openai_compatible_endpoints_require_same_token(monkeypatch):
         ).status_code
         == 401
     )
+
+
+def test_fastapi_request_telemetry_is_off() -> None:
+    """No OpenTelemetry instrumentation: it is telemetry, and opentelemetry-api 1.46 broke every request with it."""
+    from localdeploy import server
+
+    config = getattr(server.app, "_telemetry", None)
+    if config is None:
+        pytest.skip("this FastAPI has no native telemetry")
+    assert not any(config[key] for key in ("tracing", "metrics", "logs", "operation_spans"))
