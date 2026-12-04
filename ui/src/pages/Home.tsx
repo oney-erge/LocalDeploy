@@ -85,18 +85,18 @@ function Onboarding({ engines }: { engines: Engine[] }) {
           <Wrench className="mt-0.5 h-5 w-5 shrink-0 text-accent" aria-hidden />
           <div className="flex-1 text-sm">
             <p className="font-medium">2. An engine</p>
-            {llama?.installed || ollama?.installed ? (
-              <p className="text-muted">
-                {[llama?.installed && `llama.cpp ${llama.version || ""}`, ollama?.installed && "Ollama"].filter(Boolean).join(" and ")} installed.
-              </p>
+            {/* Each engine on its own line: Ollama alone cannot run the GGUF files most of Discover offers. */}
+            {llama?.installed ? (
+              <p className="text-muted">llama.cpp {llama.version || ""} installed.</p>
             ) : (
               <div className="flex flex-wrap items-center gap-2">
-                <p className="text-muted">No engine yet. LocalDeploy installs the official llama.cpp build for this machine (CUDA, Vulkan, Metal or CPU).</p>
+                <p className="text-muted">llama.cpp runs GGUF models from Hugging Face. LocalDeploy installs the official build for this machine (CUDA, Vulkan, Metal or CPU); Get &amp; run also installs it when a model needs it.</p>
                 <Button busy={install.isPending} onClick={() => install.mutate("llamacpp")}>
                   Install llama.cpp
                 </Button>
               </div>
             )}
+            {ollama?.installed && <p className="text-muted">Ollama installed: its models run too.</p>}
             <ErrorNote error={install.error} />
             {installJob && <JobView jobId={installJob} compact />}
           </div>
