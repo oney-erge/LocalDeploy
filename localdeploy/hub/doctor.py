@@ -164,7 +164,7 @@ def check_disk() -> List[Issue]:
         free = system.disk_free_gb(root)
         if free is not None and free < 25:
             out.append({"id": f"disk-{label}", "severity": "warning", "title": f"Only {free} GB free on the drive with {label}",
-                        "detail": "The Library tab lists unused and duplicate models you can delete."})
+                        "detail": "The Library page lists unused and duplicate models you can delete."})
     return out
 
 

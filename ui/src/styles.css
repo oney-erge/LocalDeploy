@@ -1,0 +1,60 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --color-bg: #f6f7f9;
+  --color-panel: #ffffff;
+  --color-panel-2: #f1f3f6;
+  --color-line: #e2e5ea;
+  --color-fg: #14171c;
+  --color-muted: #5d6470;
+  --color-accent: #2f6df6;
+  --color-accent-fg: #ffffff;
+  --color-good: #1f9d55;
+  --color-warn: #c27c0e;
+  --color-bad: #d23b3b;
+  --font-sans: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", ui-monospace, monospace;
+}
+
+.dark {
+  --color-bg: #0e1116;
+  --color-panel: #161a21;
+  --color-panel-2: #1d222b;
+  --color-line: #2a303b;
+  --color-fg: #e8eaee;
+  --color-muted: #9aa3b2;
+  --color-accent: #5b8cff;
+  --color-good: #3ccf7e;
+  --color-warn: #e3a536;
+  --color-bad: #f06363;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  background: var(--color-bg);
+  color: var(--color-fg);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+/* Markdown in chat answers */
+.prose-chat p { margin: 0.4em 0; }
+.prose-chat pre { background: var(--color-panel-2); padding: 0.75rem; border-radius: 0.5rem; overflow-x: auto; font-size: 0.85em; }
+.prose-chat code { font-family: var(--font-mono); font-size: 0.9em; }
+.prose-chat ul { list-style: disc; padding-left: 1.4em; }
+.prose-chat ol { list-style: decimal; padding-left: 1.4em; }
+.prose-chat a { color: var(--color-accent); text-decoration: underline; }
+.prose-chat table { border-collapse: collapse; }
+.prose-chat th, .prose-chat td { border: 1px solid var(--color-line); padding: 0.25rem 0.5rem; }

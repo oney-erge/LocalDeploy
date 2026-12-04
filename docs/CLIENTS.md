@@ -10,7 +10,7 @@ Apps reach every model through one address and stable names. The gateway at `htt
 
 Ask for a **name** such as `local/coder`, `local/fast`, `local/vision`, `local/embed` or `local/rerank` (see [HUB.md](HUB.md)). The model behind a name can change without touching any app, and a name loads its model on the first request. Profile names from `config.json` keep working too.
 
-The **Clients** tab, or `POST /hub/clients/{id}/configure`, writes the settings below for you. It merges a `localdeploy` provider into each app's config and keeps the app's other providers. A backup is saved first, and nothing is written when nothing changed.
+The **Clients** page, or `POST /hub/clients/{id}/configure`, writes the settings below for you. It merges a `localdeploy` provider into each app's config and keeps the app's other providers. A backup is saved first, and nothing is written when nothing changed.
 
 ## Kilo Code
 

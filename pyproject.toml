@@ -75,7 +75,7 @@ dependencies = { file = ["requirements.txt"] }
 include = ["localdeploy*"]
 
 [tool.setuptools.package-data]
-localdeploy = ["web/*", "web/js/*.js"]
+localdeploy = ["web/*", "web/assets/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

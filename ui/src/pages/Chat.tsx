@@ -1,0 +1,418 @@
+// A chat playground on any name or profile, built on assistant-ui with a runtime that talks to the gateway's
+// OpenAI-compatible API: streaming, reasoning, images, tool calls, tok/s, and two models side by side.
+import { useMemo, useRef, useState, type FC } from "react";
+import { useQuery } from "@tanstack/react-query";
+import {
+  AssistantRuntimeProvider,
+  ComposerPrimitive,
+  MessagePrimitive,
+  SimpleImageAttachmentAdapter,
+  ThreadPrimitive,
+  AttachmentPrimitive,
+  ActionBarPrimitive,
+  useLocalRuntime,
+  useMessageTiming,
+  type AssistantRuntime,
+  type ChatModelAdapter,
+  type ThreadMessage,
+} from "@assistant-ui/react";
+import { MarkdownTextPrimitive } from "@assistant-ui/react-markdown";
+import { ArrowUp, Brain, Columns2, Copy, ImagePlus, RotateCcw, Square, Wrench, X } from "lucide-react";
+import { api, streamChat, type ChatMessage } from "../lib/api";
+import { Badge, Button, Card, Field, Input, Select, Switch, Textarea } from "../components/ui";
+import { ErrorNote, PageHeader } from "../components/common";
+
+type Settings = {
+  system: string;
+  temperature: string;
+  maxTokens: string;
+  reasoning: "default" | "on" | "off";
+  tools: string;
+};
+
+function toOpenAI(messages: readonly ThreadMessage[], system: string): ChatMessage[] {
+  const out: ChatMessage[] = system.trim() ? [{ role: "system", content: system.trim() }] : [];
+  for (const message of messages) {
+    if (message.role === "system") continue;
+    const parts: Array<{ type: string; text?: string; image_url?: { url: string } }> = [];
+    const all = [...message.content, ...(message.role === "user" ? message.attachments.flatMap((a) => a.content) : [])];
+    for (const part of all) {
+      if (part.type === "text" && part.text) parts.push({ type: "text", text: part.text });
+      if (part.type === "image") parts.push({ type: "image_url", image_url: { url: part.image } });
+    }
+    if (message.role === "assistant") {
+      const text = parts.filter((p) => p.type === "text").map((p) => p.text).join("");
+      out.push({ role: "assistant", content: text });
+    } else {
+      out.push({ role: "user", content: parts.length === 1 && parts[0].type === "text" ? parts[0].text || "" : parts });
+    }
+  }
+  return out;
+}
+
+function makeAdapter(model: () => string, settings: () => Settings): ChatModelAdapter {
+  return {
+    async *run({ messages, abortSignal }) {
+      const s = settings();
+      const body: Record<string, unknown> = { model: model(), messages: toOpenAI(messages, s.system) };
+      if (s.temperature.trim()) body.temperature = Number(s.temperature);
+      if (s.maxTokens.trim()) body.max_tokens = Number(s.maxTokens);
+      if (s.reasoning !== "default") body.chat_template_kwargs = { enable_thinking: s.reasoning === "on" };
+      if (s.tools.trim()) {
+        try {
+          body.tools = JSON.parse(s.tools);
+        } catch {
+          throw new Error("The tools are not valid JSON.");
+        }
+      }
+      const started = Date.now();
+      for await (const delta of streamChat(body, abortSignal)) {
+        const content = [
+          ...(delta.reasoning ? [{ type: "reasoning" as const, text: delta.reasoning }] : []),
+          ...(delta.text ? [{ type: "text" as const, text: delta.text }] : []),
+          ...delta.toolCalls.map((call, index) => ({
+            type: "tool-call" as const,
+            toolCallId: call.id || `call_${index}`,
+            toolName: call.name || "tool",
+            argsText: call.arguments,
+            args: (() => {
+              try {
+                return JSON.parse(call.arguments || "{}");
+              } catch {
+                return {};
+              }
+            })(),
+          })),
+        ];
+        const outputTokens = delta.usage?.completion_tokens;
+        const generationMs = delta.firstTokenMs !== undefined ? delta.elapsedMs - delta.firstTokenMs : undefined;
+        yield {
+          content,
+          metadata: {
+            timing: {
+              streamStartTime: started,
+              firstTokenTime: delta.firstTokenMs,
+              totalStreamTime: delta.elapsedMs,
+              tokenCount: outputTokens,
+              // Only a real stretch of generation gives a meaningful speed; a few tokens in a few milliseconds do not.
+              tokensPerSecond: outputTokens && outputTokens >= 8 && generationMs && generationMs >= 250 ? (outputTokens / generationMs) * 1000 : undefined,
+              totalChunks: 0,
+              toolCallCount: delta.toolCalls.length,
+            },
+          },
+        };
+      }
+    },
+  };
+}
+
+const MarkdownText: FC = () => <MarkdownTextPrimitive className="prose-chat text-sm leading-relaxed" />;
+
+const Reasoning: FC<{ text: string }> = ({ text }) => (
+  <details className="my-1 rounded-md border border-line bg-panel-2 px-2 py-1 text-xs text-muted">
+    <summary className="flex cursor-pointer items-center gap-1">
+      <Brain className="h-3 w-3" aria-hidden /> Reasoning
+    </summary>
+    <p className="mt-1 whitespace-pre-wrap">{text}</p>
+  </details>
+);
+
+const ToolCall: FC<{ toolName: string; argsText: string }> = ({ toolName, argsText }) => (
+  <div className="my-1 rounded-md border border-accent/30 bg-accent/5 px-2 py-1 text-xs">
+    <p className="flex items-center gap-1 font-medium text-accent">
+      <Wrench className="h-3 w-3" aria-hidden /> Tool call: {toolName}
+    </p>
+    <pre className="mt-1 whitespace-pre-wrap font-mono">{argsText}</pre>
+    <p className="mt-1 text-muted">LocalDeploy returns tool calls to your app; it never runs them.</p>
+  </div>
+);
+
+function Stats() {
+  const timing = useMessageTiming();
+  if (!timing?.totalStreamTime) return null;
+  return (
+    <span className="text-xs text-muted" data-testid="message-stats">
+      {timing.tokensPerSecond ? `${timing.tokensPerSecond.toFixed(1)} tok/s · ` : ""}
+      {timing.firstTokenTime !== undefined ? `first token ${(timing.firstTokenTime / 1000).toFixed(2)} s · ` : ""}
+      {(timing.totalStreamTime / 1000).toFixed(1)} s{timing.tokenCount ? ` · ${timing.tokenCount} tokens` : ""}
+    </span>
+  );
+}
+
+function UserMessage() {
+  return (
+    <MessagePrimitive.Root className="flex justify-end">
+      <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-accent px-3.5 py-2 text-sm text-accent-fg">
+        <MessagePrimitive.Attachments
+          components={{
+            Attachment: () => (
+              <AttachmentPrimitive.Root className="mb-1 inline-flex rounded bg-white/20 px-1.5 text-xs">
+                <AttachmentPrimitive.Name />
+              </AttachmentPrimitive.Root>
+            ),
+          }}
+        />
+        <MessagePrimitive.Parts />
+      </div>
+    </MessagePrimitive.Root>
+  );
+}
+
+function AssistantMessage() {
+  return (
+    <MessagePrimitive.Root className="flex flex-col items-start gap-1" data-testid="assistant-message">
+      <div className="max-w-[92%] rounded-2xl rounded-bl-sm border border-line bg-panel px-3.5 py-2">
+        <MessagePrimitive.Parts
+          components={{
+            Text: MarkdownText,
+            Reasoning: ({ text }) => <Reasoning text={text} />,
+            tools: { Fallback: ({ toolName, argsText }) => <ToolCall toolName={toolName} argsText={argsText} /> },
+          }}
+        />
+        <MessagePrimitive.Error>
+          <p className="mt-1 text-sm text-bad">
+            <MessagePrimitive.Error />
+          </p>
+        </MessagePrimitive.Error>
+      </div>
+      <div className="flex items-center gap-2 pl-1">
+        <Stats />
+        <ActionBarPrimitive.Root className="flex gap-1">
+          <ActionBarPrimitive.Copy asChild>
+            <Button size="icon" variant="ghost" aria-label="Copy">
+              <Copy className="h-3.5 w-3.5" />
+            </Button>
+          </ActionBarPrimitive.Copy>
+          <ActionBarPrimitive.Reload asChild>
+            <Button size="icon" variant="ghost" aria-label="Regenerate">
+              <RotateCcw className="h-3.5 w-3.5" />
+            </Button>
+          </ActionBarPrimitive.Reload>
+        </ActionBarPrimitive.Root>
+      </div>
+    </MessagePrimitive.Root>
+  );
+}
+
+function Thread({ title, composer }: { title?: string; composer: boolean }) {
+  return (
+    <ThreadPrimitive.Root className="flex h-full min-h-0 flex-col">
+      {title && <p className="mb-2 truncate text-sm font-medium">{title}</p>}
+      <ThreadPrimitive.Viewport className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto rounded-lg border border-line bg-panel-2/50 p-3">
+        <ThreadPrimitive.Empty>
+          <p className="m-auto text-sm text-muted">Ask something. Answers stream in, with their speed below.</p>
+        </ThreadPrimitive.Empty>
+        <ThreadPrimitive.Messages components={{ UserMessage, AssistantMessage }} />
+      </ThreadPrimitive.Viewport>
+      {composer && (
+        <ComposerPrimitive.Root className="mt-3 flex flex-col gap-2 rounded-lg border border-line bg-panel p-2">
+          <ComposerPrimitive.Attachments
+            components={{
+              Attachment: () => (
+                <AttachmentPrimitive.Root className="inline-flex items-center gap-1 rounded-md border border-line px-2 py-0.5 text-xs">
+                  <AttachmentPrimitive.Name />
+                  <AttachmentPrimitive.Remove asChild>
+                    <button type="button" aria-label="Remove attachment">
+                      <X className="h-3 w-3" />
+                    </button>
+                  </AttachmentPrimitive.Remove>
+                </AttachmentPrimitive.Root>
+              ),
+            }}
+          />
+          <div className="flex items-end gap-2">
+            <ComposerPrimitive.AddAttachment asChild>
+              <Button size="icon" variant="ghost" aria-label="Attach an image">
+                <ImagePlus className="h-4 w-4" />
+              </Button>
+            </ComposerPrimitive.AddAttachment>
+            <ComposerPrimitive.Input
+              rows={1}
+              autoFocus
+              placeholder="Message (Enter to send, Shift+Enter for a new line)"
+              aria-label="Message"
+              className="max-h-48 min-h-9 flex-1 resize-none bg-transparent px-1 py-2 text-sm outline-none"
+            />
+            <ThreadPrimitive.If running={false}>
+              <ComposerPrimitive.Send asChild>
+                <Button size="icon" variant="primary" aria-label="Send">
+                  <ArrowUp className="h-4 w-4" />
+                </Button>
+              </ComposerPrimitive.Send>
+            </ThreadPrimitive.If>
+            <ThreadPrimitive.If running>
+              <ComposerPrimitive.Cancel asChild>
+                <Button size="icon" aria-label="Stop">
+                  <Square className="h-4 w-4" />
+                </Button>
+              </ComposerPrimitive.Cancel>
+            </ThreadPrimitive.If>
+          </div>
+        </ComposerPrimitive.Root>
+      )}
+    </ThreadPrimitive.Root>
+  );
+}
+
+function useChatRuntime(model: string, settings: Settings): AssistantRuntime {
+  const modelRef = useRef(model);
+  const settingsRef = useRef(settings);
+  modelRef.current = model;
+  settingsRef.current = settings;
+  const adapter = useMemo(() => makeAdapter(() => modelRef.current, () => settingsRef.current), []);
+  const attachments = useMemo(() => new SimpleImageAttachmentAdapter(), []);
+  return useLocalRuntime(adapter, { adapters: { attachments } });
+}
+
+function SharedComposer({ runtimes }: { runtimes: AssistantRuntime[] }) {
+  const [text, setText] = useState("");
+  const send = () => {
+    const prompt = text.trim();
+    if (!prompt) return;
+    runtimes.forEach((r) => r.thread.append({ role: "user", content: [{ type: "text", text: prompt }] }));
+    setText("");
+  };
+  return (
+    <form
+      className="mt-3 flex items-end gap-2 rounded-lg border border-line bg-panel p-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        send();
+      }}
+    >
+      <Textarea
+        rows={1}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            send();
+          }
+        }}
+        placeholder="One message to both models"
+        aria-label="Message to both models"
+        className="min-h-9 flex-1 resize-none border-0"
+      />
+      <Button type="submit" variant="primary" aria-label="Send to both">
+        <ArrowUp className="h-4 w-4" />
+      </Button>
+    </form>
+  );
+}
+
+export default function ChatPage() {
+  const models = useQuery({
+    queryKey: ["v1-models"],
+    queryFn: () => api.get<{ data: Array<{ id: string; localdeploy?: { kind?: string; loaded?: boolean; engine?: string } }> }>("/v1/models"),
+  });
+  const chatModels = (models.data?.data || []).filter((m) => !m.localdeploy?.kind || m.localdeploy.kind === "chat");
+  const [model, setModel] = useState("");
+  const [modelB, setModelB] = useState("");
+  const [compare, setCompare] = useState(false);
+  const [settings, setSettings] = useState<Settings>({ system: "", temperature: "", maxTokens: "", reasoning: "default", tools: "" });
+  const current = model || chatModels[0]?.id || "";
+  const second = modelB || chatModels[1]?.id || current;
+  const runtimeA = useChatRuntime(current, settings);
+  const runtimeB = useChatRuntime(second, settings);
+  const set = (key: keyof Settings, value: string) => setSettings({ ...settings, [key]: value });
+  const label = (id: string) => {
+    const m = chatModels.find((x) => x.id === id);
+    return m?.localdeploy?.engine ? `${id} (${m.localdeploy.engine}${m.localdeploy.loaded ? ", loaded" : ""})` : id;
+  };
+  return (
+    <>
+      <PageHeader
+        title="Chat"
+        hint="Talk to any name or profile. A model that is not loaded starts on the first message, which can take a while for a large one."
+        actions={
+          <Button onClick={() => setCompare(!compare)} variant={compare ? "primary" : "secondary"}>
+            <Columns2 className="h-4 w-4" aria-hidden /> Side by side
+          </Button>
+        }
+      />
+      <ErrorNote error={models.error} className="mb-3" />
+      <div className="grid gap-5 lg:grid-cols-[1fr_18rem]">
+        <Card className="flex h-[calc(100vh-11rem)] min-h-[28rem] flex-col">
+          <div className="mb-3 flex flex-wrap items-end gap-2">
+            <Field label={compare ? "Left" : "Model"} className="min-w-56 flex-1">
+              <Select value={current} onChange={(e) => setModel(e.target.value)}>
+                {chatModels.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {label(m.id)}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            {compare && (
+              <Field label="Right" className="min-w-56 flex-1">
+                <Select value={second} onChange={(e) => setModelB(e.target.value)}>
+                  {chatModels.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {label(m.id)}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            )}
+          </div>
+          {compare ? (
+            <>
+              <div className="grid min-h-0 flex-1 grid-cols-2 gap-3">
+                <AssistantRuntimeProvider runtime={runtimeA}>
+                  <Thread title={current} composer={false} />
+                </AssistantRuntimeProvider>
+                <AssistantRuntimeProvider runtime={runtimeB}>
+                  <Thread title={second} composer={false} />
+                </AssistantRuntimeProvider>
+              </div>
+              <SharedComposer runtimes={[runtimeA, runtimeB]} />
+            </>
+          ) : (
+            <AssistantRuntimeProvider runtime={runtimeA}>
+              <Thread composer />
+            </AssistantRuntimeProvider>
+          )}
+        </Card>
+        <Card className="h-fit">
+          <h2 className="mb-3 text-base font-semibold">Settings</h2>
+          <div className="flex flex-col gap-3">
+            <Field label="System prompt">
+              <Textarea rows={3} value={settings.system} onChange={(e) => set("system", e.target.value)} />
+            </Field>
+            <div className="grid grid-cols-2 gap-2">
+              <Field label="Temperature">
+                <Input type="number" step="0.1" min="0" max="2" value={settings.temperature} onChange={(e) => set("temperature", e.target.value)} placeholder="model" />
+              </Field>
+              <Field label="Max tokens">
+                <Input type="number" min="1" value={settings.maxTokens} onChange={(e) => set("maxTokens", e.target.value)} placeholder="model" />
+              </Field>
+            </div>
+            <Field label="Reasoning" hint="For models that can think first (Qwen3 and others)">
+              <Select value={settings.reasoning} onChange={(e) => set("reasoning", e.target.value)}>
+                <option value="default">The model's default</option>
+                <option value="on">On</option>
+                <option value="off">Off</option>
+              </Select>
+            </Field>
+            <details>
+              <summary className="cursor-pointer text-sm font-medium">Tools (JSON)</summary>
+              <Textarea
+                rows={5}
+                className="mt-2 font-mono text-xs"
+                value={settings.tools}
+                onChange={(e) => set("tools", e.target.value)}
+                placeholder='[{"type": "function", "function": {"name": "read_file", "parameters": {"type": "object", "properties": {"path": {"type": "string"}}}}}]'
+              />
+              <p className="mt-1 text-xs text-muted">Tool calls the model makes are shown, not run.</p>
+            </details>
+            <Switch checked={compare} onChange={setCompare} label="Two models side by side" />
+            <p className="text-xs text-muted">
+              <Badge className="mr-1">tip</Badge>The same chat works from any app at <code>http://127.0.0.1:8000/v1</code>; see Clients.
+            </p>
+          </div>
+        </Card>
+      </div>
+    </>
+  );
+}

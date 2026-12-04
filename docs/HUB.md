@@ -6,7 +6,7 @@ The hub makes LocalDeploy one place to find, deploy, run side by side and serve 
 
 | Idea | What it is | Where it lives |
 | --- | --- | --- |
-| **Model file** | A GGUF, an Ollama model, a Strata pack, a safetensors repo or an Afterimage store | Found by scanning the stores on disk (Library tab) |
+| **Model file** | A GGUF, an Ollama model, a Strata pack, a safetensors repo or an Afterimage store | Found by scanning the stores on disk (Library page) |
 | **Deployment** | One model file on one engine, with its settings and memory footprint | `config.json` → `hub.deployments`; every enabled profile also appears as one |
 | **Name** | What clients ask for, such as `local/coder` | `hub.names`; change the deployment behind a name and no client changes |
 | **Group** | Deployments started together, side by side (`shared`) or alone (`exclusive`) | `hub.groups` |
@@ -18,7 +18,7 @@ How profiles appear as deployments: a `"managed": true` llama.cpp profile runs o
 ## Start here
 
 1. **Settings → Doctor** lists configuration problems with one-click fixes. Examples: a default model that is not installed, two engines on one port, Ollama limited to one loaded model, duplicate profiles. Each fix keeps a backup of what it changes.
-2. **Models → Setup wizard** proposes names, deployments and groups from the models you already have. It also proposes small downloads for embeddings and rerank when you have none. It sizes a group so it fits in VRAM together: it lowers the main model's context, and if that is not enough it moves the small embedding and rerank models to the CPU. Nothing changes until you apply it.
+2. **Run → Setup wizard** proposes names, deployments and groups from the models you already have. It also proposes small downloads for embeddings and rerank when you have none. It sizes a group so it fits in VRAM together: it lowers the main model's context, and if that is not enough it moves the small embedding and rerank models to the CPU. Nothing changes until you apply it.
 3. **Clients** adds a `localdeploy` provider with your names to Kilo Code, OpenCode (global and this folder's `opencode.json`) and Continue, and writes `scripts/claude-local.ps1` for Claude Code.
 
 ## Engines
@@ -70,7 +70,7 @@ The scheduler (`localdeploy/hub/scheduler.py`) admits each start against the VRA
 
 ## Library
 
-The Library tab lists every store:
+The Library page lists every store:
 
 - Ollama;
 - Strata;

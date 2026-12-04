@@ -761,4 +761,18 @@ def test_a_config_saved_with_a_byte_order_mark_still_loads(tmp_path, monkeypatch
     assert api_server.load_config()["version"] == 1
     assert config.load_full()["profiles"] == {}
     start = (PROJECT / "scripts" / "start.ps1").read_text(encoding="utf-8")
-    assert 'Set-Content -LiteralPath ".\config.json"' not in start and "UTF8Encoding $false" in start
+    assert r'Set-Content -LiteralPath ".\config.json"' not in start and "UTF8Encoding $false" in start
+
+
+def test_modelscope_cards_pull_through_ollama_and_skip_later_parts(monkeypatch):
+    from localdeploy.control import registry
+    from localdeploy.hub.catalog import modelscope
+
+    rows = [{"name": "unsloth/Big-GGUF", "description": "", "capabilities": ["tools"], "variants": [
+        {"pull_name": "modelscope.cn/unsloth/Big-GGUF:Big-Q4_K_M-00001-of-00002.gguf", "quant": "Q4_K_M", "params_b": 30.5, "download_bytes": 9},
+        {"pull_name": "modelscope.cn/unsloth/Big-GGUF:Big-Q4_K_M-00002-of-00002.gguf", "quant": "Q4_K_M", "params_b": 30.5, "download_bytes": 9},
+        {"pull_name": "modelscope.cn/unsloth/Big-GGUF:Big-Q8_0.gguf", "quant": "Q8_0", "params_b": 30.5, "download_bytes": 9}]}]
+    monkeypatch.setattr(registry, "_modelscope_rows", lambda query, limit: (rows, None))
+    card = modelscope.search("big")[0]
+    assert card["source"] == "modelscope" and card["engines"] == ["ollama"]
+    assert [v["ref"].rsplit(":", 1)[1] for v in card["variants"]] == ["Big-Q4_K_M-00001-of-00002.gguf", "Big-Q8_0.gguf"]

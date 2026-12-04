@@ -19,6 +19,9 @@ htmlcov/
 venv/
 env/
 
+# Node dependencies
+node_modules/
+
 # Runtime output
 logs/
 reports/

@@ -34,6 +34,14 @@ All five Sonnet packages are done. What is left needs the new UI (Opus, W2) or h
 | W6 Cleanup | One client writer, one job runner, one request forwarder, one llama.cpp lifecycle (main's managed profiles run on the hub scheduler), one llama-server lookup, one tool-calling path (`/v1/messages` on main's chat route), exact fit estimates from the model file; every profile is a deployment; docs rewritten, API.md and RECOMMENDED_MODELS.md generated, a doc checker in the tests | Main's `/registry/recommend` and `/registry/search-models` still sit next to `/hub/recommend` and `/hub/discover`, because the current UI calls them; they go when the React UI (W2) uses `/hub/*` |
 | W7 Release | CI: pytest on Linux (3.11–3.13) and Windows, the launcher contract, docs and egress checks, Docker, the wheel, `start.ps1`/`stop.ps1` on a fresh Windows runner and on one without Python (it says what to install), and the end-to-end clean install (install llama.cpp, Get & run a 135M model, chat through the OpenAI and Ollama APIs) on `ubuntu:24.04` with the CPU build, on `ubuntu:24.04` with the Vulkan build on Mesa's software Vulkan, and on macOS with the Metal build. Offline mode covers every hub download. Packaging: `pip install localdeploy` and main's experimental desktop builds (decision 6) | Vulkan on a real AMD or Intel GPU and Metal on a real Mac, when someone has one |
 
+## Status of the Opus packages (2026-12-04)
+
+| Package | Done and checked | Left |
+| --- | --- | --- |
+| W0 Website videos | The card loops play with reduced motion on, pause off screen, and have a remembered pause button; checked in Chromium with reduced motion (oney-erge.github.io PR #51) | Merging the site PR |
+| W2 React UI | Every page in the table below, built from `ui/` and committed in `localdeploy/web/`; the old UI is gone. `tests/test_ui_playwright.py` covers each page's flows against the real gateway with no console errors, and regenerates the screenshots. ModelScope, URL import and CPU/GPU placement moved over from the old UI | |
+| W3 Videos | | Recording needs real models on the GPU |
+
 Found by the clean-machine tests and CI, and fixed: `start.sh` was not executable in git; a fresh install named a default model that was not installed; with no GPU the recommender suggested a dense 27B for chat; a missing system library (`libgomp1`) was reported as a missing model file; on a Mac every model was refused for lack of VRAM (unified memory) and a 6 GB RAM reserve left a 7 GB machine nothing; Windows served the UI's JavaScript with the registry's MIME type; a GitHub rate limit crashed the llama.cpp installer; main's `start.sh` could not start on a Mac (bash 3.2); `OFFLINE=true` still let the llama.cpp installer reach GitHub; installing another build of an installed llama.cpp release changed nothing.
 
 What a user could not do before W1–W7:

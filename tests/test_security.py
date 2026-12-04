@@ -1,6 +1,8 @@
 """Tests for the opt-in API token (zero overhead when unset)."""
 from __future__ import annotations
 
+import re
+
 import pytest
 
 try:
@@ -32,9 +34,10 @@ def test_token_enforced_when_set(monkeypatch):
 def test_ui_and_health_stay_open_with_token(monkeypatch):
     monkeypatch.setenv("API_TOKEN", "secret")
     # The page must load (so it can prompt for the token) and health must answer.
-    assert client.get("/ui/").status_code == 200
-    for module in ("app", "shared", "system", "models", "chat", "benchmark", "benchmark-views"):
-        assert client.get(f"/ui/js/{module}.js").status_code == 200
+    page = client.get("/ui/")
+    assert page.status_code == 200
+    for asset in re.findall(r'(?:src|href)="\./(assets/[^"]+)"', page.text):
+        assert client.get(f"/ui/{asset}").status_code == 200, asset
     assert client.get("/health").status_code == 200
 
 

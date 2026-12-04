@@ -4,6 +4,25 @@ All notable changes to this project should be documented here.
 
 ## Unreleased
 
+### A new web UI (roadmap W2)
+
+- **React UI** at `/ui/` (source in `ui/`: Vite, TypeScript, Tailwind, Radix, assistant-ui, TanStack Query, Recharts),
+  replacing the HTML/JavaScript UI. Its build is committed in `localdeploy/web/`, so running LocalDeploy still needs
+  no Node, and each page loads only when it is opened.
+- **Pages:** Home (what is running, memory, setup check, live monitor, "Pick the best model for me", and a first-run
+  walk-through), Discover (recommendations per use case and a search across every catalog, with a per-quant fit
+  check and Get & run), Library, Run (deployments, names, groups, the setup wizard, manifests), Chat (streaming,
+  reasoning, images, tool calls, tok/s, two models side by side), Benchmark (graded suites with a leaderboard and
+  history, quick check, compare, quality against the original weights), Clients and Settings. Light and dark
+  themes; every control is reachable by keyboard.
+- **ModelScope** is a Discover source (pulled through Ollama); importing a GGUF from a URL and choosing CPU or GPU
+  placement moved to the Library and Run pages. Open WebUI is no longer offered as a client.
+- **Tests:** `tests/test_ui_playwright.py` drives every page in Chromium against the real gateway, with model and
+  catalog answers as fixed data, and fails on any console error; it also regenerates `docs/screenshots/`. CI
+  builds the UI and fails when the committed build does not match `ui/`.
+- Removed: the old UI's modules and its unit tests, and `scripts/capture_screenshots.py` and
+  `scripts/capture_demo_gif.py`, which drove the old tabs.
+
 ### One scheduler, one CLI, one UI (the model hub merged with 0.7.0)
 
 - **One lifecycle for every server LocalDeploy starts.** `"managed": true` llama.cpp profiles now run on the hub's

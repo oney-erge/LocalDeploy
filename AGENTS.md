@@ -29,8 +29,10 @@ python scripts\egress_selftest.py
 
 The stable cross-platform launchers are `run.bat` and `run.ps1` on Windows,
 `run.command` on macOS, and `run.sh` on Linux. Keep `scripts/start.ps1` and
-`scripts/start.sh` as the lower-level lifecycle implementation. The frontend is
-native HTML/CSS/ES modules and has no npm build step.
+`scripts/start.sh` as the lower-level lifecycle implementation. The web UI is a
+React app in `ui/` (Vite, TypeScript, Tailwind, assistant-ui). Its build output
+in `localdeploy/web/` is committed, so running LocalDeploy needs no Node: after
+changing `ui/`, run `npm ci && npm run build` in `ui/` and commit both.
 
 Packaging and release workflows are documented in `docs/PACKAGING.md`; do not
 build installers, publish packages/images, or create releases unless explicitly
@@ -51,7 +53,8 @@ requested.
 - Preserve `OFFLINE=true`, redaction, and no-telemetry behavior. Make every new
   outbound request explicit and cover it in the egress self-test.
 - Do not commit `.env`, `config.json`, model data, benchmark state, local runtime
-  paths, build outputs, or credentials.
+  paths, build outputs (except the web UI's build in `localdeploy/web/`), or
+  credentials.
 
 ## Change Style
 
@@ -70,8 +73,8 @@ requested.
 - Python behavior: run the focused test, then `pytest -q`.
 - Python quality: run `python -m ruff check .`.
 - Network/offline behavior: run `python scripts\egress_selftest.py`.
-- Frontend changes: run the relevant pytest/Playwright coverage and JavaScript
-  syntax check.
+- Frontend changes: `npm run build` in `ui/` (it typechecks first), then
+  `pytest tests/test_ui_playwright.py`.
 - Packaging, Docker, and platform launcher changes: run only the affected smoke
   lane and report unavailable platforms explicitly.
 

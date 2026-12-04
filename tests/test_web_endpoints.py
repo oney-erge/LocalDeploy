@@ -6,6 +6,8 @@ responses exercise the graceful no-GPU paths plus explicit-VRAM fit math.
 """
 from __future__ import annotations
 
+import re
+
 import pytest
 
 try:
@@ -21,21 +23,26 @@ client = TestClient(app)
 # --- Step 1: scaffolding & flag-guarded mount --------------------------------
 
 
+def ui_assets(html: str) -> list:
+    """The script and stylesheet files the built page loads (relative to /ui/)."""
+    return re.findall(r'(?:src|href)="\./(assets/[^"]+\.(?:js|css))"', html)
+
+
 def test_ui_is_served() -> None:
     response = client.get("/ui/")
     assert response.status_code == 200
-    assert "LocalDeploy" in response.text
-    assert "Setup &amp; Deploy" in response.text  # two-tab shell present
+    assert "<title>LocalDeploy</title>" in response.text
+    assert 'id="root"' in response.text  # the React app's mount point
 
 
 def test_ui_static_assets_served() -> None:
-    for module in ("app", "shared", "system", "models", "chat", "benchmark", "benchmark-views"):
-        js = client.get(f"/ui/js/{module}.js")
-        assert js.status_code == 200, module
-        assert js.headers["content-type"].startswith("text/javascript"), module
-    css = client.get("/ui/styles.css")
-    assert css.status_code == 200
-    assert css.headers["content-type"].startswith("text/css")
+    assets = ui_assets(client.get("/ui/").text)
+    assert any(a.endswith(".js") for a in assets) and any(a.endswith(".css") for a in assets), assets
+    for asset in assets:
+        response = client.get(f"/ui/{asset}")
+        assert response.status_code == 200, asset
+        expected = "text/javascript" if asset.endswith(".js") else "text/css"
+        assert response.headers["content-type"].startswith(expected), (asset, response.headers["content-type"])
 
 
 def test_existing_endpoints_still_present() -> None:

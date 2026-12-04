@@ -1,11 +1,11 @@
 # Architecture
 
 ```
-    Kilo · OpenCode · Continue · Claude Code · ollama CLI · SDKs · scripts · ld
+    Kilo · OpenCode · Continue · Claude Code · ollama CLI · SDKs · scripts · localdeploy CLI
         │ OpenAI /v1 · Anthropic /v1/messages · embeddings · rerank · Ollama /api/*
 ┌───────▼────────────────────────────── LocalDeploy :8000 ───────────────────────────────┐
 │ api_server.py: guardrails (token, loopback, prompt/output limits), routing by name     │
-│ web/: the UI (Setup & Deploy · Models · Library · Clients · Benchmark · Settings)       │
+│ web/: the React UI from ui/ (Home · Discover · Library · Run · Chat · Benchmark · …)    │
 │ localdeploy/hub/                                                                        │
 │   proxy.py        names and Strata profiles → their engine, unchanged pass-through      │
 │   ollama_api.py   Ollama-compatible API (pass-through to Ollama, translation otherwise) │

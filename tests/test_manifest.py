@@ -223,7 +223,7 @@ def test_integration_snippets_returns_all_cards():
     body = client.get("/system/integration-snippets", params={"model": MODEL_ID, "context": 8192}).json()
     assert body["success"] is True
     labels = {c["label"] for c in body["cards"]}
-    assert {"Open WebUI", "curl", "Python (openai SDK)"} <= labels
+    assert {"curl", "Python (openai SDK)"} <= labels and "Open WebUI" not in labels
     curl_card = next(c for c in body["cards"] if c["label"] == "curl")
     assert MODEL_ID in curl_card["snippet"]
     assert "/v1/chat/completions" in curl_card["snippet"]

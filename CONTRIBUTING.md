@@ -10,8 +10,20 @@ From the repository root:
 .\scripts\smoke_test.ps1
 python -m ruff check .
 pytest -q
-node --test tests/js/frontend-modules.test.mjs
 ```
+
+The web UI lives in `ui/` (React, Vite, TypeScript, Tailwind, assistant-ui). Its build in `localdeploy/web/` is
+committed so users need no Node. To work on it:
+
+```powershell
+cd ui
+npm ci
+npm run dev      # hot reload at http://localhost:5173, API calls go to the gateway on :8000
+npm run build    # typechecks, then writes localdeploy/web/; commit it with the source
+```
+
+`pytest tests/test_ui_playwright.py` drives every page in Chromium against the real gateway;
+`UPDATE_SCREENSHOTS=1` also refreshes `docs/screenshots/`.
 
 Install an editable development checkout with `pip install -e . --group dev` (pip 25.1+). Runtime pins live
 in `requirements.txt` and are also used as the package dependencies through `pyproject.toml`,

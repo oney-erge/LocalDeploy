@@ -1,0 +1,359 @@
+// The gateway's HTTP API. Every page goes through these helpers, so the API token and error handling live in one place.
+
+const TOKEN_KEY = "localdeploy_token";
+
+export function getToken(): string {
+  try {
+    return localStorage.getItem(TOKEN_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+export function setToken(token: string) {
+  try {
+    if (token) localStorage.setItem(TOKEN_KEY, token);
+    else localStorage.removeItem(TOKEN_KEY);
+  } catch {
+    // Storage disabled: the token holds for this page only.
+  }
+}
+
+export function authHeaders(): Record<string, string> {
+  const token = getToken();
+  return token ? { "X-API-Token": token } : {};
+}
+
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+// Listeners for "the gateway wants a token" (HTTP 401), so the app can ask for it once.
+const unauthorized = new Set<() => void>();
+export function onUnauthorized(listener: () => void) {
+  unauthorized.add(listener);
+  return () => {
+    unauthorized.delete(listener);
+  };
+}
+
+async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      method,
+      headers: { ...(body !== undefined ? { "Content-Type": "application/json" } : {}), ...authHeaders() },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal,
+    });
+  } catch (error) {
+    if ((error as Error).name === "AbortError") throw error;
+    throw new ApiError("LocalDeploy is not answering. Is it still running?", 0);
+  }
+  if (response.status === 401) {
+    unauthorized.forEach((listener) => listener());
+    throw new ApiError("This LocalDeploy needs its API token (Settings → API token).", 401);
+  }
+  const text = await response.text();
+  let data: unknown = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = null;
+  }
+  if (!response.ok) {
+    const detail = data as { error?: unknown; detail?: unknown } | null;
+    const error = detail?.error;
+    let message = `HTTP ${response.status}`;
+    if (typeof error === "string" && error) message = error;
+    else if (error && typeof error === "object" && "message" in error) message = String((error as { message: unknown }).message);
+    else if (typeof detail?.detail === "string" && detail.detail) message = detail.detail;
+    throw new ApiError(message, response.status);
+  }
+  return data as T;
+}
+
+export const api = {
+  get: <T>(path: string, signal?: AbortSignal) => request<T>("GET", path, undefined, signal),
+  post: <T>(path: string, body: unknown = {}) => request<T>("POST", path, body),
+  del: <T>(path: string) => request<T>("DELETE", path),
+};
+
+/** The gateway's own "success: false" answers become errors, so callers handle one failure path. */
+export function ok<T extends { success?: boolean; error?: string }>(data: T): T {
+  if (data && data.success === false) throw new ApiError(data.error || "The request failed.", 200);
+  return data;
+}
+
+// --- background jobs ------------------------------------------------------------------------------------------
+
+export type Job = {
+  id: string;
+  kind: string;
+  label: string;
+  state: "queued" | "running" | "done" | "failed" | "cancelled" | string;
+  phase?: string;
+  percent?: number | null;
+  message?: string;
+  result?: unknown;
+  error?: string | null;
+  elapsed_seconds?: number;
+  log?: string[];
+};
+
+export const jobDone = (job: Job) => !["queued", "running"].includes(job.state);
+
+export async function getJob(id: string): Promise<Job> {
+  return (await api.get<{ job: Job }>(`/hub/jobs/${encodeURIComponent(id)}`)).job;
+}
+
+export async function cancelJob(id: string) {
+  return api.post(`/hub/jobs/${encodeURIComponent(id)}/cancel`);
+}
+
+// --- chat streaming -------------------------------------------------------------------------------------------
+
+export type ChatMessage = {
+  role: "system" | "user" | "assistant" | "tool";
+  content: string | Array<{ type: string; text?: string; image_url?: { url: string } }>;
+};
+
+export type StreamDelta = {
+  text: string;
+  reasoning: string;
+  toolCalls: Array<{ id?: string; name?: string; arguments: string }>;
+  usage?: { prompt_tokens?: number; completion_tokens?: number };
+};
+
+/** Streams an OpenAI-compatible chat completion and yields the answer so far, with timings. */
+export async function* streamChat(
+  body: Record<string, unknown>,
+  signal: AbortSignal,
+): AsyncGenerator<StreamDelta & { firstTokenMs?: number; elapsedMs: number }> {
+  const started = performance.now();
+  const response = await fetch("/v1/chat/completions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify({ ...body, stream: true, stream_options: { include_usage: true } }),
+    signal,
+  });
+  if (!response.ok || !response.body) {
+    const text = await response.text();
+    let message = `HTTP ${response.status}`;
+    try {
+      const parsed = JSON.parse(text);
+      message = parsed?.error?.message || parsed?.error || message;
+    } catch {
+      if (text) message = text.slice(0, 300);
+    }
+    throw new ApiError(message, response.status);
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  const state: StreamDelta = { text: "", reasoning: "", toolCalls: [] };
+  let firstTokenMs: number | undefined;
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const events = buffer.split("\n\n");
+    buffer = events.pop() || "";
+    for (const event of events) {
+      for (const line of event.split("\n")) {
+        if (!line.startsWith("data:")) continue;
+        const data = line.slice(5).trim();
+        if (!data || data === "[DONE]") continue;
+        let chunk: {
+          error?: { message?: string } | string;
+          usage?: StreamDelta["usage"];
+          choices?: Array<{ delta?: { content?: string; reasoning_content?: string; reasoning?: string; tool_calls?: Array<{ index?: number; id?: string; function?: { name?: string; arguments?: string } }> } }>;
+        };
+        try {
+          chunk = JSON.parse(data);
+        } catch {
+          continue;
+        }
+        if (chunk.error) throw new ApiError(typeof chunk.error === "string" ? chunk.error : chunk.error.message || "The model failed.", 500);
+        if (chunk.usage) state.usage = chunk.usage;
+        const delta = chunk.choices?.[0]?.delta;
+        if (!delta) continue;
+        const piece = delta.content || "";
+        const thinking = delta.reasoning_content || delta.reasoning || "";
+        if ((piece || thinking) && firstTokenMs === undefined) firstTokenMs = performance.now() - started;
+        state.text += piece;
+        state.reasoning += thinking;
+        for (const call of delta.tool_calls || []) {
+          const index = call.index ?? state.toolCalls.length;
+          const current = state.toolCalls[index] || { arguments: "" };
+          state.toolCalls[index] = {
+            id: call.id || current.id,
+            name: call.function?.name || current.name,
+            arguments: current.arguments + (call.function?.arguments || ""),
+          };
+        }
+      }
+    }
+    yield { ...state, toolCalls: [...state.toolCalls], firstTokenMs, elapsedMs: performance.now() - started };
+  }
+  yield { ...state, toolCalls: [...state.toolCalls], firstTokenMs, elapsedMs: performance.now() - started };
+}
+
+// --- shapes returned by the hub -------------------------------------------------------------------------------
+
+export type Budget = {
+  vram_total_mb: number;
+  vram_free_mb: number;
+  vram_used_mb: number;
+  ram_total_mb: number;
+  ram_available_mb: number;
+  vram_reserve_mb: number;
+  ram_reserve_mb: number;
+  unified_memory?: boolean;
+};
+
+export type Resident = {
+  dep_id: string;
+  engine: string;
+  model: string;
+  vram_mb?: number | null;
+  ram_mb?: number | null;
+  last_used?: number;
+  pinned?: boolean;
+  busy?: boolean;
+  exclusive?: boolean;
+  ttl_minutes?: number | null;
+  status?: string;
+  source?: string;
+  approximate?: boolean;
+};
+
+export type Estimate = {
+  verdict?: string;
+  headline?: string;
+  vram_mb?: number;
+  ram_mb?: number;
+  placement?: string;
+  speed?: string;
+  model?: { arch?: string; quant?: string; params_b?: number };
+};
+
+export type Deployment = {
+  id: string;
+  engine: string;
+  model: string;
+  kind: string;
+  context?: number | null;
+  settings?: Record<string, unknown>;
+  ttl_minutes?: number | null;
+  pin?: boolean;
+  title?: string;
+  source?: string;
+  enabled?: boolean;
+  running?: Resident | null;
+  estimate?: Estimate;
+  quickcheck?: { decode_tps?: number; prefill_tps?: number; quality?: number; ttft_s?: number; items_per_s?: number; at?: number };
+  duplicate_of?: string;
+};
+
+export type Group = { members: string[]; mode: string };
+
+export type DeploymentsResponse = {
+  deployments: Deployment[];
+  names: Record<string, string>;
+  groups: Record<string, Group>;
+  budget: Budget;
+};
+
+export type DoctorIssue = { id: string; severity: string; title: string; detail: string; fix?: { label?: string; id?: string } | null };
+
+export type Engine = {
+  name: string;
+  title: string;
+  kinds: string[];
+  managed: boolean;
+  installed: boolean;
+  running?: boolean;
+  version?: string;
+  path?: string;
+  notes?: string;
+};
+
+export type Variant = {
+  ref: string;
+  engine: string;
+  quant?: string;
+  size_bytes?: number | null;
+  fit?: { verdict?: string; headline?: string } | null;
+};
+
+export type CatalogCard = {
+  id: string;
+  source: string;
+  key: string;
+  name: string;
+  description?: string;
+  params_b?: number | null;
+  active_params_b?: number | null;
+  context?: number | null;
+  capabilities?: string[];
+  use_cases?: string[];
+  license?: string | null;
+  gated?: boolean;
+  downloads?: number;
+  likes?: number;
+  formats?: string[];
+  engines?: string[];
+  variants?: Variant[];
+  url?: string | null;
+  needs?: { vram_mb?: number; ram_mb?: number; verdict?: string; headline?: string } | null;
+  measured_tps?: Record<string, number> | null;
+};
+
+export type Pick = {
+  rank: number;
+  score: number;
+  model: { id: string; source: string; name: string; description?: string; params_b?: number; capabilities?: string[]; url?: string | null };
+  variant: Variant;
+  engine: string;
+  context: number;
+  installed: boolean;
+  estimate: { placement?: string; vram_mb?: number; ram_mb?: number };
+  predicted_tps?: number | null;
+  measured_tps?: number | null;
+  reason: string;
+  get_and_run: { ref: string; engine: string; use_case: string; context?: number };
+};
+
+export type LibraryItem = {
+  id: string;
+  store: string;
+  name: string;
+  format: string;
+  path: string;
+  size_bytes: number;
+  frees_bytes: number;
+  shares_files_with?: string[];
+  modified?: number;
+  vision?: boolean;
+  runs_on?: string[];
+  used_by: string[];
+  loaded: boolean;
+  unused: boolean;
+};
+
+export type Client = {
+  id: string;
+  title: string;
+  installed: boolean;
+  config_path?: string;
+  registered?: string[];
+  missing?: string[];
+  default_model?: string | null;
+};
+
+export type HubEvent = { at: number; kind: string; message: string; deployment?: string };

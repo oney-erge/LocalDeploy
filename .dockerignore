@@ -24,3 +24,5 @@ models
 config.json
 node_modules
 .DS_Store
+# The web UI's source; the image serves its committed build in localdeploy/web
+ui

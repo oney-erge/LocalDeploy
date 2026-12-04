@@ -357,7 +357,7 @@ def manifest_recreate(req: ManifestRecreateRequest):
 
 # --- integration snippets ------------------------------------------------------
 
-_INTEGRATIONS = ["open-webui", "anythingllm", "continue", "cline", "curl", "python", "javascript", "docker-compose"]
+_INTEGRATIONS = ["anythingllm", "continue", "cline", "curl", "python", "javascript", "docker-compose"]
 
 
 def _api_base(request_host: Optional[str] = None) -> str:
@@ -369,11 +369,6 @@ def _api_base(request_host: Optional[str] = None) -> str:
 def _integration_snippet(kind: str, base_url: str, model_id: str, context: int, has_token: bool) -> Dict[str, str]:
     v1 = f"{base_url}/v1"
     api_key_line = "YOUR_API_TOKEN" if has_token else "not-needed"
-    if kind == "open-webui":
-        return {
-            "label": "Open WebUI",
-            "snippet": f"Settings -> Connections -> OpenAI API\nBase URL: {v1}\nAPI key: {api_key_line}\nModel: {model_id}",
-        }
     if kind == "anythingllm":
         return {
             "label": "AnythingLLM",

@@ -34,7 +34,7 @@ For apps that only speak Ollama: use `http://127.0.0.1:8000` as the Ollama host.
 
 ## Hub: models, names, groups, library, discover
 
-Everything the Models, Library, Clients and Settings tabs use.
+Everything the web UI's pages use.
 
 | Method | Path | What it does |
 | --- | --- | --- |

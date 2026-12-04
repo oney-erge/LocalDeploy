@@ -1597,7 +1597,7 @@ def rerank(request: Dict[str, Any]) -> Any:
     hub_target = _hub_target(request.get("model"))
     if not hub_target:
         return JSONResponse(status_code=404, content={"error": {
-            "message": "Rerank needs a hub name for a rerank model (for example local/rerank). Create one on the Deploy tab.",
+            "message": "Rerank needs a hub name for a rerank model (for example local/rerank). Create one on the Run page.",
             "type": "localdeploy_error", "code": "rerank_model_not_found"}})
     from localdeploy.hub.proxy import forward
 
