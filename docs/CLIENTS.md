@@ -12,6 +12,49 @@ Ask for a **name** such as `local/coder`, `local/fast`, `local/vision`, `local/e
 
 The **Clients** page, or `POST /hub/clients/{id}/configure`, writes the settings below for you. It merges a `localdeploy` provider into each app's config and keeps the app's other providers. A backup is saved first, and nothing is written when nothing changed.
 
+The **Test connection** button checks the selected name and asks the model for a short streaming reply through the gateway. The first request may take time while the model loads.
+
+## Compatibility
+
+| Client | Setup | Verification scope |
+| --- | --- | --- |
+| Kilo Code | Clients writes its provider configuration | Registration can be checked with the Kilo CLI; verify tool use with your model. |
+| OpenCode | Clients writes a provider for detected v1 or v2 | v1 is supported by the existing integration; v2 configuration is covered by a local configuration test. Verify your installed version and tool use. |
+| Continue | Clients writes `config.yaml` | Chat has been checked with Continue 2.0.0 and CLI 1.5.47. Agent mode requires a suitable tool-capable model. |
+| Claude Code | Clients writes a session launcher for the selected name | Launcher configuration is tested. Verify chat and tools with your installed Claude Code version. |
+| Open WebUI, Cline and SDKs | Copy the connection settings from Clients | OpenAI-compatible connection settings; verify the features your app needs. |
+
+The gateway implements Chat Completions, a subset of Responses, Anthropic Messages and Ollama-compatible routes. Support for streaming, tool calls, and images depends on the selected engine and model. See [API options](API_OPTIONS.md).
+
+## MCP tools in an agent
+
+LocalDeploy supplies the model. The agent application connects to MCP servers, executes their tools according to its permissions, and returns tool results to the model. LocalDeploy does not execute those tools. An MCP server can contact external services independently of LocalDeploy's offline setting.
+
+To try a local time tool with OpenCode:
+
+1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) so `uvx` is on your PATH. The first run downloads the time server.
+2. Start LocalDeploy, create a name for a model that supports tool calling, and connect OpenCode on the Clients page.
+3. Add the time server to OpenCode. In OpenCode v2, merge the following into `opencode.jsonc`:
+
+```json
+{"mcp":{"servers":{"time":{"type":"local","command":["uvx","mcp-server-time","--local-timezone=Etc/UTC"]}}}}
+```
+
+   In OpenCode v1, put `time` directly under `mcp`, without the `servers` level. Keep your existing provider and MCP entries.
+4. Restart OpenCode and ask, “Use the time tool to tell me the current time in UTC.” The agent should call `get_current_time`, receive the result, and include it in its reply. If it does not, check the MCP connection in OpenCode and try a tool-capable model.
+
+The same time server can be configured in [Claude Code](https://code.claude.com/docs/en/mcp) or [Continue agent mode](https://docs.continue.dev/customize/deep-dives/mcp). See the [time server documentation](https://github.com/modelcontextprotocol/servers/tree/main/src/time) for its tools and options.
+
+### Inspect LocalDeploy from an MCP client
+
+Install the optional server with `python -m pip install 'localdeploy[mcp]'`. Start LocalDeploy, then configure your MCP client to launch `localdeploy-mcp` over stdio. For OpenCode v2:
+
+```json
+{"mcp":{"servers":{"localdeploy":{"type":"local","command":["localdeploy-mcp"]}}}}
+```
+
+Use the executable's full path if it is not on the client application's PATH. Set `LOCALDEPLOY_URL` in the MCP server's environment if the gateway uses a different port, and `API_TOKEN` if the gateway requires one. The URL must use a loopback address. The server exposes `list_models`, `running_models`, and `hardware`; it does not change deployments or download files.
+
 ## Kilo Code
 
 LocalDeploy adds a `localdeploy` provider to `~/.config/kilo/kilo.jsonc`, with one model per name. Then it checks the result with Kilo's own CLI (`kilo models localdeploy`).
@@ -35,7 +78,7 @@ After registering, reload the VS Code window. A workspace with its own `opencode
 
 ## OpenCode
 
-LocalDeploy writes the provider to `~/.config/opencode/opencode.jsonc`. The optional project configuration is created in the checkout when requested and uses the standard names available on that machine.
+LocalDeploy writes the provider to `~/.config/opencode/opencode.jsonc`. It detects OpenCode v2 when its executable is on PATH and writes the v2 provider schema; otherwise it writes the v1 schema. The optional project configuration is created in the checkout when requested and uses the standard names available on that machine.
 
 ## Continue
 
@@ -45,15 +88,13 @@ Checked with Continue 2.0.0 for VS Code and its CLI 1.5.47 (`cn -p ... --config 
 
 ## Claude Code
 
-Claude Code's global settings are not changed. Clients writes a launcher in the LocalDeploy data directory and displays its path. It starts a Claude Code session against the gateway, with:
+Claude Code's global settings are not changed. Choose a model on the Clients page. Clients writes a launcher in the LocalDeploy data directory and displays a copyable command. It starts a Claude Code session against the gateway, with:
 
 - `ANTHROPIC_BASE_URL` set to the gateway;
 - its model aliases (opus, sonnet, haiku) mapped to local names;
 - `CLAUDE_CODE_MAX_CONTEXT_TOKENS` set to the model's real context window.
 
-```powershell
-& "<launcher path shown in Clients>" -p "Reply with OK"
-```
+Run the displayed command in PowerShell on Windows or a shell on macOS and Linux. Add `-p "Reply with OK"` to pass a prompt.
 
 `LOCALDEPLOY_CLAUDE_MODEL` and `LOCALDEPLOY_CLAUDE_SMALL_MODEL` choose other names. When the main model runs alone (Strata), the helper model is the same name.
 

@@ -332,6 +332,58 @@ class ClientRequest(BaseModel):
     default: Optional[str] = None
 
 
+@router.post("/clients/test")
+async def client_test(req: ClientRequest) -> Dict[str, Any]:
+    from ..hub import proxy
+    import codecs
+    import json
+
+    if not req.default:
+        return {"success": False, "error": "Choose a model to test."}
+    dep_id = proxy.target(req.default)
+    if not dep_id:
+        return {"success": False, "error": "This model name is no longer available."}
+    response = proxy.forward(dep_id, "chat", {"model": req.default, "messages": [{"role": "user", "content": "Say hello."}],
+                                                "max_tokens": 32, "stream": True})
+    if response.status_code >= 400:
+        try:
+            data = json.loads(response.body)
+        except (TypeError, ValueError):
+            return {"success": False, "error": "The model request failed."}
+        return {"success": False, "error": (data.get("error") or {}).get("message", "The model request failed.")}
+    decoder = codecs.getincrementaldecoder("utf-8")()
+    buffer = ""
+    parts = []
+    complete = False
+    try:
+        async for chunk in response.body_iterator:
+            buffer += decoder.decode(chunk) if isinstance(chunk, bytes) else chunk
+            buffer = buffer.replace("\r\n", "\n")
+            while "\n\n" in buffer:
+                event, buffer = buffer.split("\n\n", 1)
+                data = "\n".join(line[5:].lstrip() for line in event.split("\n") if line.startswith("data:"))
+                if data == "[DONE]":
+                    complete = True
+                elif data:
+                    try:
+                        parsed = json.loads(data)
+                    except ValueError:
+                        return {"success": False, "error": "The model returned an invalid stream."}
+                    if parsed.get("error"):
+                        return {"success": False, "error": str(parsed["error"].get("message") or parsed["error"])}
+                    for choice in parsed.get("choices") or []:
+                        parts.append((choice.get("delta") or {}).get("content") or "")
+    finally:
+        if hasattr(response.body_iterator, "aclose"):
+            await response.body_iterator.aclose()
+    answer = "".join(parts)
+    if not complete:
+        return {"success": False, "error": "The model stream ended early."}
+    if not answer:
+        return {"success": False, "error": "The model returned no text. Try another model."}
+    return {"success": True, "model": req.default, "answer": answer}
+
+
 @router.post("/clients/{client_id}/configure")
 def client_configure(client_id: str, req: ClientRequest) -> Dict[str, Any]:
     return _safe(lambda: clients.configure(client_id, set_default=req.default))

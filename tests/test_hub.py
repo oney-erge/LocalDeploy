@@ -3,6 +3,7 @@ library, doctor and client set-up. Everything runs against fakes (see conftest._
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import struct
 from pathlib import Path
@@ -25,9 +26,43 @@ def test_claude_launcher_is_written_to_user_data(monkeypatch, tmp_path):
     monkeypatch.setattr(clients, "model_entries", lambda: {"local/coder": {}})
     result = clients.configure("claude-code")
     launcher = Path(result["path"])
-    assert launcher == tmp_path / "ld-data" / "claude-local.ps1"
+    assert launcher == tmp_path / "ld-data" / ("claude-local.ps1" if os.name == "nt" else "claude-local.sh")
     assert launcher.is_file()
     assert not (paths.APP_DIR / "scripts" / "claude-local.ps1").exists()
+
+
+def test_claude_launcher_uses_available_name_and_context(monkeypatch, tmp_path):
+    from localdeploy.hub import clients
+
+    monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "config.json"))
+    config.upsert_deployment("example", {"engine": "ollama", "model": "example", "kind": "chat", "context": 8192})
+    config.set_name("local/chat", "example")
+    result = clients.configure("claude-code")
+    assert result["model"] == result["small_model"] == "local/chat"
+    assert result["context"] == 8192
+    assert "local/chat" in Path(result["path"]).read_text(encoding="utf-8")
+
+
+def test_opencode_v2_provider_keeps_existing_configuration(monkeypatch, tmp_path):
+    from localdeploy.hub import clients
+
+    target = tmp_path / "opencode.json"
+    target.write_text(json.dumps({"providers": {"another": {"models": {"example": {}}}}}), encoding="utf-8")
+    monkeypatch.setattr(clients, "model_entries", lambda standard_only=False: {"local/chat": {"name": "Chat", "limit": {"context": 8192}, "tool_call": True, "modalities": {"input": ["text"], "output": ["text"]}}})
+    result = clients._merge_opencode_style(target, "local/chat", v2=True)
+    data = json.loads(target.read_text(encoding="utf-8"))
+    assert result["ok"] and "another" in data["providers"]
+    assert data["providers"]["localdeploy"]["package"] == "@opencode/ai/providers/openai-compatible"
+    assert data["model"] == "localdeploy/local/chat"
+
+
+def test_client_connection_test_reports_model_reply(monkeypatch):
+    from fastapi.responses import StreamingResponse
+
+    monkeypatch.setattr(proxy, "target", lambda name: "dep")
+    monkeypatch.setattr(proxy, "forward", lambda dep, kind, body: StreamingResponse(iter(['data: {"choices":[{"delta":{"content":"Hello"}}]}\n\ndata: [DONE]\n\n'])))
+    result = TestClient(api_server.app).post("/hub/clients/test", json={"default": "local/chat"})
+    assert result.json() == {"success": True, "model": "local/chat", "answer": "Hello"}
 
 
 # --- a tiny GGUF writer ------------------------------------------------------------------------------

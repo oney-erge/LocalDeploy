@@ -72,7 +72,7 @@ def hardware() -> Dict[str, Any]:
     return {"gpu": gpu.get("name"), "vram_mb": vram_mb, "ram_mb": ram_mb, "unified_memory": unified,
             "vram_available_mb": machine.get("vram_free_mb"), "ram_available_mb": machine.get("ram_available_mb"),
             "vram_reserve_mb": machine.get("vram_reserve_mb", 1536), "ram_reserve_mb": machine.get("ram_reserve_mb", 0),
-            "ollama_ready": bool(ollama.get("installed") or ollama.get("running")),
+            "ollama_ready": bool(ollama.get("running")),
             "model_disk_free": free_space(paths.models_dir()), "ollama_disk_free": free_space(paths.ollama_models_dir()),
             "bandwidth_gbs": bandwidth or 0, "cpu_cores": system_info.get("physical_cores"),
             "wsl": system.wsl_available()}
@@ -289,7 +289,7 @@ def _reason(c: Dict[str, Any], hw: Dict[str, Any], use_case: str) -> str:
     if c["installed"]:
         parts.append("already downloaded")
     if c.get("needs_ollama"):
-        parts.append("requires Ollama to be installed")
+        parts.append("requires Ollama to be running")
     if measured_note and not c["measured_tps"]:
         parts.append(f"Reference on {measured_note[0]}: {measured_note[1]}")
     return "; ".join(parts) + "."

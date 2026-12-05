@@ -87,7 +87,7 @@ def test_recommender_accounts_for_disk_and_engine_readiness(monkeypatch):
     hw["ollama_disk_free"] = 10**10
     pick = recommender._evaluate(card, variant, "chat", hw, {}, exact=False)
     assert pick and pick["needs_ollama"]
-    assert "requires Ollama" in recommender._reason(pick, hw, "chat")
+    assert "requires Ollama to be running" in recommender._reason(pick, hw, "chat")
 
 
 def test_get_and_run_preserves_name_if_start_fails(monkeypatch, tmp_path):

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import codecs
 import hmac
 import json
 import math
@@ -1741,6 +1742,12 @@ def _responses_chat_request(request: OpenAIResponseRequest) -> OpenAIChatComplet
         for item in request.input:
             if not isinstance(item, dict):
                 continue
+            if item.get("type") == "function_call":
+                messages.append({"role": "assistant", "content": None, "tool_calls": [{
+                    "id": item.get("call_id") or item.get("id"), "type": "function",
+                    "function": {"name": item.get("name"), "arguments": item.get("arguments") or "{}"},
+                }]})
+                continue
             role = str(item.get("role") or "user")
             content = item.get("content")
             if isinstance(content, list):
@@ -2042,9 +2049,95 @@ def _responses_stream_response(
     return StreamingResponse(emit(), media_type="text/event-stream")
 
 
+def _responses_hub(request: OpenAIResponseRequest, chat_request: OpenAIChatCompletionRequest, dep_id: str) -> Any:
+    """Translate Responses requests through the hub's guarded chat proxy."""
+    from localdeploy.hub.proxy import forward
+
+    body = chat_request.model_dump(exclude_none=True)
+    body["stream"] = request.stream
+    upstream = forward(dep_id, "chat", body)
+    if upstream.status_code >= 400:
+        return upstream
+    response_id = f"resp_localdeploy_{int(time.time() * 1000)}"
+
+    def result_for(message: Dict[str, Any], usage: Dict[str, Any]) -> Dict[str, Any]:
+        return _responses_payload(request, {"response": message.get("content") or "", "tool_calls": message.get("tool_calls") or [],
+                                           "metrics": usage}, response_id=response_id)
+
+    if not request.stream:
+        data = json.loads(upstream.body)
+        choices = data.get("choices") or []
+        message = choices[0].get("message") or {} if choices else {}
+        return JSONResponse(content=result_for(message, data.get("usage") or {}))
+
+    async def events():
+        started = {"id": response_id, "object": "response", "status": "in_progress", "model": request.model, "output": []}
+        yield _responses_sse("response.created", {"response": started})
+        yield _responses_sse("response.in_progress", {"response": started})
+        text_parts: List[str] = []
+        tool_state: Dict[int, Dict[str, Any]] = {}
+        usage: Dict[str, Any] = {}
+        buffer = ""
+        decoder = codecs.getincrementaldecoder("utf-8")()
+        message_id = f"msg_{int(time.time() * 1000)}"
+        message_started = False
+        completed = False
+        try:
+            async for chunk in upstream.body_iterator:
+                buffer += decoder.decode(chunk) if isinstance(chunk, bytes) else chunk
+                buffer = buffer.replace("\r\n", "\n")
+                while "\n\n" in buffer:
+                    event, buffer = buffer.split("\n\n", 1)
+                    data = "\n".join(line[5:].lstrip() for line in event.split("\n") if line.startswith("data:"))
+                    if data == "[DONE]":
+                        completed = True
+                        continue
+                    if not data:
+                        continue
+                    parsed = json.loads(data)
+                    if parsed.get("error"):
+                        raise RuntimeError(str(parsed["error"].get("message") or parsed["error"]))
+                    usage.update(parsed.get("usage") or {})
+                    for choice in parsed.get("choices") or []:
+                        delta = choice.get("delta") or {}
+                        piece = delta.get("content") or ""
+                        if piece:
+                            if not message_started:
+                                message_started = True
+                                yield _responses_sse("response.output_item.added", {"output_index": 0, "item": {"id": message_id, "type": "message", "role": "assistant", "status": "in_progress", "content": []}})
+                                yield _responses_sse("response.content_part.added", {"item_id": message_id, "output_index": 0, "content_index": 0, "part": {"type": "output_text", "text": "", "annotations": []}})
+                            text_parts.append(piece)
+                            yield _responses_sse("response.output_text.delta", {"item_id": message_id, "output_index": 0, "content_index": 0, "delta": piece})
+                        if delta.get("tool_calls"):
+                            _merge_tool_call_deltas(tool_state, delta["tool_calls"])
+            if not completed:
+                raise RuntimeError("The model response ended before completion.")
+            result = result_for({"content": "".join(text_parts), "tool_calls": [tool_state[i] for i in sorted(tool_state)]}, usage)
+            for index, item in enumerate(result["output"]):
+                if item["type"] == "message":
+                    item["id"] = message_id
+                    yield _responses_sse("response.output_text.done", {"item_id": message_id, "output_index": index, "content_index": 0, "text": item["content"][0]["text"]})
+                    yield _responses_sse("response.content_part.done", {"item_id": message_id, "output_index": index, "content_index": 0, "part": item["content"][0]})
+                else:
+                    yield _responses_sse("response.output_item.added", {"output_index": index, "item": item})
+                    yield _responses_sse("response.function_call_arguments.done", {"item_id": item["id"], "output_index": index, "arguments": item["arguments"]})
+                yield _responses_sse("response.output_item.done", {"output_index": index, "item": item})
+            yield _responses_sse("response.completed", {"response": result})
+        except Exception as exc:  # noqa: BLE001 - streaming errors are reported as events
+            yield _responses_sse("response.failed", {"response": {**started, "status": "failed", "error": {"message": str(exc)}}})
+        finally:
+            if hasattr(upstream.body_iterator, "aclose"):
+                await upstream.body_iterator.aclose()
+
+    return StreamingResponse(events(), media_type="text/event-stream")
+
+
 @app.post("/v1/responses", response_model=None)
 def openai_responses(request: OpenAIResponseRequest) -> Any:
     chat_request = _responses_chat_request(request)
+    hub_target = _hub_target(request.profile or request.model) or _profile_passthrough(request.profile or request.model)
+    if hub_target:
+        return _responses_hub(request, chat_request, hub_target)
     if request.stream:
         return _responses_stream_response(request, chat_request)
     payload, has_images = openai_request_to_local_payload(chat_request)

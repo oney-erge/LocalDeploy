@@ -25,6 +25,7 @@ classifiers = [
   "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 [project.optional-dependencies]
+mcp = ["mcp>=1.29,<2"]
 # Decision models served at /v1/systemone (d1, Laya). Mirrors requirements-decision.txt.
 decision = [
   "torch>=2.5",
@@ -55,6 +56,7 @@ dev = [
 
 [project.scripts]
 localdeploy = "localdeploy.cli:main"
+localdeploy-mcp = "localdeploy.mcp_server:main"
 
 [project.urls]
 Homepage = "https://github.com/oney-erge/LocalDeploy"

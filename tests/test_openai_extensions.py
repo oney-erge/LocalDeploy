@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import json
 
 from fastapi.testclient import TestClient
 
@@ -9,6 +10,31 @@ from api_server import app
 from localdeploy.backends import ollama
 
 client = TestClient(app)
+
+
+def test_hub_responses_routes_and_streams_tool_calls(monkeypatch):
+    from fastapi.responses import JSONResponse, StreamingResponse
+    from localdeploy.hub import proxy
+
+    monkeypatch.setattr(api_server, "_hub_target", lambda name: "deployment" if name == "local/chat" else None)
+    captured = []
+    def forward(dep_id, kind, body):
+        captured.append((dep_id, kind, body))
+        call = {"id": "call_1", "type": "function", "function": {"name": "lookup", "arguments": '{"id":1}'}}
+        if not body["stream"]:
+            return JSONResponse({"choices": [{"message": {"content": "Hello", "tool_calls": [call]}}], "usage": {"prompt_tokens": 3, "completion_tokens": 2}})
+        data = {"choices": [{"delta": {"content": "Hello", "tool_calls": [call]}}]}
+        return StreamingResponse(iter([f"data: {json.dumps(data)}\n\ndata: [DONE]\n\n"]), media_type="text/event-stream")
+    monkeypatch.setattr(proxy, "forward", forward)
+    body = {"model": "local/chat", "input": "Hi"}
+    response = client.post("/v1/responses", json=body)
+    assert response.status_code == 200 and response.json()["output"][1]["name"] == "lookup"
+    assert response.json()["usage"]["total_tokens"] == 5
+    streamed = client.post("/v1/responses", json={**body, "stream": True})
+    assert "event: response.output_text.delta" in streamed.text
+    assert "event: response.function_call_arguments.done" in streamed.text
+    assert "event: response.completed" in streamed.text
+    assert captured[0][0:2] == ("deployment", "chat")
 
 
 def _success(**overrides):

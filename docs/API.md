@@ -43,6 +43,7 @@ Everything the web UI's pages use.
 | `GET` | `/hub/browse/files` |  |
 | `POST` | `/hub/browse/inspect` |  |
 | `GET` | `/hub/clients` |  |
+| `POST` | `/hub/clients/test` |  |
 | `POST` | `/hub/clients/{client_id}/configure` |  |
 | `POST` | `/hub/compare` | Side by side: the same prompts (or graded benchmark tests) on two or more deployments or names. |
 | `GET` | `/hub/deployments` |  |

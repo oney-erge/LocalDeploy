@@ -11,6 +11,7 @@ from __future__ import annotations
 import glob
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -83,6 +84,19 @@ def _opencode_path() -> Path:
         if (base / name).is_file():
             return base / name
     return base / "opencode.jsonc"
+
+
+def _opencode_v2() -> bool:
+    executable = shutil.which("opencode")
+    if not executable:
+        return False
+    try:
+        result = subprocess.run([executable, "--version"], capture_output=True, text=True, timeout=5,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        match = re.search(r"\b(\d+)\.\d+", result.stdout)
+        return bool(match and int(match.group(1)) >= 2)
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def _continue_path() -> Path:
@@ -198,7 +212,7 @@ def write_token_file() -> None:
 
 
 def _merge_opencode_style(path: Path, set_default: Optional[str], standard_only: bool = False,
-                          small_default: Optional[str] = None, long_running: bool = False) -> Dict[str, Any]:
+                          small_default: Optional[str] = None, long_running: bool = False, v2: bool = False) -> Dict[str, Any]:
     """Merge the localdeploy provider into an OpenCode-style file (Kilo uses the same format).
 
     A file that cannot be parsed is never overwritten; an unchanged result is not written."""
@@ -209,6 +223,23 @@ def _merge_opencode_style(path: Path, set_default: Optional[str], standard_only:
     import copy
 
     data = copy.deepcopy(before)
+    if v2:
+        providers = dict(data.get("providers") or {})
+        existing = dict(providers.get(PROVIDER) or {})
+        old_provider = _provider(None, standard_only)
+        entries = {}
+        for model_name, entry in old_provider["models"].items():
+            entries[model_name] = {"name": entry["name"], "limit": entry["limit"],
+                                   "capabilities": {"tools": entry["tool_call"], "input": entry["modalities"]["input"],
+                                                    "output": entry["modalities"]["output"]}}
+        entries = {**{key: value for key, value in (existing.get("models") or {}).items() if "/" not in key}, **entries}
+        providers[PROVIDER] = {**existing, "name": "LocalDeploy", "package": "@opencode/ai/providers/openai-compatible",
+                               "settings": {**(existing.get("settings") or {}), **old_provider["options"]}, "models": entries}
+        data["providers"] = providers
+        if set_default:
+            data["model"] = f"{PROVIDER}/{set_default}"
+        saved = clientfiles.save(path, before, data)
+        return {"ok": True, **saved, "models": sorted(entries), "default": data.get("model")}
     providers = dict(data.get("provider") or {})
     providers[PROVIDER] = _provider(providers.get(PROVIDER), standard_only)
     data["provider"] = providers
@@ -233,7 +264,7 @@ def status() -> List[Dict[str, Any]]:
     standard = sorted(model_entries(standard_only=True))
     for client_id, title, path, installed in (
         ("kilo", "Kilo Code", kilo_config_path(), kilo_binary() is not None),
-        ("opencode", "OpenCode", _opencode_path(), _opencode_path().parent.exists()),
+        ("opencode", "OpenCode", _opencode_path(), _opencode_path().parent.exists() or bool(shutil.which("opencode"))),
         ("opencode-project", "OpenCode (LocalDeploy folder)", paths.APP_DIR / "opencode.json", (paths.APP_DIR / ".git").exists()),
         ("continue", "Continue", _continue_path(), _continue_path().parent.exists()),
     ):
@@ -241,7 +272,7 @@ def status() -> List[Dict[str, Any]]:
         if Path(path).is_file() and path.suffix in (".json", ".jsonc"):
             try:
                 data = clientfiles.read(Path(path))
-                registered = sorted(((data.get("provider") or {}).get(PROVIDER) or {}).get("models") or {})
+                registered = sorted((((data.get("providers") or {}).get(PROVIDER) or (data.get("provider") or {}).get(PROVIDER) or {}).get("models") or {}))
                 wanted = standard if client_id == "opencode-project" else names
                 entry.update({"registered": [n for n in wanted if n in registered], "missing": [n for n in wanted if n not in registered],
                               "default_model": data.get("model")})
@@ -268,14 +299,21 @@ def configure(client_id: str, set_default: Optional[str] = None, small_default: 
             result["verified"] = verify_models(PROVIDER)
         return result
     if client_id == "opencode":
-        return _merge_opencode_style(_opencode_path(), set_default)
+        return _merge_opencode_style(_opencode_path(), set_default, v2=_opencode_v2())
     if client_id == "opencode-project":
         # This file is shared through the repository, so only the standard names go in it.
         return _merge_opencode_style(paths.APP_DIR / "opencode.json", set_default, standard_only=True)
     if client_id == "continue":
         return _configure_continue()
     if client_id == "claude-code":
-        return write_claude_launcher()
+        names = model_entries()
+        model = set_default or ("local/coder" if "local/coder" in names else sorted(names)[0])
+        if model not in names:
+            raise ValueError(f"Unknown chat model name: {model}")
+        helper = small_default or ("local/fast" if "local/fast" in names else model)
+        if helper not in names:
+            raise ValueError(f"Unknown helper model name: {helper}")
+        return write_claude_launcher(model, helper)
     raise ValueError(f"Unknown client '{client_id}'.")
 
 
@@ -340,15 +378,40 @@ def write_claude_launcher(model: str = "local/coder", small_model: str = "local/
             context = int(_capabilities(dep)["context"])
         except Exception:  # noqa: BLE001
             pass
+    if os.name != "nt":
+        import shlex
+
+        from ..utils import api_token
+
+        script = paths.data_dir() / "claude-local.sh"
+        token = f'$(cat {shlex.quote(str(paths.token_file()))})' if api_token() else "localdeploy"
+        if api_token():
+            write_token_file()
+        script.write_text(
+            "#!/bin/sh\n"
+            f'export ANTHROPIC_BASE_URL={shlex.quote(gateway_url())}\n'
+            f'export ANTHROPIC_AUTH_TOKEN="{token}"\n'
+            f'default_model={shlex.quote(model)}\n'
+            f'default_small_model={shlex.quote(small_model)}\n'
+            'export ANTHROPIC_MODEL="${LOCALDEPLOY_CLAUDE_MODEL:-$default_model}"\n'
+            'export ANTHROPIC_DEFAULT_HAIKU_MODEL="${LOCALDEPLOY_CLAUDE_SMALL_MODEL:-$default_small_model}"\n'
+            'export ANTHROPIC_DEFAULT_OPUS_MODEL="$ANTHROPIC_MODEL" ANTHROPIC_DEFAULT_SONNET_MODEL="$ANTHROPIC_MODEL"\n'
+            f'export CLAUDE_CODE_MAX_CONTEXT_TOKENS="${{CLAUDE_CODE_MAX_CONTEXT_TOKENS:-{context}}}"\n'
+            'export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1\nexec claude "$@"\n', encoding="utf-8")
+        script.chmod(0o700)
+        return {"path": str(script), "model": model, "small_model": small_model, "context": context,
+                "command": shlex.quote(str(script))}
     script = paths.data_dir() / "claude-local.ps1"
+    escaped_model = model.replace("'", "''")
+    escaped_small_model = small_model.replace("'", "''")
     token_line = (f'$env:ANTHROPIC_AUTH_TOKEN = (Get-Content -Raw "{paths.token_file()}").Trim()'
                   if os.getenv("API_TOKEN") else '$env:ANTHROPIC_AUTH_TOKEN = "localdeploy"')
     script.write_text(f"""# Start Claude Code against LocalDeploy's local models (generated by LocalDeploy; safe to edit).
 # Only this PowerShell session is affected: your normal Claude Code setup is not changed.
 # Every argument goes to Claude Code (for example: claude-local.ps1 -p "fix the failing test").
 # Other names: set LOCALDEPLOY_CLAUDE_MODEL / LOCALDEPLOY_CLAUDE_SMALL_MODEL first.
-$Model = if ($env:LOCALDEPLOY_CLAUDE_MODEL) {{ $env:LOCALDEPLOY_CLAUDE_MODEL }} else {{ "{model}" }}
-$SmallModel = if ($env:LOCALDEPLOY_CLAUDE_SMALL_MODEL) {{ $env:LOCALDEPLOY_CLAUDE_SMALL_MODEL }} else {{ "{small_model}" }}
+$Model = if ($env:LOCALDEPLOY_CLAUDE_MODEL) {{ $env:LOCALDEPLOY_CLAUDE_MODEL }} else {{ '{escaped_model}' }}
+$SmallModel = if ($env:LOCALDEPLOY_CLAUDE_SMALL_MODEL) {{ $env:LOCALDEPLOY_CLAUDE_SMALL_MODEL }} else {{ '{escaped_small_model}' }}
 $env:ANTHROPIC_BASE_URL = "{gateway_url()}"
 {token_line}
 $env:ANTHROPIC_MODEL = $Model
@@ -369,7 +432,9 @@ if ($claude) {{ & $claude.Source @args }} else {{
 """, encoding="utf-8")
     if os.getenv("API_TOKEN"):
         write_token_file()
-    return {"path": str(script), "model": model, "small_model": small_model, "context": context}
+    escaped_path = str(script).replace("'", "''")
+    return {"path": str(script), "model": model, "small_model": small_model, "context": context,
+            "command": f"& '{escaped_path}'"}
 
 
 # --- deployments in clients (Strata deploys and the /strata/kilo routes use these) ------------------------

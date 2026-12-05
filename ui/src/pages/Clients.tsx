@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Link2 } from "lucide-react";
 import { api, ok, type Client } from "../lib/api";
@@ -13,7 +14,7 @@ function ClientCard({ client, names }: { client: Client; names: string[] }) {
   const configure = useMutation({
     mutationFn: () =>
       api
-        .post<{ success: boolean; error?: string; path?: string; backup?: string | null; note?: string; models?: string[] }>(`/hub/clients/${client.id}/configure`, {
+        .post<{ success: boolean; error?: string; path?: string; command?: string; backup?: string | null; note?: string; models?: string[] }>(`/hub/clients/${client.id}/configure`, {
           default: defaultName || undefined,
         })
         .then(ok),
@@ -39,10 +40,10 @@ function ClientCard({ client, names }: { client: Client; names: string[] }) {
         </p>
       )}
       <div className="flex flex-wrap items-end gap-2">
-        {!launcher && (
+        {(
           <Field label="Default model" className="min-w-48 flex-1">
             <Select value={defaultName} onChange={(e) => setDefaultName(e.target.value)}>
-              <option value="">Keep the current default</option>
+              <option value="">{launcher ? "Choose automatically" : "Keep the current default"}</option>
               {names.map((n) => (
                 <option key={n} value={n}>
                   {n}
@@ -51,7 +52,7 @@ function ClientCard({ client, names }: { client: Client; names: string[] }) {
             </Select>
           </Field>
         )}
-        <Button variant="primary" busy={configure.isPending} disabled={!client.installed && !launcher} onClick={() => configure.mutate()}>
+        <Button variant="primary" busy={configure.isPending} disabled={names.length === 0 || (!client.installed && !launcher)} onClick={() => configure.mutate()}>
           <Link2 className="h-4 w-4" aria-hidden /> {launcher ? "Write the launcher" : client.registered?.length ? "Update" : "Connect"}
         </Button>
       </div>
@@ -60,7 +61,7 @@ function ClientCard({ client, names }: { client: Client; names: string[] }) {
         <Note className="mt-2">
           Written to {result.path}
           {result.backup ? ` (backup: ${result.backup})` : ""}.{result.note ? ` ${result.note}` : ""}
-          {launcher && " Run it in PowerShell to start Claude Code on your local models for that session only."}
+          {launcher && result.command && <> Run <code>{result.command}</code> in your terminal. <CopyButton text={result.command} /></>}
         </Note>
       )}
     </Card>
@@ -104,6 +105,8 @@ function Snippets({ names }: { names: string[] }) {
 
 export default function ClientsPage() {
   const clients = useQuery({ queryKey: ["clients"], queryFn: () => api.get<ClientsResponse>("/hub/clients") });
+  const [testName, setTestName] = useState("");
+  const test = useMutation({ mutationFn: (name: string) => api.post<{ success: boolean; error?: string; answer: string }>("/hub/clients/test", { default: name }).then(ok) });
   const gateway = import.meta.env.DEV ? clients.data?.gateway || window.location.origin : window.location.origin;
   const names = clients.data?.names || [];
   const endpoints = [
@@ -115,6 +118,7 @@ export default function ClientsPage() {
     <>
       <PageHeader title="Clients" hint="Connect coding agents and apps to your local models. They ask for a name such as local/coder, so you can change the model behind it without touching them." />
       <ErrorNote error={clients.error} className="mb-4" />
+      {clients.isSuccess && names.length === 0 && <Note className="mb-4">Start a chat model first. <Link className="underline" to="/discover">Find a model</Link></Note>}
       <Card className="mb-5">
         <CardTitle title="Addresses" />
         <ul className="flex flex-col gap-2">
@@ -127,9 +131,15 @@ export default function ClientsPage() {
             </li>
           ))}
         </ul>
+        {names.length > 0 && <div className="mt-4 flex flex-wrap items-end gap-2">
+          <Field label="Test a model"><Select value={testName || names[0]} onChange={(e) => setTestName(e.target.value)}>{names.map((name) => <option key={name} value={name}>{name}</option>)}</Select></Field>
+          <Button busy={test.isPending} onClick={() => test.mutate(testName || names[0])}>Test connection</Button>
+          {test.data && <span className="text-sm text-good">Gateway connected · model found · streaming reply: {test.data.answer}</span>}
+          <ErrorNote error={test.error} />
+        </div>}
       </Card>
       <div className="mb-5 grid gap-5 md:grid-cols-2 xl:grid-cols-3">
-        {(clients.data?.clients || []).map((client) => (
+        {(clients.data?.clients || []).filter((client) => client.id !== "other").map((client) => (
           <ClientCard key={client.id} client={client} names={names} />
         ))}
       </div>
