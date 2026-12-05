@@ -18,6 +18,13 @@ type MonitorSample = { ts: number; vram_used_mb?: number; vram_total_mb?: number
 
 type PickRequest = { useCase: string; prefer: string };
 
+const STARTER_MODEL = {
+  ref: "hf:bartowski/SmolLM2-135M-Instruct-GGUF/SmolLM2-135M-Instruct-Q4_0.gguf",
+  engine: "llamacpp",
+  quant: "Q4_0",
+  size_bytes: 91893088,
+};
+
 function PickBest({ compact, onReview }: { compact?: boolean; onReview: (request: PickRequest) => void }) {
   const [useCase, setUseCase] = useState("coding");
   const [prefer, setPrefer] = useState("balanced");
@@ -40,7 +47,7 @@ function PickBest({ compact, onReview }: { compact?: boolean; onReview: (request
             <option value="speed">Speed</option>
           </Select>
         </Field>
-        <Button variant="primary" size={compact ? "md" : "lg"} onClick={() => onReview({ useCase, prefer })}>
+        <Button variant={compact ? "secondary" : "primary"} size={compact ? "md" : "lg"} onClick={() => onReview({ useCase, prefer })}>
           <Sparkles className="h-4 w-4" aria-hidden />
           Pick the best model for me
         </Button>
@@ -72,11 +79,12 @@ function Recommendation({ useCase, prefer, onClose }: PickRequest & { onClose: (
   );
 }
 
-function Onboarding({ engines, engineError, retryEngines, onReview }: {
+function Onboarding({ engines, engineError, retryEngines, onReview, onQuickStart }: {
   engines?: Engine[];
   engineError: unknown;
   retryEngines: () => void;
   onReview: (request: PickRequest) => void;
+  onQuickStart: () => void;
 }) {
   const hardware = useQuery({ queryKey: ["hardware"], queryFn: () => api.get<Hardware>("/system/hardware") });
   const [installJob, setInstallJob] = useState<string | null>(null);
@@ -139,6 +147,8 @@ function Onboarding({ engines, engineError, retryEngines, onReview }: {
           <Sparkles className="mt-0.5 h-5 w-5 shrink-0 text-accent" aria-hidden />
           <div className="flex-1 text-sm">
             <p className="mb-2 font-medium">3. A model</p>
+            <Button variant="primary" onClick={onQuickStart}>Start a quick chat</Button>
+            <p className="mb-4 mt-2 text-muted">Try a small starter model, or choose a model for your needs below.</p>
             <PickBest compact onReview={onReview} />
           </div>
         </li>
@@ -324,6 +334,7 @@ function Monitor() {
 
 export default function HomePage() {
   const [review, setReview] = useState<PickRequest | null>(null);
+  const [quickStart, setQuickStart] = useState(false);
   const running = useQuery({
     queryKey: ["running"],
     queryFn: () => api.get<{ running: Resident[]; budget: Budget; names?: Record<string, string> }>("/hub/running"),
@@ -337,7 +348,7 @@ export default function HomePage() {
       <div className="grid gap-5 lg:grid-cols-2">
         {firstRun && (
           <div className="lg:col-span-2">
-            <Onboarding engines={engines.data?.engines} engineError={engines.error} retryEngines={() => engines.refetch()} onReview={setReview} />
+            <Onboarding engines={engines.data?.engines} engineError={engines.error} retryEngines={() => engines.refetch()} onReview={setReview} onQuickStart={() => setQuickStart(true)} />
           </div>
         )}
         {running.data ? (
@@ -360,6 +371,11 @@ export default function HomePage() {
         <Monitor />
       </div>
       {review && <Recommendation {...review} onClose={() => setReview(null)} />}
+      {quickStart && (
+        <Dialog open onOpenChange={(open) => !open && setQuickStart(false)} title="Start a quick chat" description="SmolLM2 135M is a small model for trying your setup. Its answers are limited; choose a larger model when you need better quality.">
+          <GetAndRun variant={STARTER_MODEL} useCase="chat" onClose={() => setQuickStart(false)} />
+        </Dialog>
+      )}
     </>
   );
 }

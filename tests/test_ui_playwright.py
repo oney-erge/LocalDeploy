@@ -181,6 +181,22 @@ def test_every_page_loads(ui):
     page.locator("h1", has_text="Run").wait_for()
 
 
+def test_first_run_offers_a_starter_model_and_opens_chat(ui):
+    ui.fake_json("**/hub/running", {"running": [], "names": {}, "budget": {}})
+    ui.fake_job("**/hub/get-and-run", "job-starter", {"deployment": "starter", "names": ["local/chat"]}, label="Get & run")
+    page = ui.open("")
+    page.get_by_role("button", name="Start a quick chat").click()
+    dialog = page.get_by_role("dialog")
+    dialog.get_by_text("Its answers are limited", exact=False).wait_for()
+    dialog.get_by_text("92 MB").wait_for()
+    with page.expect_request("**/hub/get-and-run") as started:
+        dialog.get_by_role("button", name="Get & run", exact=True).click()
+    assert started.value.post_data_json["ref"] == "hf:bartowski/SmolLM2-135M-Instruct-GGUF/SmolLM2-135M-Instruct-Q4_0.gguf"
+    assert started.value.post_data_json["engine"] == "llamacpp"
+    assert started.value.post_data_json["name"] == "local/chat"
+    dialog.get_by_role("link", name="Open Chat").wait_for()
+
+
 def test_home_shows_memory_doctor_and_picks_the_best_model(ui):
     ui.fake_json("**/hub/recommend?*", {"success": True, "picks": [PICK]})
     ui.fake_json("**/hub/doctor", {"success": True, "issues": []})
