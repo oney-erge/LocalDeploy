@@ -175,11 +175,11 @@ class Journey:
         self.point(target)
         target.click()
 
-    def fill(self, target: Locator, text: str) -> None:
+    def fill(self, target: Locator, text: str, delay: int = 55) -> None:
         if self.recorder:
             self.click(target)
             target.fill("")
-            target.press_sequentially(text, delay=55)
+            target.press_sequentially(text, delay=delay)
         else:
             target.fill(text)
 
@@ -572,6 +572,158 @@ def demo(j: Journey, name: str, prompt: str, compare_with: Optional[str], pick: 
             break
 
 
+def launch(j: Journey, name: str, prompt: str, compare_with: Optional[str], pick: Optional[str] = None) -> None:
+    """The launch video's story, as a new user lives it: browse every source, see what fits, take the pick for this
+    machine, Get & run, chat, compare, run several at once. Each scene keeps what it shows near the top of the screen,
+    and each mark records the box of the element the video highlights."""
+    page = j.page
+
+    def to_top(target: Locator, offset: int = 64) -> None:
+        page.evaluate("([el, off]) => window.scrollTo({top: el.getBoundingClientRect().top + window.scrollY - off, behavior: 'smooth'})",
+                      [target.element_handle(), offset])
+        page.wait_for_timeout(900)
+
+    def search_card() -> Locator:
+        return page.locator("main section").filter(has=page.get_by_label("Search models")).first
+
+    def browse() -> str:
+        page.goto(f"{j.base}/ui/#/discover")
+        expect(page.get_by_text("Connected", exact=True)).to_be_visible(timeout=30_000)
+        picks_ready(page)
+        # Room below the page, so the search box can sit at the top of the screen while the query is typed (filming only).
+        page.add_style_tag(content="main { padding-bottom: 100vh !important; }")
+        j.pause(0.8)
+        to_top(search_card())
+        j.mark("search-card", search_card())
+        box = page.get_by_label("Search models")
+        j.mark("search-box", box)
+        j.fill(box, "qwen3.8 27b", delay=110)
+        j.pause(0.8)
+        button = page.get_by_role("button", name="Search")
+        j.mark("search-button", button)
+        j.click(button)
+        sources = page.get_by_test_id("result-sources")
+        expect(sources).to_be_visible(timeout=90_000)
+        page.wait_for_timeout(700)
+        j.mark("browse-sources", sources)
+        j.mark("browse-results", page.get_by_test_id("results"))
+        j.pause(1.0)
+        j.point(sources)
+        j.pause(3.0)
+        return " ".join(sources.inner_text().split())
+
+    def versions() -> str:
+        sources = page.get_by_test_id("result-sources")
+        j.click(sources.get_by_role("button", name=re.compile(r"^Hugging Face \d+")))
+        target = page.get_by_test_id("results").locator("> button").filter(has_text="unsloth/Qwen3.8-27B-GGUF").first
+        expect(target).to_be_visible(timeout=90_000)
+        j.pause(1.0)
+        j.click(target)
+        dialog = page.get_by_role("dialog")
+        rows = dialog.locator("[data-testid=variants] tbody tr")
+        expect(rows.first).to_be_visible(timeout=60_000)
+        page.wait_for_timeout(500)
+        j.mark("versions-dialog", dialog)
+        j.mark("versions-head", dialog.locator("[data-testid=variants] thead th").nth(3))
+        j.mark("versions-rows", dialog.locator("[data-testid=variants] tbody"))
+        j.point(rows.nth(2).locator("td").nth(3))
+        j.pause(3.0)
+        tight = variant_row(dialog, page, "Q8_0").first
+        j.point(tight.locator("td").nth(3))
+        page.wait_for_timeout(400)
+        j.mark("versions-tight", tight)
+        j.mark("versions-tight-rows", dialog.locator("[data-testid=variants] tbody tr").filter(has=page.get_by_text("tight", exact=True)))
+        j.pause(3.0)
+        page.keyboard.press("Escape")
+        j.pause(0.8)
+        return ""
+
+    def recommended() -> str:
+        page.evaluate("window.scrollTo({top: 0, behavior: 'smooth'})")
+        page.wait_for_timeout(900)
+        cards = page.get_by_test_id("picks").locator("> div")
+        card = cards.filter(has_text=pick).first if pick else cards.first
+        j.point(card.locator("p.font-semibold").first)
+        j.mark("rec-card", card)
+        j.pause(2.5)
+        button = card.get_by_role("button", name="Get & run")
+        j.point(button)
+        j.mark("getrun-button", button)
+        j.pause(1.2)
+        j.click(button)
+        dialog = page.get_by_role("dialog")
+        j.fill(dialog.get_by_label("Name clients use"), name)
+        j.click(dialog.get_by_role("button", name="Get & run"))
+        job = dialog.locator("[data-job-state]")
+        expect(job).to_be_visible(timeout=30_000)
+        page.wait_for_timeout(900)
+        j.mark("job-start", job)
+        j.mark("job-status", job.locator("> div").first)
+        j.mark("job-progress", job.get_by_role("progressbar"))
+        log = j.wait_job(dialog, 3600)
+        j.mark("job-done", job)
+        j.mark("job-done-status", job.locator("> div").first)
+        j.pause(3.0)
+        page.keyboard.press("Escape")
+        return log.splitlines()[-1][:200] if log else ""
+
+    def chat() -> str:
+        j.go("chat")
+        picker = page.get_by_label("Model", exact=True)
+        expect(picker.locator(f"option[value='{name}']")).to_have_count(1, timeout=30_000)
+        j.select(picker, name)
+        box = page.get_by_label("Message", exact=True)
+        j.fill(box, prompt)
+        box.press("Enter")
+        j.mark("answer-start")
+        j.wait_answer()
+        page.wait_for_timeout(400)
+        j.mark("answer-done", page.get_by_test_id("message-stats").last)
+        j.mark("answer", page.get_by_test_id("assistant-message").last)
+        j.pause(2.5)
+        stats = page.get_by_test_id("message-stats").last
+        return stats.inner_text() if stats.count() else ""
+
+    def compare() -> str:
+        if not compare_with:
+            return "skipped: no --compare-with"
+        j.click(page.get_by_role("button", name="Side by side"))
+        j.select(page.get_by_label("Left model", exact=True), name)
+        j.select(page.get_by_label("Right model", exact=True), compare_with)
+        box = page.get_by_label("Message to both models")
+        j.fill(box, "Explain a mixture-of-experts model in two sentences.")
+        j.click(page.get_by_role("button", name="Send to both"))
+        j.mark("compare-start")
+        expect(page.get_by_test_id("assistant-message")).to_have_count(2, timeout=120_000)
+        j.wait_streams()
+        page.wait_for_timeout(400)
+        j.mark("compare-done", page.get_by_test_id("message-stats").first)
+        j.mark("compare-right", page.get_by_test_id("message-stats").last)
+        j.pause(3.0)
+        return ""
+
+    def several() -> str:
+        j.go("")
+        running = page.get_by_test_id("running")
+        expect(running.locator("> div")).to_have_count(2, timeout=30_000)
+        page.wait_for_timeout(500)
+        j.mark("running-list", running)
+        j.point(running.locator("> div").last)
+        j.pause(3.0)
+        return " ".join(running.inner_text().split())[:300]
+
+    for title, action in [
+        ("browse", browse),
+        ("versions", versions),
+        ("recommended", recommended),
+        ("chat", chat),
+        ("compare", compare),
+        ("several", several),
+    ]:
+        if not j.run(title, action):
+            break
+
+
 def write_report(j: Journey, out: Path, args: argparse.Namespace, seconds: float) -> bool:
     ok = all(s.ok for s in j.steps) and len(j.steps) > 0 and not j.console
     report = {
@@ -610,7 +762,7 @@ def write_report(j: Journey, out: Path, args: argparse.Namespace, seconds: float
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--base-url", default="http://127.0.0.1:8000")
-    parser.add_argument("--story", choices=["new-user", "demo"], default="new-user")
+    parser.add_argument("--story", choices=["new-user", "demo", "launch"], default="new-user")
     parser.add_argument("--engine", choices=sorted(MODELS), default="llamacpp")
     parser.add_argument("--name", default=None, help="the name the model answers to (local/chat; local/coder in the demo)")
     parser.add_argument("--prompt", default=None)
@@ -631,8 +783,9 @@ def main() -> int:
     # Recording: a 1280x720 layout painted at 1.5x gives sharp 1920x1080 frames with text large enough for video.
     width, height = args.width or (1280 if args.record else 1440), args.height or (720 if args.record else 900)
     scale = 1.5 if args.record else 1
-    name = args.name or ("local/coder" if args.story == "demo" else "local/chat")
-    prompt = args.prompt or ("Write a Python function that checks whether a number is prime." if args.story == "demo" else "Name three primary colors.")
+    filmed = args.story in ("demo", "launch")
+    name = args.name or ("local/coder" if filmed else "local/chat")
+    prompt = args.prompt or ("Write a Python function that checks whether a number is prime." if filmed else "Name three primary colors.")
     started = time.monotonic()
     with sync_playwright() as pw:
         # The screencast captures CSS pixels whatever the emulated pixel ratio; forcing the ratio in the browser gives
@@ -654,6 +807,8 @@ def main() -> int:
         try:
             if args.story == "demo":
                 demo(j, name, prompt, args.compare_with, args.pick)
+            elif args.story == "launch":
+                launch(j, name, prompt, args.compare_with, args.pick)
             else:
                 new_user(j, args.engine, MODELS[args.engine], name, prompt)
         finally:
