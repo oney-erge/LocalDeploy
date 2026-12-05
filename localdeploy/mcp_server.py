@@ -172,7 +172,7 @@ def build_server(gateway: Gateway, allow_changes: Optional[bool] = None) -> Any:
         Args:
             query: Model name or family, for example "qwen3 coder" or "gemma 27b".
             source: Limit to one source: huggingface, ollama, modelscope, lmstudio, curated, strata or llmfit.
-            use_case: Optional filter: coding, chat, vision, long, embed, rerank or fast.
+            use_case: Optional filter: coding, chat, vision, long, embed, rerank, fast or decision.
             limit: How many results (1-30).
         """
         return await gateway.request("GET", "/hub/discover", {"q": query, "source": source, "use_case": use_case,
@@ -183,12 +183,32 @@ def build_server(gateway: Gateway, allow_changes: Optional[bool] = None) -> Any:
         """Recommend models that fit this machine's GPU and RAM for a use case, ranked by expected quality and speed.
 
         Args:
-            use_case: coding, chat, vision, long (128K+ context), embed, rerank or fast (small helper models).
+            use_case: coding, chat, vision, long (128K+ context), embed, rerank, fast (small helper models) or
+                decision (models that answer typed questions, for routing).
             prefer: balanced, quality or speed.
             limit: How many recommendations (1-10).
         """
         return await gateway.request("GET", "/hub/recommend", {"use_case": use_case, "prefer": prefer,
                                                                "limit": _limit(limit, 10)}, timeout=_REMOTE)
+
+    @server.tool()
+    async def decide(state: str, question: str, options: Optional[Dict[str, str]] = None, model: Optional[str] = None) -> dict:
+        """Ask a decision model a typed question about a text: it answers with a probability for every option, in about
+        a second on a CPU, without generating text. Use it to classify or route a message.
+
+        Args:
+            state: The text to decide about, for example a user's message.
+            question: The question, for example "What does the user want?".
+            options: Option name to description, for example {"code": "programming help", "chat": "small talk"}.
+                Leave it out for a yes/no question.
+            model: A decision model name such as local/router. Defaults to the gateway's decision model.
+        """
+        q: Dict[str, Any] = ({"type": "choice", "instructions": question, "criteria": options} if options
+                             else {"type": "noul", "instructions": question})
+        body: Dict[str, Any] = {"state": state, "questions": {"answer": q}}
+        if model:
+            body["model"] = model
+        return await gateway.request("POST", "/v1/systemone", body=body)
 
     @server.tool()
     async def check_fit(ref: str, use_case: str = "chat", context: Optional[int] = None) -> dict:
@@ -207,7 +227,8 @@ def build_server(gateway: Gateway, allow_changes: Optional[bool] = None) -> Any:
         return server
 
     @server.tool()
-    async def get_and_run(ref: str, engine: str, use_case: str = "chat", name: Optional[str] = None) -> dict:
+    async def get_and_run(ref: str, engine: str, use_case: str = "chat", name: Optional[str] = None,
+                          device: Optional[str] = None, quantize: Optional[str] = None) -> dict:
         """Download a model (if it is not on this machine yet), deploy it on an engine, start it, and give it a name.
         Downloads can be many gigabytes: confirm with the user first. Returns a job; follow it with job_status.
 
@@ -216,9 +237,11 @@ def build_server(gateway: Gateway, allow_changes: Optional[bool] = None) -> Any:
             engine: llamacpp, ollama, vllm or strata.
             use_case: coding, chat, vision, long, embed, rerank or fast; sets the context and the default name.
             name: The name clients will call, for example local/coder. Defaults from the use case.
+            device: For decision models: auto, cpu or gpu (recommend_models gives one).
+            quantize: Make this quantization once from a BF16 file, as recommend_models suggests (for example Q4_K_M).
         """
         return await gateway.request("POST", "/hub/get-and-run", body={"ref": ref, "engine": engine, "use_case": use_case,
-                                                                       "name": name})
+                                                                       "name": name, "device": device, "quantize": quantize})
 
     @server.tool()
     async def start_model(name: str) -> dict:

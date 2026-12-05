@@ -409,6 +409,24 @@ def test_clients_connect_and_snippets(ui):
     ui.shot("clients")
 
 
+def test_decide_asks_a_decision_model_and_shows_each_probability(ui):
+    ui.fake_json("**/v1/models", {"object": "list", "data": [
+        {"id": "local/chat", "object": "model", "localdeploy": {"kind": "chat", "engine": "ollama"}},
+        {"id": "local/router", "object": "model", "localdeploy": {"kind": "decision", "engine": "llamacpp"}}]}, method="GET")
+    ui.fake_json("**/v1/systemone", {"model": "local/router", "latency_ms": 289, "usage": {"input_tokens": 231}, "answers": {
+        "answer": {"type": "choice", "choice": "code", "confidence": 0.97,
+                   "probabilities": {"chat": 0.01, "code": 0.95, "vision": 0.03, "reason": 0.01}}}})
+    page = ui.open("decide")
+    assert page.get_by_label("Decision model").input_value() == "local/router", "only decision models are offered"
+    page.get_by_role("button", name="Ask").click()
+    answer = page.get_by_test_id("decision-answer")
+    answer.get_by_text("289 ms").wait_for()
+    answer.get_by_role("progressbar", name="code: 95.0%").wait_for()
+    page.get_by_role("button", name="Prompt injection?").click()
+    assert page.get_by_label("Answer type").input_value() == "noul"
+    ui.shot("decide")
+
+
 def test_settings_engines_token_and_theme(ui):
     page = ui.open("settings")
     engines = page.get_by_test_id("engines")

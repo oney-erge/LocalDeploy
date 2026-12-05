@@ -2,6 +2,22 @@
 
 All notable changes to this project should be documented here.
 
+## Unreleased
+
+### Decision models in the hub
+
+- **Discover has a Decision use case**: the d3 family from vLLM Semantic Router (Apache-2.0), with where each runs on
+  this machine and about how long it takes to answer. **Get & run** downloads one, runs it on the CPU or the GPU
+  (**Auto** puts models up to 1.5B parameters on the CPU), names it `local/router` and asks it a test question. For
+  d3-lite it makes Q4_K_M once from the BF16 file with llama.cpp's `llama-quantize`.
+- Decision models are llama.cpp deployments of kind `decision`. On the CPU one gets half the physical cores (2 to 8),
+  holds no GPU memory, stays loaded, and runs next to the language models, even next to Strata, which otherwise runs
+  alone.
+- `POST /v1/systemone` answers for hub names such as `local/router`, and without a model uses the hub's decision name
+  when no decision profile is set up. Chat on a decision name is refused with a clear message.
+- **Decide** page: ask a typed question (a choice, yes or no, or a score) and see each option's probability and the
+  answer time, with presets for routing, reasoning and prompt-injection checks. MCP clients get a `decide` tool.
+
 ## 0.8.1
 
 ### MCP for agents

@@ -503,13 +503,16 @@ class GetAndRunRequest(BaseModel):
     take_use_case_name: bool = False
     client_default: Optional[str] = None
     check: bool = True
+    device: Optional[str] = None  # decision models: auto, cpu or gpu
+    quantize: Optional[str] = None  # make this quantization once from a BF16/F16 GGUF (for example Q4_K_M)
 
 
 @router.post("/get-and-run")
 def get_and_run_route(req: GetAndRunRequest) -> Dict[str, Any]:
     return _job("get-and-run", f"Get & run {req.ref}",
                 lambda job: getrun.get_and_run(job, req.ref, req.engine, req.use_case, req.name, req.context,
-                                               req.take_use_case_name, req.client_default, req.check), req.ref)
+                                               req.take_use_case_name, req.client_default, req.check, req.device,
+                                               req.quantize), req.ref)
 
 
 class PickBestRequest(BaseModel):

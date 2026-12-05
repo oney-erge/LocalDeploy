@@ -121,6 +121,17 @@ Settings → Quantization quality check sends the same benchmark tests, with gre
 
 **Downloads** (`localdeploy downloads`, `/hub/downloads`) run one at a time. They resume after a pause or a gateway restart. Files are verified when the source provides a checksum.
 
+### Decision models
+
+The **Decision** use case lists models that answer typed questions with a probability per option, in one step,
+without writing text (see [API options](API_OPTIONS.md#decision-models)). They run in llama.cpp as deployments of kind
+`decision`. **Run on** picks the device: **Auto** puts models up to 1.5B parameters on the CPU, which answers in about
+half a second and leaves the GPU to the language models, and bigger ones on the GPU when it has room. A CPU decision
+model gets half the physical cores (2 to 8), stays loaded, and may run next to a model that otherwise runs alone
+(Strata). For d3-lite, **Get & run** downloads the BF16 file and makes Q4_K_M once with llama.cpp's `llama-quantize`:
+on a CPU it answered about 1.8 times faster than Q8_0 with the same accuracy. The quick check asks it one question
+and records the answer time.
+
 ## Measuring on this machine
 
 | Check | What it does |

@@ -3,8 +3,8 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { Download } from "lucide-react";
 import { api, ok, type Job, type Pick, type Variant } from "../lib/api";
-import { bytes, gb } from "../lib/format";
-import { Button, Field, Input } from "./ui";
+import { bytes, gb, seconds } from "../lib/format";
+import { Button, Field, Input, Select } from "./ui";
 import { ErrorNote, JobView } from "./common";
 
 const DEFAULT_NAME: Record<string, string> = {
@@ -15,6 +15,7 @@ const DEFAULT_NAME: Record<string, string> = {
   fast: "local/fast",
   embed: "local/embed",
   rerank: "local/rerank",
+  decision: "local/router",
 };
 
 export function GetAndRun({ variant, useCase, pick, onClose }: {
@@ -28,6 +29,9 @@ export function GetAndRun({ variant, useCase, pick, onClose }: {
   const [jobId, setJobId] = useState<string | null>(null);
   const [terminal, setTerminal] = useState<Job["state"]>();
   const [check, setCheck] = useState(false);
+  const decision = useCase === "decision";
+  const [device, setDevice] = useState(pick?.get_and_run.device || "auto");
+  const quantize = pick?.get_and_run.quantize || variant.quantize || undefined;
   const names = useQuery({
     queryKey: ["running"],
     queryFn: () => api.get<{ names: Record<string, string> }>("/hub/running"),
@@ -42,7 +46,9 @@ export function GetAndRun({ variant, useCase, pick, onClose }: {
         use_case: useCase,
         context: pick?.context,
         name: name.trim() || undefined,
-        check,
+        check: check || decision, // a decision check is one question: always worth it
+        device: decision ? device : undefined,
+        quantize,
       }).then(ok),
     onSuccess: ({ job }) => {
       setJobId(job.id);
@@ -60,7 +66,11 @@ export function GetAndRun({ variant, useCase, pick, onClose }: {
       </p>
       <dl className="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-2">
         <div><dt className="text-xs text-muted">Download</dt><dd>{pick?.installed ? "Already on disk" : size}</dd></div>
-        {pick && (
+        {quantize && <div><dt className="text-xs text-muted">Runs as</dt><dd>{quantize}, made once from this file</dd></div>}
+        {pick && pick.latency_ms != null && (
+          <div><dt className="text-xs text-muted">Answer time</dt><dd>About {seconds(pick.latency_ms)} per question on the {pick.device === "cpu" ? "CPU" : "GPU"}</dd></div>
+        )}
+        {pick && !decision && (
           <>
             <div><dt className="text-xs text-muted">Context</dt><dd>{pick.context.toLocaleString()} tokens</dd></div>
             <div><dt className="text-xs text-muted">Estimated memory</dt><dd>{gb(pick.estimate.vram_mb)} VRAM + {gb(pick.estimate.ram_mb)} RAM</dd></div>
@@ -68,7 +78,18 @@ export function GetAndRun({ variant, useCase, pick, onClose }: {
         )}
       </dl>
       <p className="text-sm text-muted">LocalDeploy downloads files if needed and starts the model.</p>
-      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={check} disabled={active || done} onChange={(event) => setCheck(event.target.checked)} /> Run a speed and quality check</label>
+      {variant.note && <p className="text-sm text-muted">{variant.note}</p>}
+      {decision ? (
+        <Field label="Run on" className="max-w-xs">
+          <Select value={device} onChange={(event) => setDevice(event.target.value)} disabled={active || done}>
+            <option value="auto">Auto: the CPU for small models, else the GPU if it has room</option>
+            <option value="cpu">CPU: leaves the GPU to your language models</option>
+            <option value="gpu">GPU: faster answers, uses GPU memory</option>
+          </Select>
+        </Field>
+      ) : (
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={check} disabled={active || done} onChange={(event) => setCheck(event.target.checked)} /> Run a speed and quality check</label>
+      )}
       <div className="flex flex-wrap items-end gap-2">
         <Field label="Name clients use" className="min-w-0 flex-1 basis-56">
           <Input value={name} onChange={(event) => {
@@ -96,7 +117,8 @@ export function GetAndRun({ variant, useCase, pick, onClose }: {
       {jobId && <JobView jobId={jobId} onDone={(job) => setTerminal(job.state)} />}
       {done && (
         <div className="flex gap-3 text-sm font-medium text-accent">
-          {!["embed", "rerank"].includes(useCase) && <Link className="underline" to={`/chat?model=${encodeURIComponent(name.trim())}`} onClick={onClose}>Open Chat</Link>}
+          {!["embed", "rerank", "decision"].includes(useCase) && <Link className="underline" to={`/chat?model=${encodeURIComponent(name.trim())}`} onClick={onClose}>Open Chat</Link>}
+          {decision && <Link className="underline" to={`/decide?model=${encodeURIComponent(name.trim())}`} onClick={onClose}>Try it</Link>}
           <Link className="underline" to="/run" onClick={onClose}>View deployment</Link>
         </div>
       )}

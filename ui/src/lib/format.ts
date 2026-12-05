@@ -61,4 +61,11 @@ export const USE_CASES: Array<{ id: string; label: string; hint: string }> = [
   { id: "fast", label: "Fast helper", hint: "Small and quick, for background tasks" },
   { id: "embed", label: "Embeddings", hint: "Search and retrieval" },
   { id: "rerank", label: "Rerank", hint: "Reorders search results" },
+  { id: "decision", label: "Decision", hint: "Typed answers with probabilities in under a second, for routing and checks" },
 ];
+
+/** A decision model's answer time: "0.6 s" or "80 ms". */
+export function seconds(ms?: number | null): string {
+  if (ms == null) return "";
+  return ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms)} ms`;
+}

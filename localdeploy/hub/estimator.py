@@ -175,6 +175,8 @@ def estimate(dep: Dict[str, Any], vram_budget_mb: Optional[int] = None, machine:
         verdict = "fits" if placed["placement"] in ("gpu", "moe-hybrid") else "tight" if placed["placement"] == "partial" else "slow"
         if ram_room and placed["ram_mb"] > ram_room:
             verdict = "wont_fit"
+        if dep.get("kind") == "decision" and cpu_only and verdict == "slow":
+            verdict = "fits"  # a small decision model belongs on the CPU: it answers in about a second there
         out = {"basis": "gguf", "verdict": verdict, "context": context, "kv_type": kv_type, **placed,
                "speed": SPEED_CLASS[placed["placement"]], "model": {k: info.get(k) for k in ("arch", "quant", "params_b", "experts", "experts_used", "mtp_layers", "layers")},
                "headline": f"{placed['vram_mb'] / 1024:.1f} GB VRAM + {placed['ram_mb'] / 1024:.1f} GB RAM at {context // 1024}K context ({SPEED_CLASS[placed['placement']]})"}

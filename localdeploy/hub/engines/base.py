@@ -18,13 +18,14 @@ class EngineError(RuntimeError):
 class Engine:
     name = "base"
     title = "Engine"
-    kinds = ("chat",)               # chat | embed | rerank
+    kinds = ("chat",)               # chat | embed | rerank | decision
     managed_process = False         # LocalDeploy starts one process per deployment
     exclusive_default = False       # takes the whole machine (Strata)
     supports_anthropic = False      # serves /v1/messages natively
     supports_sleep = False          # can release VRAM without unloading the weights (vLLM)
     default_ttl_minutes = 30
     loads_at_start = True           # False when weights load on the first request (start-time memory means nothing)
+    systemone_model = True          # /v1/systemone requests name the model (False: the server hosts one, llama-server)
 
     # --- discovery -------------------------------------------------------------------------------
     def detect(self) -> Dict[str, Any]:

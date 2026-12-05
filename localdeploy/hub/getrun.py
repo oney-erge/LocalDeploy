@@ -12,8 +12,8 @@ from typing import Any, Dict, Optional
 from . import config, downloads, library, paths, quickcheck, scheduler
 
 NAME_FOR_USE_CASE = {"coding": "local/coder", "chat": "local/chat", "vision": "local/vision", "long": "local/long",
-                     "fast": "local/fast", "embed": "local/embed", "rerank": "local/rerank"}
-KIND_FOR_USE_CASE = {"embed": "embed", "rerank": "rerank"}
+                     "fast": "local/fast", "embed": "local/embed", "rerank": "local/rerank", "decision": "local/router"}
+KIND_FOR_USE_CASE = {"embed": "embed", "rerank": "rerank", "decision": "decision"}
 
 
 def slug(text: str) -> str:
@@ -97,9 +97,13 @@ def _ensure_llamacpp(job: Any, dep_id: str) -> None:
 
 def get_and_run(job: Any, ref: str, engine: str, use_case: str = "chat", name: Optional[str] = None,
                 context: Optional[int] = None, take_use_case_name: bool = False, client_default: Optional[str] = None,
-                check: bool = True) -> Dict[str, Any]:
+                check: bool = True, device: Optional[str] = None, quantize: Optional[str] = None) -> Dict[str, Any]:
+    """``device`` (auto, cpu, gpu) places a decision model; ``quantize`` (for example Q4_K_M) makes that file once from
+    a downloaded BF16/F16 GGUF and runs it."""
     steps = plan(ref, engine, use_case)
     result: Dict[str, Any] = {"ref": ref, "engine": engine}
+    if quantize and not (ref.startswith("hf:") and ref.endswith(".gguf")):
+        raise ValueError("quantize applies to a Hugging Face GGUF file (hf:<repo>/<file>.gguf).")
     if steps.get("strata_entry"):
         from ..strata import catalog as strata_catalog
 
@@ -116,11 +120,32 @@ def get_and_run(job: Any, ref: str, engine: str, use_case: str = "chat", name: O
             item = downloads.enqueue(**steps["download"])
             job.log(f"queued download {item['id']}")
             downloads.wait(item["id"], job)
-        dep_id = slug(f"{steps['deployment']['engine']}-{ref.split('/')[-1].replace('.gguf', '')}")
+        run_ref = ref
+        if quantize:
+            from . import decisions
+
+            made = decisions.quantize(job, paths.models_dir() / ref[3:], quantize)
+            run_ref = "hf:" + made.relative_to(paths.models_dir()).as_posix()
+            result["quantized"] = run_ref
+        dep_id = slug(f"{steps['deployment']['engine']}-{run_ref.split('/')[-1].replace('.gguf', '')}")
         existing = config.deployments(include_disabled_profiles=True).get(dep_id)
-        fields = {**steps["deployment"], "title": ref, "ttl_minutes": 30}
+        fields = {**steps["deployment"], "model": run_ref, "title": run_ref, "ttl_minutes": 30}
         if context:
             fields["context"] = int(context)
+        if fields.get("kind") == "decision":
+            from . import decisions, gguf
+
+            try:
+                info = gguf.read_cached(paths.models_dir() / run_ref[3:]) if run_ref.startswith("hf:") else None
+            except Exception:  # noqa: BLE001 - the size alone still decides
+                info = None
+            size = (paths.models_dir() / run_ref[3:]).stat().st_size if run_ref.startswith("hf:") else None
+            chosen = decisions.choose_device(device, (info or {}).get("params_b"), size)
+            fields["settings"] = {**((existing or {}).get("settings") or {}), **decisions.deployment_settings(chosen)}
+            # On the CPU it is asked on every request and holds about 1 GB of RAM: it stays loaded. On the GPU it keeps the
+            # usual idle stop, so it does not hold GPU memory a language model could use.
+            fields["ttl_minutes"] = 0 if chosen == "cpu" else 30
+            result["device"] = chosen
         if not existing or existing.get("source") == "hub":
             config.upsert_deployment(dep_id, {**(existing or {}), **fields} if existing else fields)
     result["deployment"] = dep_id
@@ -130,7 +155,7 @@ def get_and_run(job: Any, ref: str, engine: str, use_case: str = "chat", name: O
     takes_use_case = bool(use_case_name and (take_use_case_name or use_case_name not in names))
     # A name of its own unless the use-case name is all that was asked for (pick-best).
     if name or not (take_use_case_name and takes_use_case):
-        chosen = name or f"local/{slug(ref.split('/')[-1].replace('.gguf', ''))}"
+        chosen = name or f"local/{slug(str(result.get('quantized') or ref).split('/')[-1].replace('.gguf', ''))}"
         result["names"].append(chosen)
     if takes_use_case:
         result["names"].append(use_case_name)

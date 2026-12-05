@@ -1,8 +1,9 @@
 import { useState } from "react";
+import { useSearchParams } from "react-router";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { ExternalLink, Gauge, Search } from "lucide-react";
 import { api, ok, type CatalogCard, type Estimate, type Pick, type Variant } from "../lib/api";
-import { bytes, count, gb, params, tps, USE_CASES, verdictTone } from "../lib/format";
+import { bytes, count, gb, params, seconds, tps, USE_CASES, verdictTone } from "../lib/format";
 import { Badge, Button, Card, CardTitle, Dialog, Field, Input, Select, Spinner, Tabs } from "../components/ui";
 import { Empty, ErrorNote, PageHeader } from "../components/common";
 import { GetAndRun } from "../components/GetAndRun";
@@ -186,7 +187,9 @@ function Shelf({ useCase }: { useCase: string }) {
                 </div>
                 <p className="text-sm">{p.reason}</p>
                 <p className="text-xs text-muted">
-                  {p.variant.quant} · {gb(p.estimate.vram_mb)} VRAM + {gb(p.estimate.ram_mb)} RAM · {p.measured_tps ? `${tps(p.measured_tps)} ${p.measurement_source === "local" ? "measured here" : "reference"}` : p.predicted_tps ? `about ${tps(p.predicted_tps)}` : ""}
+                  {p.latency_ms != null
+                    ? `${p.get_and_run.quantize || p.variant.quant} · ${p.device === "cpu" ? `CPU, ${gb(p.estimate.ram_mb)} RAM` : `GPU, ${gb(p.estimate.vram_mb)} VRAM`} · about ${seconds(p.latency_ms)} per question`
+                    : <>{p.variant.quant} · {gb(p.estimate.vram_mb)} VRAM + {gb(p.estimate.ram_mb)} RAM · {p.measured_tps ? `${tps(p.measured_tps)} ${p.measurement_source === "local" ? "measured here" : "reference"}` : p.predicted_tps ? `about ${tps(p.predicted_tps)}` : ""}</>}
                 </p>
                 <Button variant="primary" size="sm" className="mt-auto" onClick={() => setChosen(p)}>
                   Get &amp; run
@@ -210,8 +213,11 @@ export default function DiscoverPage() {
   const [query, setQuery] = useState("");
   const [submitted, setSubmitted] = useState<string | null>(null);
   const [source, setSource] = useState("");
-  const [useCase, setUseCase] = useState("coding");
-  const [shelf, setShelf] = useState("coding");
+  const [searchParams] = useSearchParams();
+  // ?use=decision opens a use case (links from other pages); anything unknown falls back to coding.
+  const initialUse = USE_CASES.some((u) => u.id === searchParams.get("use")) ? String(searchParams.get("use")) : "coding";
+  const [useCase, setUseCase] = useState(initialUse);
+  const [shelf, setShelf] = useState(initialUse);
   const [open, setOpen] = useState<CatalogCard | null>(null);
   const [showAll, setShowAll] = useState(false);
   const search = useQuery({

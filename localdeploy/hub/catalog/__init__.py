@@ -34,6 +34,7 @@ USE_CASES = {
     "embed": "Embeddings for search and RAG",
     "rerank": "Reranking search results",
     "fast": "Small and quick, for helper tasks",
+    "decision": "Decision models: typed answers with probabilities, for routing and checks",
 }
 
 

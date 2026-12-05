@@ -68,4 +68,14 @@ LocalDeploy's curated list (reviewed 2026-12-03), generated from `localdeploy/hu
 | 1 | Qwen3-Reranker 0.6B | 0.6B | any GPU or CPU | `hf:ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF/qwen3-reranker-0.6b-q8_0.gguf` (llamacpp, 0.64 GB) | RTX 5090 / Ryzen 16-core: put the right document first (0.988) in the live check |
 | 2 | BGE Reranker v2 M3 | 0.57B | any GPU or CPU | `hf:gpustack/bge-reranker-v2-m3-GGUF/bge-reranker-v2-m3-Q4_K_M.gguf` (llamacpp, 0.44 GB) |  |
 
+## Decision models
+
+| # | Model | Size | Needs | Get it | Measured with LocalDeploy |
+| --- | --- | --- | --- | --- | --- |
+| 1 | vLLM d3-mini (decision) | 4.5B | 5 GB VRAM | `hf:ggml-org/vllm-d3-mini-GGUF/vllm-d3-mini-Q4_K_M.gguf` (llamacpp, 3.71 GB) | RTX 3080 Laptop: 180 ms per question at Q4_K_M, 95% exact route |
+| 2 | vLLM d3-lite (decision) | 0.85B | any GPU or CPU | `hf:ggml-org/vllm-d3-lite-GGUF/vllm-d3-lite-BF16.gguf` (llamacpp, 2.03 GB)<br>`hf:ggml-org/vllm-d3-lite-GGUF/vllm-d3-lite-Q8_0.gguf` (llamacpp, 1.08 GB) | Ryzen 9 5900HS, 8 CPU threads: 0.61 s per question at Q4_K_M, 93% exact route; GPU (RTX 3080 Laptop): 52 ms; RTX 5090 PC, 8 CPU threads: 0.3-0.5 s per question at Q8_0 |
+| 3 | vLLM d3-nano (decision) | 2.2B | any GPU or CPU | `hf:ggml-org/vllm-d3-nano-GGUF/vllm-d3-nano-Q8_0.gguf` (llamacpp, 2.55 GB) | RTX 3080 Laptop: 81-85 ms per question, 93% exact route |
+| 4 | vLLM d3 27B (decision) | 27.0B | 22 GB VRAM | `hf:ggml-org/vllm-d3-GGUF/vllm-d3-Q4_K_M.gguf` (llamacpp, 19.4 GB) |  |
+| 5 | vLLM d3-edge (decision) | 0.59B | any GPU or CPU | `hf:ggml-org/vllm-d3-edge-GGUF/vllm-d3-edge-Q8_0.gguf` (llamacpp, 0.81 GB) | Ryzen 9 5900HS, 8 CPU threads: 0.9 s per question at Q8_0, 78% exact route |
+
 Get any of them with `localdeploy get <ref> --engine <engine> --use-case <use case>`, or with **Get & run** in Discover.
