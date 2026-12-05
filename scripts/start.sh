@@ -265,6 +265,17 @@ case "$BROWSE_HOST" in
   ::1) BROWSE_HOST="[::1]" ;;
 esac
 UI_URL="http://${BROWSE_HOST}:${PORT}/ui"
+# Who holds the port decides: another program, or a LocalDeploy from another folder, is reported and left alone.
+port_owner="$(python scripts/port_owner.py "$BROWSE_HOST" "$PORT")"
+case "$port_owner" in
+  this) echo "[start] LocalDeploy is already running at $UI_URL"; exit 0 ;;
+  localdeploy:*)
+    echo "[start] Another LocalDeploy (config ${port_owner#localdeploy:}) is already running on port $PORT. Stop it with its own ./run.sh stop, or set API_PORT to a free port in .env and run again." >&2
+    exit 1 ;;
+  other)
+    echo "[start] Port $PORT is used by another program. Stop it, or set API_PORT to a free port in .env and run again." >&2
+    exit 1 ;;
+esac
 echo "[start] LocalDeploy UI:  $UI_URL"
 echo "[start] Stop: ./scripts/stop.sh  (add --ollama to stop a managed Ollama process)"
 

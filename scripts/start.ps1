@@ -399,7 +399,17 @@ function Stop-RunningApi {
     Start-Sleep -Milliseconds 400
 }
 
-$alreadyRunning = Test-Http $healthUrl -Timeout 5
+# Who holds the port decides: this folder's server is reused or restarted; another program, or a LocalDeploy from
+# another folder, is reported and never stopped (a new user would otherwise be sent to someone else's server).
+$apiPort = ([System.Uri]$healthUrl).Port
+$portOwner = "$(& $python scripts\port_owner.py 127.0.0.1 $apiPort)".Trim()
+if ($portOwner -like "localdeploy:*") {
+    throw "Another LocalDeploy (config $($portOwner.Substring(12))) is already running on port $apiPort. Stop it with its own stop script, or set API_PORT to a free port in .env and run again."
+}
+if ($portOwner -eq "other") {
+    throw "Port $apiPort is used by another program. Stop it, or set API_PORT to a free port in .env and run again."
+}
+$alreadyRunning = $portOwner -eq "this"
 if ($alreadyRunning -and $Restart) {
     Write-Step "Restarting LocalDeploy API (-Restart)"
     Stop-RunningApi
