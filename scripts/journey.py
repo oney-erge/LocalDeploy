@@ -350,6 +350,8 @@ def new_user(j: Journey, engine: str, model: dict[str, str], name: str, prompt: 
         picker = page.get_by_label("Model", exact=True)
         expect(picker.locator(f"option[value='{name}']")).to_have_count(1, timeout=30_000)
         j.select(picker, name)
+        # Small models can repeat indefinitely on CPU; bound the smoke-test response.
+        j.fill(page.get_by_label("Max tokens"), "128")
         box = page.get_by_label("Message", exact=True)
         j.fill(box, prompt)
         j.pause()
