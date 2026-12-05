@@ -22,8 +22,12 @@ Settings that keep long agent sessions running:
 | --- | --- | --- |
 | `timeout`, `headerTimeout` | `false` | Loading a model on the first request, long thinking, and reading a 100K-token prompt are not cut off |
 | `chunkTimeout` | 30 minutes | Only a stalled stream is treated as dead |
-| Model `limit.input` | context − output (98,304 at 128K with 32K output) | Kilo compacts at `limit.input` minus its buffer (about 82K tokens) |
-| `compaction` | `auto: true`, `keep.tokens: 24000`, `buffer: 16384` | One session can run for hours inside the window; your other compaction keys are kept |
+| Model `limit.input` | context − output (98,304 at 128K with 32K output) | The output already has room, so Kilo needs only a small margin below this |
+| `compaction` | `auto: true`, `reserved: 4096`, `preserve_recent_tokens: 6000` | Compaction starts at `limit.input` − 4096 (94,208 at 128K) and keeps about 6K tokens of recent turns, so each compaction frees most of the window. Kilo ends a run at its fourth compaction in one prompt ("Compaction exhausted"), so this matters for long runs |
+| `compaction` defaults | `threshold_percent: 75`, `prune: true`, `tail_turns: 1` | Set only when missing; your own values are kept |
+| `tool_output` defaults | `max_lines: 500`, `max_bytes: 20480` | Longer command output goes to a file with a preview instead of into the context. Set only when missing |
+
+Earlier versions wrote `keep.tokens` and `buffer` under `compaction`. Kilo never read them; registering again removes them.
 
 Deploying a Strata model also registers its name and makes it Kilo's main model. Strata runs alone, so it is also Kilo's small model, and background tasks never stop it.
 

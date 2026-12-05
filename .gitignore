@@ -19,6 +19,16 @@ htmlcov/
 venv/
 env/
 
+# Node dependencies and generated package artifacts
+node_modules/
+.npm/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+*.tsbuildinfo
+*.vsix
+
 # Runtime output
 logs/
 reports/
