@@ -59,8 +59,18 @@ export function GetAndRun({ variant, useCase, pick, projector, onClose }: {
   const active = start.isPending || (!!jobId && !terminal);
   const done = terminal === "done";
   const retry = terminal === "failed" || terminal === "cancelled";
-  // The server adds the vision projector for chat kinds (getrun.KIND_FOR_USE_CASE: embed, rerank and decision are not).
-  const withProjector = projector && variant.engine === "llamacpp" && !["embed", "rerank", "decision"].includes(useCase) ? projector : null;
+  // The server adds the repo's first vision projector for chat kinds (getrun.KIND_FOR_USE_CASE: embed, rerank and
+  // decision are not) when it downloads a llama.cpp file. Discover passes it in; a pick from Home reads the repo here.
+  const chatKind = variant.engine === "llamacpp" && !["embed", "rerank", "decision"].includes(useCase);
+  const hfRepo = variant.ref.startsWith("hf:") ? variant.ref.slice(3).split("/").slice(0, 2).join("/") : "";
+  const listing = useQuery({
+    queryKey: ["browse-files", hfRepo],
+    queryFn: () => api.get<{ projectors?: { path: string; size: number }[] }>(`/hub/browse/files?repo=${encodeURIComponent(hfRepo)}`),
+    enabled: chatKind && !projector && !!hfRepo && !pick?.installed,
+    staleTime: 10 * 60_000,
+    retry: false,
+  });
+  const withProjector = chatKind ? projector || listing.data?.projectors?.[0] || null : null;
   const size = !variant.size_bytes
     ? "Size unavailable"
     : withProjector

@@ -12,8 +12,8 @@ LocalDeploy's curated list (reviewed 2026-12-03), generated from `localdeploy/hu
 | 4 | Qwen3-Coder 30B-A3B (MoE) | 30.5B (3.3B active) | 8 GB VRAM, 32 GB RAM | `qwen3-coder:30b` (ollama, 19 GB) |  |
 | 5 | Devstral 24B | 24B | 16 GB VRAM | `devstral:24b` (ollama, 14 GB) |  |
 | 6 | gpt-oss 20B (MoE) | 21B (3.6B active) | 16 GB VRAM | `gpt-oss:20b` (ollama, 14 GB) |  |
-| 7 | Qwen3.5 9B | 9B | 8 GB VRAM | `qwen3.5:9b` (ollama, 6.6 GB) | RTX 5090 32 GB: 184 tok/s streaming on Ollama; 5 of 5 agent checks through local/fast |
-| 8 | Qwen3.5 4B | 4B | 4 GB VRAM | `qwen3.5:4b` (ollama, 3.3 GB) |  |
+| 7 | Qwen3.5 9B | 9B | 8 GB VRAM | `qwen3.5:9b` (ollama, 6.6 GB)<br>`hf:unsloth/Qwen3.5-9B-GGUF/Qwen3.5-9B-Q4_K_M.gguf` (llamacpp, 5.68 GB) | RTX 5090 32 GB: 184 tok/s streaming on Ollama; 5 of 5 agent checks through local/fast |
+| 8 | Qwen3.5 4B | 4B | 4 GB VRAM | `qwen3.5:4b` (ollama, 3.3 GB)<br>`hf:unsloth/Qwen3.5-4B-GGUF/Qwen3.5-4B-Q4_K_M.gguf` (llamacpp, 2.74 GB) |  |
 
 ## Chat
 
@@ -23,10 +23,10 @@ LocalDeploy's curated list (reviewed 2026-12-03), generated from `localdeploy/hu
 | 2 | Qwen3.8-Flash-Next IQ3_S (Strata) | 176.9B (6B active) | 12 GB VRAM, 60 GB RAM | `strata:qwen/IQ3_S` (strata, 83.6 GB) | RTX 5090 32 GB, 64 GB RAM: 165-207 tok/s on coding prompts; 128K context; needle found at 122K |
 | 2 | gpt-oss 20B (MoE) | 21B (3.6B active) | 16 GB VRAM | `gpt-oss:20b` (ollama, 14 GB) |  |
 | 3 | Qwen3.6 35B-A3B (MoE) | 35.5B (3B active) | 8 GB VRAM, 32 GB RAM | `qwen3.6:35b` (ollama, 22.6 GB)<br>`ollama:qwen3.6:35b` (llamacpp, 22.6 GB) |  |
-| 4 | Qwen3.5 9B | 9B | 8 GB VRAM | `qwen3.5:9b` (ollama, 6.6 GB) | RTX 5090 32 GB: 184 tok/s streaming on Ollama; 5 of 5 agent checks through local/fast |
+| 4 | Qwen3.5 9B | 9B | 8 GB VRAM | `qwen3.5:9b` (ollama, 6.6 GB)<br>`hf:unsloth/Qwen3.5-9B-GGUF/Qwen3.5-9B-Q4_K_M.gguf` (llamacpp, 5.68 GB) | RTX 5090 32 GB: 184 tok/s streaming on Ollama; 5 of 5 agent checks through local/fast |
 | 5 | Gemma 3 12B | 12B | 10 GB VRAM | `gemma3:12b` (ollama, 8.2 GB) |  |
-| 6 | Qwen3.5 4B | 4B | 4 GB VRAM | `qwen3.5:4b` (ollama, 3.3 GB) |  |
-| 8 | Qwen3.5 2B | 2B | any GPU or CPU | `qwen3.5:2b` (ollama, 2.7 GB) |  |
+| 6 | Qwen3.5 4B | 4B | 4 GB VRAM | `qwen3.5:4b` (ollama, 3.3 GB)<br>`hf:unsloth/Qwen3.5-4B-GGUF/Qwen3.5-4B-Q4_K_M.gguf` (llamacpp, 2.74 GB) |  |
+| 8 | Qwen3.5 2B | 2B | any GPU or CPU | `qwen3.5:2b` (ollama, 2.7 GB)<br>`hf:unsloth/Qwen3.5-2B-GGUF/Qwen3.5-2B-Q4_K_M.gguf` (llamacpp, 1.28 GB) |  |
 
 ## Vision
 
@@ -34,7 +34,7 @@ LocalDeploy's curated list (reviewed 2026-12-03), generated from `localdeploy/hu
 | --- | --- | --- | --- | --- | --- |
 | 1 | Qwen3.8 27B | 27.3B | 20 GB VRAM | `ollama:qwen3.8:27b` (llamacpp, 17.7 GB)<br>`qwen3.8:27b` (ollama, 17.7 GB) | RTX 5090 32 GB: 184-192 tok/s on llama.cpp with MTP drafting (78-81 without); 3,500 tok/s prompt reading |
 | 2 | Qwen3-VL 8B | 8B | 8 GB VRAM | `qwen3-vl:8b` (ollama, 6.2 GB) |  |
-| 3 | Qwen3.5 9B | 9B | 8 GB VRAM | `qwen3.5:9b` (ollama, 6.6 GB) | RTX 5090 32 GB: 184 tok/s streaming on Ollama; 5 of 5 agent checks through local/fast |
+| 3 | Qwen3.5 9B | 9B | 8 GB VRAM | `qwen3.5:9b` (ollama, 6.6 GB)<br>`hf:unsloth/Qwen3.5-9B-GGUF/Qwen3.5-9B-Q4_K_M.gguf` (llamacpp, 5.68 GB) | RTX 5090 32 GB: 184 tok/s streaming on Ollama; 5 of 5 agent checks through local/fast |
 | 4 | Gemma 3 12B | 12B | 10 GB VRAM | `gemma3:12b` (ollama, 8.2 GB) |  |
 | 5 | Qwen3-VL 4B | 4B | 4 GB VRAM | `qwen3-vl:4b` (ollama, 3.3 GB) |  |
 
@@ -50,9 +50,9 @@ LocalDeploy's curated list (reviewed 2026-12-03), generated from `localdeploy/hu
 
 | # | Model | Size | Needs | Get it | Measured with LocalDeploy |
 | --- | --- | --- | --- | --- | --- |
-| 1 | Qwen3.5 9B | 9B | 8 GB VRAM | `qwen3.5:9b` (ollama, 6.6 GB) | RTX 5090 32 GB: 184 tok/s streaming on Ollama; 5 of 5 agent checks through local/fast |
-| 2 | Qwen3.5 4B | 4B | 4 GB VRAM | `qwen3.5:4b` (ollama, 3.3 GB) |  |
-| 3 | Qwen3.5 2B | 2B | any GPU or CPU | `qwen3.5:2b` (ollama, 2.7 GB) |  |
+| 1 | Qwen3.5 9B | 9B | 8 GB VRAM | `qwen3.5:9b` (ollama, 6.6 GB)<br>`hf:unsloth/Qwen3.5-9B-GGUF/Qwen3.5-9B-Q4_K_M.gguf` (llamacpp, 5.68 GB) | RTX 5090 32 GB: 184 tok/s streaming on Ollama; 5 of 5 agent checks through local/fast |
+| 2 | Qwen3.5 4B | 4B | 4 GB VRAM | `qwen3.5:4b` (ollama, 3.3 GB)<br>`hf:unsloth/Qwen3.5-4B-GGUF/Qwen3.5-4B-Q4_K_M.gguf` (llamacpp, 2.74 GB) |  |
+| 3 | Qwen3.5 2B | 2B | any GPU or CPU | `qwen3.5:2b` (ollama, 2.7 GB)<br>`hf:unsloth/Qwen3.5-2B-GGUF/Qwen3.5-2B-Q4_K_M.gguf` (llamacpp, 1.28 GB) |  |
 
 ## Embeddings
 

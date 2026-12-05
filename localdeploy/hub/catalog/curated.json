@@ -228,6 +228,13 @@
      "engine": "ollama",
      "quant": "Q4_K_M",
      "size_gb": 6.6
+    },
+    {
+     "ref": "hf:unsloth/Qwen3.5-9B-GGUF/Qwen3.5-9B-Q4_K_M.gguf",
+     "engine": "llamacpp",
+     "quant": "Q4_K_M",
+     "size_gb": 5.68,
+     "note": "Runs in the llama.cpp LocalDeploy installs: no Ollama needed."
     }
    ],
    "measured": {
@@ -263,6 +270,13 @@
      "engine": "ollama",
      "quant": "Q4_K_M",
      "size_gb": 3.3
+    },
+    {
+     "ref": "hf:unsloth/Qwen3.5-4B-GGUF/Qwen3.5-4B-Q4_K_M.gguf",
+     "engine": "llamacpp",
+     "quant": "Q4_K_M",
+     "size_gb": 2.74,
+     "note": "Runs in the llama.cpp LocalDeploy installs: no Ollama needed."
     }
    ]
   },
@@ -290,6 +304,13 @@
      "engine": "ollama",
      "quant": "Q4_K_M",
      "size_gb": 2.7
+    },
+    {
+     "ref": "hf:unsloth/Qwen3.5-2B-GGUF/Qwen3.5-2B-Q4_K_M.gguf",
+     "engine": "llamacpp",
+     "quant": "Q4_K_M",
+     "size_gb": 1.28,
+     "note": "Runs in the llama.cpp LocalDeploy installs: no Ollama needed."
     }
    ]
   },

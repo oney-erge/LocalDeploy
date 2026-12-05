@@ -41,6 +41,10 @@ python -m pip install localdeploy
 localdeploy
 ```
 
+LocalDeploy pins exact versions of its dependencies (FastAPI, Pydantic and others), which can clash with other
+packages in a shared Python. `pipx install localdeploy` or `uv tool install localdeploy` gives it an environment of
+its own; `uvx localdeploy` runs it without installing.
+
 On Home, choose Chat, review a recommended model and select **Get & run**.
 llama.cpp can be installed from the UI. Models from the Ollama library require
 Ollama to be installed and running. CPU-only machines can run smaller models.

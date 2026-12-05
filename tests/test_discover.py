@@ -180,8 +180,10 @@ def test_recommender_without_a_gpu(monkeypatch):
         if p["predicted_tps"] < recommender.MIN_TPS["chat"]:
             assert "slower than" in p["reason"]
     fast = recommender.recommend("fast", online=False)["picks"]
-    assert all("slower than" in p["reason"] for p in fast), "nothing reaches 30 tok/s on this CPU"
-    assert fast[0]["predicted_tps"] == max(p["predicted_tps"] for p in fast), "when too slow, speed decides"
+    # a 1.3 GB Qwen3.5 2B (llama.cpp) reaches about 33 tok/s on this CPU; the larger fast helpers do not
+    for p in fast:
+        assert ("slower than" in p["reason"]) == (p["predicted_tps"] < recommender.MIN_TPS["fast"])
+    assert fast[0]["predicted_tps"] == max(p["predicted_tps"] for p in fast), "on a CPU, speed decides"
 
 
 def test_get_and_run_plans_each_source(monkeypatch):
@@ -246,3 +248,28 @@ def test_preferring_speed_picks_the_faster_model_not_the_largest():
     score = recommender._score  # noqa: SLF001
     assert score(small, "chat", "speed") > score(big, "chat", "speed")
     assert score(big, "chat", "balanced") > score(small, "chat", "balanced"), "balanced still prefers quality once fast enough"
+
+
+def test_mtp_speedup_applies_to_dense_models_not_mixtures_of_experts():
+    gpu = {"placement": "gpu", "gpu_layer_share": 1.0}
+    hw = {"bandwidth_gbs": 1792}
+    # Qwen3.6 35B-A3B as its header reads: 21.7 GB, 20 GB of it in 256 experts of which 8 answer each token.
+    moe = {"tensor_bytes": 21.7e9, "expert_bytes": 20.0e9, "experts": 256, "experts_used": 8, "mtp_layers": 1}
+    with_mtp = recommender.predict_tps(moe, gpu, hw, "llamacpp")
+    without = recommender.predict_tps(dict(moe, mtp_layers=0), gpu, hw, "llamacpp")
+    assert with_mtp == without and with_mtp < 300, "530 tok/s was predicted with the dense gain; about 230 without it"
+    dense = {"tensor_bytes": 16.8e9, "expert_bytes": 0, "experts": 0, "experts_used": 0, "mtp_layers": 1}
+    assert recommender.predict_tps(dense, gpu, hw, "llamacpp") > recommender.predict_tps(dict(dense, mtp_layers=0), gpu, hw, "llamacpp")
+
+
+def test_pick_counts_the_vision_projector_llamacpp_loads_with_a_chat_model(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALDEPLOY_MODELS_DIR", str(tmp_path))
+    folder = tmp_path / "unsloth" / "Qwen3.5-2B-GGUF"
+    folder.mkdir(parents=True)
+    (folder / "Qwen3.5-2B-Q4_K_M.gguf").write_bytes(b"0")
+    ref = "hf:unsloth/Qwen3.5-2B-GGUF/Qwen3.5-2B-Q4_K_M.gguf"
+    assert recommender._projector_mb(ref, online=False) == 0
+    (folder / "mmproj-BF16.gguf").write_bytes(b"0" * (2 * 1048576))
+    assert recommender._projector_mb(ref, online=False) == 2 + 256, "as the estimator counts it once on disk"
+    assert recommender._projector_mb("hf:unsloth/Other-GGUF/model.gguf", online=False) == 0, "not on disk and offline"
+    assert recommender._projector_mb("ollama:qwen3.5:2b", online=False) == 0

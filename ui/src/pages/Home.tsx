@@ -262,7 +262,7 @@ function Doctor({ engineInstallShown }: { engineInstallShown: boolean }) {
                 <p className="mt-1 text-muted">{issue.detail}</p>
               </div>
               {issue.fix?.id && (!fixJobs[issue.fix.id] || fixEnded[issue.fix.id]) && (
-                <Button size="sm" busy={fix.isPending && fix.variables === issue.fix.id} onClick={() => fix.mutate(issue.fix!.id!)}>
+                <Button size="sm" className="h-auto min-h-7 py-1 text-left whitespace-normal" busy={fix.isPending && fix.variables === issue.fix.id} onClick={() => fix.mutate(issue.fix!.id!)}>
                   {issue.fix.label || "Fix"}
                 </Button>
               )}

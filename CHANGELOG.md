@@ -103,6 +103,20 @@ All notable changes to this project should be documented here.
 - When Ollama is not running, a status check gave up after 2 s (Windows retries the connection); it now does after
   half a second. The connection indicator notices a stopped LocalDeploy within 5 s, and a page that cannot load
   because LocalDeploy stopped or was updated says so in plain words.
+- **Small chat models without Ollama:** the small curated chat models (Qwen3.5 2B, 4B and 9B) came only as Ollama
+  tags, so a machine without Ollama was offered a 22 GB llama.cpp model for "Chat, Speed". They now also come as
+  GGUF files that run in the llama.cpp LocalDeploy installs; a machine without Ollama gets Qwen3.5 2B (1.3 GB).
+- **Speed predictions for mixture-of-experts models:** the multi-token-prediction gain was applied to every llama.cpp
+  model with MTP layers, so Qwen3.6 35B-A3B was predicted at 530 tok/s and beat small dense models on Speed. It now
+  applies to dense models only (230 tok/s for that model).
+- **The vision projector counts before it is downloaded:** a pick on Home showed only the model file as its download
+  (1.3 GB for Qwen3.5 2B, which brings a 671 MB vision projector) and left the projector out of its memory estimate
+  until it was on disk (6.5 GB of GPU memory for Qwen3.5 9B, 7.6 GB with it). Both now count it, as the fit check
+  does once the files are there.
+- **Phone widths:** the Library is a list of cards below 1024 px (its table needed 1,100 px), and the Setup check's
+  fix buttons wrap their text instead of pushing the Home page wider than a 320 px screen.
+- **Install docs:** LocalDeploy pins its dependencies, so the README and INSTALL.md suggest `pipx install localdeploy`
+  or `uv tool install localdeploy` to keep it apart from other Python projects.
 
 ## 0.8.1
 

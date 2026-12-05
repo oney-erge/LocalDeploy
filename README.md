@@ -30,6 +30,9 @@ pip install localdeploy
 localdeploy                 # opens http://localhost:8000/ui
 ```
 
+LocalDeploy pins its dependencies. To keep it apart from your other Python projects, install it with
+`pipx install localdeploy` or `uv tool install localdeploy` instead.
+
 On Home, select Chat, choose **Pick the best model for me**, review the download,
 and select **Get & run**. Open Chat and try “Hello, what can you help me with?”
 The welcome page can install llama.cpp for your GPU or CPU. Ollama is needed
