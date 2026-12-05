@@ -79,6 +79,7 @@ curl http://localhost:8000/v1/chat/completions -H "Content-Type: application/jso
 | Anthropic Messages | `/v1/messages` |
 | Ollama-compatible | `/api/chat`, `/api/generate`, `/api/embed`, `/api/tags`, `/api/ps` |
 | Terminal | `localdeploy recommend coding`, `localdeploy run local/coder "hi"`, `localdeploy status` ([CLI](docs/CLI.md)) |
+| MCP, for agents | `/mcp`: your models, what fits this machine, what is running ([Clients](docs/CLIENTS.md#localdeploys-own-mcp-tools)) |
 | Everything the UI does | The control API, described at http://localhost:8000/docs |
 
 A name loads its model on the first request, and you can point it at another

@@ -85,6 +85,20 @@ def test_client_connection_test_runs_the_model_request_off_the_event_loop(monkey
     assert result.json()["success"] and loops == []
 
 
+def test_client_connection_test_gives_a_reasoning_model_room_to_answer(monkeypatch):
+    from fastapi.responses import StreamingResponse
+    from localdeploy.hub import clients
+
+    sent = []
+    monkeypatch.setattr(proxy, "target", lambda name: "dep")
+    monkeypatch.setattr(config, "get_deployment", lambda dep_id: {"engine": "ollama", "model": "qwen3:8b"})
+    monkeypatch.setattr(clients, "_capabilities", lambda dep: {"context": 8192, "vision": False, "reasoning": True})
+    monkeypatch.setattr(proxy, "forward", lambda dep, kind, body: sent.append(body) or StreamingResponse(
+        iter(['data: {"choices":[{"delta":{"content":"Hi"}}]}\n\ndata: [DONE]\n\n'])))
+    TestClient(api_server.app).post("/hub/clients/test", json={"default": "local/think"})
+    assert sent[0]["max_tokens"] == 1024
+
+
 def test_client_connection_test_accepts_a_reasoning_only_reply(monkeypatch):
     from fastapi.responses import StreamingResponse
 

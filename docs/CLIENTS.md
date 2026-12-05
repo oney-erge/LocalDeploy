@@ -45,28 +45,38 @@ To try a local time tool with OpenCode:
 
 The same time server can be configured in [Claude Code](https://code.claude.com/docs/en/mcp) or [Continue agent mode](https://docs.continue.dev/customize/deep-dives/mcp). See the [time server documentation](https://github.com/modelcontextprotocol/servers/tree/main/src/time) for its tools and options.
 
-### Inspect LocalDeploy from an MCP client
+### LocalDeploy's own MCP tools
 
-Install the optional server with `pip install "localdeploy[mcp]"` (from a source checkout: `python -m pip install -e ".[mcp]"`). Start LocalDeploy, then configure your MCP client to launch `localdeploy-mcp` over stdio. For OpenCode v2:
+LocalDeploy serves MCP tools at `http://127.0.0.1:8000/mcp` (streamable HTTP), so an agent can look up your models, what fits this machine and what is running. Nothing needs to be installed; the Clients page shows the address with a copy button. In Claude Code:
+
+```bash
+claude mcp add --transport http localdeploy http://127.0.0.1:8000/mcp
+```
+
+With `API_TOKEN` set, add `--header "X-API-Token: <token>"`. Other clients take the same URL as a streamable HTTP (remote) server.
+
+For clients that launch a command over stdio instead, run `localdeploy-mcp`; it reads a running gateway. For OpenCode v2:
 
 ```json
 {"mcp":{"servers":{"localdeploy":{"type":"local","command":["localdeploy-mcp"]}}}}
 ```
 
-Use the executable's full path if it is not on the client application's PATH. Set `LOCALDEPLOY_URL` in the MCP server's environment if the gateway uses a different port, and `API_TOKEN` if the gateway requires one. The URL must use a loopback address. The server is read-only: it never downloads, starts, stops or deletes a model, or changes settings. Its tools:
+Use the executable's full path if it is not on the client application's PATH. Set `LOCALDEPLOY_URL` in its environment if the gateway uses a different port, and `API_TOKEN` if the gateway requires one. The URL must use a loopback address.
+
+The tools:
 
 | Tool | Answers |
 | --- | --- |
 | `status` | Is the gateway up, and which engines can it reach? |
-| `list_models` | The names clients can call, such as `local/coder` |
+| `list_models` | The names clients can call, such as `local/coder` (`detail=true` for every field) |
 | `running_models` | What runs now, and the GPU and RAM budget left |
 | `hardware` | GPUs and their memory, RAM, CPU, disk |
-| `library` | Models already on this machine, with their size |
+| `library` | Models already on this machine: size, quantization, what uses each (`detail=true` for paths and digests) |
 | `search_models` | Search Hugging Face, the Ollama library, ModelScope, LM Studio's picks and the curated list |
 | `recommend_models` | Models that fit this machine for a use case (coding, chat, vision, long, embed, rerank, fast) |
 | `check_fit` | Whether one GGUF file fits, from its header, before downloading it |
 
-Searches, recommendations and fit checks reach model catalogs through the gateway, so they follow its `OFFLINE` setting. If LocalDeploy is not running, the tools say so instead of failing silently.
+They only read. With `LOCALDEPLOY_MCP_ALLOW_CHANGES=true` in the gateway's environment (or the stdio server's), four more appear: `get_and_run` downloads, deploys and starts a model, `start_model` and `stop_model` run or stop one, and `job_status` follows their progress. Leave it off unless you want an agent to download gigabytes or stop a model other clients use. Searches, recommendations and fit checks reach model catalogs through the gateway, so they follow its `OFFLINE` setting. If LocalDeploy is not running, the stdio tools say so. `ENABLE_MCP=false` removes the `/mcp` endpoint.
 
 ## Kilo Code
 

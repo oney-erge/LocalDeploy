@@ -201,6 +201,7 @@ Question sets, runs and report cards.
 | `POST` | `/estimate` |  |
 | `GET` | `/favicon.ico` |  |
 | `GET` | `/health` |  |
+| `DELETE GET POST` | `/mcp` | MCP tools for agents (streamable HTTP): models, what fits this machine, what runs. See docs/CLIENTS.md. |
 | `GET` | `/models` |  |
 | `GET` | `/profiles` |  |
 | `POST` | `/profiles/delete` | Remove a profile from the live config (e.g. an orphan or a deleted model). |
