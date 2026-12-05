@@ -95,6 +95,19 @@ def _ensure_llamacpp(job: Any, dep_id: str) -> None:
     llama.install(job)
 
 
+def default_context(use_case: str, run_ref: str) -> int:
+    """The context the fit check and the recommendations assume for ``use_case``, at most the model's trained context.
+    Without one llama.cpp takes the whole trained context (262K for Qwen3.5) and several times the memory shown."""
+    from . import gguf, recommender
+
+    wanted = int(recommender.CONTEXT.get(use_case, 16384))
+    try:
+        trained = int((gguf.read_cached(paths.models_dir() / run_ref[3:]) or {}).get("context_length") or 0) if run_ref.startswith("hf:") else 0
+    except Exception:  # noqa: BLE001 - no header: the use case's context stands
+        trained = 0
+    return min(wanted, trained) if trained else wanted
+
+
 def get_and_run(job: Any, ref: str, engine: str, use_case: str = "chat", name: Optional[str] = None,
                 context: Optional[int] = None, take_use_case_name: bool = False, client_default: Optional[str] = None,
                 check: bool = True, device: Optional[str] = None, quantize: Optional[str] = None) -> Dict[str, Any]:
@@ -132,6 +145,8 @@ def get_and_run(job: Any, ref: str, engine: str, use_case: str = "chat", name: O
         fields = {**steps["deployment"], "model": run_ref, "title": run_ref, "ttl_minutes": 30}
         if context:
             fields["context"] = int(context)
+        elif fields.get("engine") == "llamacpp" and fields.get("kind", "chat") == "chat" and not (existing or {}).get("context"):
+            fields["context"] = default_context(use_case, run_ref)
         if fields.get("kind") == "decision":
             from . import decisions, gguf
 
@@ -159,7 +174,7 @@ def get_and_run(job: Any, ref: str, engine: str, use_case: str = "chat", name: O
     if name or not (take_use_case_name and takes_use_case):
         chosen = name or f"local/{slug(str(result.get('quantized') or ref).split('/')[-1].replace('.gguf', ''))}"
         result["names"].append(chosen)
-    if takes_use_case:
+    if takes_use_case and use_case_name not in result["names"]:
         result["names"].append(use_case_name)
     library._CACHE["items"] = None  # noqa: SLF001
     _ensure_llamacpp(job, dep_id)

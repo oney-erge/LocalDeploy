@@ -105,6 +105,30 @@ def test_get_and_run_preserves_name_if_start_fails(monkeypatch, tmp_path):
     assert config.names()["local/chat"] == "existing"
 
 
+def test_get_and_run_uses_the_context_the_fit_check_assumed(monkeypatch, tmp_path):
+    from pathlib import Path
+    from unittest.mock import Mock
+    from localdeploy.hub import config, gguf, scheduler
+
+    monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "config.json"))
+    monkeypatch.setattr(getrun, "plan", lambda ref, engine, use_case: {
+        "download": None, "deployment": {"engine": "llamacpp", "model": ref, "kind": "chat"}})
+    monkeypatch.setattr(getrun, "_ensure_llamacpp", lambda job, dep_id: None)
+    monkeypatch.setattr(scheduler, "is_running", lambda dep: True)
+    trained = {"Qwen3.5-0.8B-Q4_K_M.gguf": 262144, "Small-Q4_K_M.gguf": 8192}
+    monkeypatch.setattr(gguf, "read_cached", lambda p: {"context_length": trained[Path(p).name]})
+    # Without a context llama.cpp took all 262K and used 3.9 GB of GPU memory where Check fit showed 1.5 GB (at 16K).
+    chat = getrun.get_and_run(Mock(), "hf:unsloth/Qwen3.5-0.8B-GGUF/Qwen3.5-0.8B-Q4_K_M.gguf", "llamacpp", "chat",
+                              name="local/chat", check=False)
+    assert config.deployments()[chat["deployment"]]["context"] == recommender.CONTEXT["chat"]
+    assert chat["names"] == ["local/chat"], "the chosen name is also the use case's name: once"
+    small = getrun.get_and_run(Mock(), "hf:x/Small-GGUF/Small-Q4_K_M.gguf", "llamacpp", "coding", check=False)
+    assert config.deployments()[small["deployment"]]["context"] == 8192, "never more than the model was trained for"
+    config.upsert_deployment(chat["deployment"], {**config.deployments()[chat["deployment"]], "context": 4096})
+    getrun.get_and_run(Mock(), "hf:unsloth/Qwen3.5-0.8B-GGUF/Qwen3.5-0.8B-Q4_K_M.gguf", "llamacpp", "chat", check=False)
+    assert config.deployments()[chat["deployment"]]["context"] == 4096, "a context set on the deployment stays"
+
+
 def test_recommender_rejects_unknown_use_cases():
     with pytest.raises(ValueError):
         recommender.recommend("painting", online=False)

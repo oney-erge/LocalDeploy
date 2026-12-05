@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Check, Copy, Info } from "lucide-react";
 import { cancelJob, getJob, jobDone, type Budget, type Job } from "../lib/api";
-import { cn, gb } from "../lib/format";
+import { bytes, cn, gb } from "../lib/format";
 import { Badge, Button, Progress, Spinner } from "./ui";
 
 export function PageHeader({ title, hint, actions }: { title: string; hint?: ReactNode; actions?: ReactNode }) {
@@ -105,6 +105,15 @@ export function MemoryBars({ budget }: { budget?: Budget | null }) {
   );
 }
 
+/** "212 MB of 533 MB · 1.8 MB/s · about 3 min left", for a download on a slow connection. */
+function transferLine(metrics: NonNullable<Job["metrics"]>): string {
+  const parts = [`${bytes(metrics.bytes || 0)} of ${bytes(metrics.total_bytes)}`];
+  if (metrics.speed_mb_s) parts.push(`${metrics.speed_mb_s} MB/s`);
+  const eta = metrics.eta_seconds;
+  if (eta != null && eta > 0) parts.push(eta < 90 ? `about ${Math.round(eta)} s left` : `about ${Math.round(eta / 60)} min left`);
+  return parts.join(" · ");
+}
+
 /** Follows a background job (download, start, check) until it ends; shows progress, log and result. */
 export function JobView({ jobId, onDone, compact, refreshOnDone = true }: {
   jobId: string;
@@ -149,6 +158,10 @@ export function JobView({ jobId, onDone, compact, refreshOnDone = true }: {
       </div>
       {running && job.percent != null && <Progress value={job.percent} label={job.label} />}
       {job.message && <p className="mt-2 text-sm text-muted">{job.message}</p>}
+      {/* While a download runs; the numbers stay on the job afterwards (quantizing, starting). */}
+      {running && job.metrics?.total_bytes && (job.metrics.bytes || 0) < job.metrics.total_bytes ? (
+        <p className="mt-1 text-xs text-muted tabular-nums">{transferLine(job.metrics)}</p>
+      ) : null}
       {job.error && <ErrorNote className="mt-2" error={job.error} />}
       <ErrorNote className="mt-2" error={error || (cancel.variables === jobId && cancel.error)} />
       {!compact && job.log && job.log.length > 0 && (

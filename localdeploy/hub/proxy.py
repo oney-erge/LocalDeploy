@@ -12,8 +12,9 @@ import time
 from typing import Any, Callable, Dict, Iterator, Optional
 
 import requests
-from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.responses import JSONResponse, Response
 
+from ..streaming import ClosingStreamingResponse
 from ..utils import is_loopback_url
 from . import config, scheduler, state
 from .engines import EngineError, get as get_engine
@@ -67,7 +68,7 @@ def _relay(upstream: requests.Response, stream: bool, extra_headers: Optional[Di
                 finish(uncertain)
 
         headers.update({"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
-        return StreamingResponse(chunks(), status_code=upstream.status_code, media_type="text/event-stream", headers=headers)
+        return ClosingStreamingResponse(chunks(), status_code=upstream.status_code, media_type="text/event-stream", headers=headers)
     uncertain = True
     try:
         payload = upstream.content

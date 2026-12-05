@@ -55,6 +55,22 @@ All notable changes to this project should be documented here.
   machines without a discrete GPU, so a 135M model "needed" about 2 GB on a CPU-only machine and could be refused on
   an 8 GB Mac. It now counts the GPU runtime only where there is one, from measurements of llama.cpp's CPU and CUDA
   builds; estimates for NVIDIA and AMD GPUs are unchanged.
+- **Stop stops the model:** when a client went away mid-answer (Stop in Chat, a closed agent), the gateway left the
+  engine's stream to Python's garbage collector, so llama.cpp could keep generating for nobody: in one case it
+  generated 160,000 tokens of an abandoned answer, held its only slot for minutes, and could not be stopped because the
+  request still counted as running. Streamed answers now close the engine's connection as soon as the client leaves.
+- **Get & run uses the context the fit check showed:** a llama.cpp chat model started without a context took the
+  model's whole trained context (262K for Qwen3.5) and 3.9 GB of GPU memory where Check fit had shown 1.5 GB. It now
+  gets the use case's context (16K for chat), at most what the model was trained for; a context set on the deployment
+  stays.
+- **Routers everywhere a model can be chosen:** Chat lists `local/auto` and shows which model answered each message
+  ("via local/fast"); Clients' Test connection routes through it instead of reporting the name as unavailable; testing
+  a router on the Routing page shows what its guard (passes, flagged, blocked) and reasoning signals would do.
+- **First run:** a browser that opens the gateway's address lands on the web UI (Ollama clients still get the
+  heartbeat); Setup check follows a fix that runs as a job (installing llama.cpp) under its issue, and refreshes when it
+  ends; downloads show how far they are ("212 MB of 533 MB · 1.8 MB/s · about 3 min left"); Get & run counts the
+  vision projector it downloads with a chat model; a page left open across an update reloads once instead of failing to
+  load, and a page error offers Reload.
 
 ## 0.8.1
 

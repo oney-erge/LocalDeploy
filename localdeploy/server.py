@@ -37,6 +37,7 @@ from localdeploy.backends.openai_compatible import (
     stream_openai_compatible,
 )
 from localdeploy.backends.strata import call_strata, strata_health_cached
+from localdeploy.streaming import ClosingStreamingResponse, aclose_quietly
 from localdeploy.utils import (
     BackendCallError,
     api_token,
@@ -1214,7 +1215,7 @@ def openai_stream_response(request_model: OpenAIChatCompletionRequest) -> Stream
             except Exception:
                 pass
 
-    return StreamingResponse(emit(), media_type="text/event-stream")
+    return ClosingStreamingResponse(emit(), media_type="text/event-stream")
 
 
 def openai_chat_completion_response(request_model: OpenAIChatCompletionRequest, result: Dict[str, Any]) -> Dict[str, Any]:
@@ -2146,7 +2147,7 @@ def _responses_stream_response(
             except Exception:
                 pass
 
-    return StreamingResponse(emit(), media_type="text/event-stream")
+    return ClosingStreamingResponse(emit(), media_type="text/event-stream")
 
 
 def _responses_hub(request: OpenAIResponseRequest, chat_request: OpenAIChatCompletionRequest, dep_id: str,
@@ -2261,10 +2262,9 @@ def _responses_hub(request: OpenAIResponseRequest, chat_request: OpenAIChatCompl
         except Exception as exc:  # noqa: BLE001 - streaming errors are reported as events
             yield _responses_sse("response.failed", {"response": {**started, "status": "failed", "error": {"message": str(exc)}}})
         finally:
-            if hasattr(upstream.body_iterator, "aclose"):
-                await upstream.body_iterator.aclose()
+            await aclose_quietly(upstream.body_iterator)  # the model's stream: stop it too when the client left
 
-    return StreamingResponse(events(), media_type="text/event-stream")
+    return ClosingStreamingResponse(events(), media_type="text/event-stream")
 
 
 @app.post("/v1/responses", response_model=None)

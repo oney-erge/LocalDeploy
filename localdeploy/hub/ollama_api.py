@@ -14,8 +14,9 @@ from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 import requests
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 
+from ..streaming import ClosingStreamingResponse
 from . import config, scheduler, state
 from .engines import EngineError, get as get_engine
 
@@ -24,8 +25,11 @@ root_router = APIRouter(tags=["ollama-compatible"])
 
 
 @root_router.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
-def heartbeat() -> Response:
-    """Ollama clients check the server with HEAD / before anything else."""
+def heartbeat(request: Request) -> Response:
+    """Ollama clients check the server with HEAD / before anything else. A browser asks for a page (Accept: text/html)
+    and is sent to the web UI instead: someone who types the gateway's address wants LocalDeploy, not the heartbeat."""
+    if request.method == "GET" and "text/html" in request.headers.get("accept", ""):
+        return RedirectResponse("/ui/", status_code=307)
     return Response(content="Ollama is running (LocalDeploy)", media_type="text/plain")
 
 
@@ -88,7 +92,7 @@ def _ollama_passthrough(path: str, body: Dict[str, Any], stream: bool) -> Respon
             finally:
                 upstream.close()
 
-        return StreamingResponse(chunks(), status_code=upstream.status_code, media_type="application/x-ndjson")
+        return ClosingStreamingResponse(chunks(), status_code=upstream.status_code, media_type="application/x-ndjson")
     content = upstream.content
     upstream.close()
     return Response(content=content, status_code=upstream.status_code, media_type="application/json")
@@ -249,7 +253,7 @@ def _answer(name: str, resp: requests.Response, stream: bool, started: float, ke
         finally:
             resp.close()
 
-    return StreamingResponse(lines(), media_type="application/x-ndjson")
+    return ClosingStreamingResponse(lines(), media_type="application/x-ndjson")
 
 
 # --- routes ------------------------------------------------------------------------------------------------

@@ -218,8 +218,19 @@ function Running({ running, budget, names }: { running: Resident[]; budget?: Bud
 function Doctor({ engineInstallShown }: { engineInstallShown: boolean }) {
   const queryClient = useQueryClient();
   const doctor = useQuery({ queryKey: ["doctor"], queryFn: () => api.get<{ issues: DoctorIssue[] }>("/hub/doctor") });
+  // A fix that takes a while (installing llama.cpp) runs as a job: follow it under its issue until it ends.
+  const [fixJobs, setFixJobs] = useState<Record<string, string>>({});
+  const [fixEnded, setFixEnded] = useState<Record<string, boolean>>({});  // failed or cancelled: the button retries
   const fix = useMutation({
-    mutationFn: (id: string) => api.post<{ success: boolean; error?: string }>("/hub/doctor/fix", { fix: id }).then(ok),
+    mutationFn: (id: string) =>
+      api.post<{ success: boolean; error?: string; result?: { job?: { id?: string } } }>("/hub/doctor/fix", { fix: id }).then(ok),
+    onSuccess: (data, id) => {
+      const jobId = data.result?.job?.id;
+      if (jobId) {
+        setFixJobs((jobs) => ({ ...jobs, [id]: jobId }));
+        setFixEnded((ended) => ({ ...ended, [id]: false }));
+      }
+    },
     onSettled: () => queryClient.invalidateQueries({ queryKey: ["doctor"] }),
   });
   const issues = (doctor.data?.issues || []).filter((issue) => !engineInstallShown || issue.id !== "llamacpp-missing");
@@ -248,10 +259,15 @@ function Doctor({ engineInstallShown }: { engineInstallShown: boolean }) {
                 </p>
                 <p className="mt-1 text-muted">{issue.detail}</p>
               </div>
-              {issue.fix?.id && (
+              {issue.fix?.id && (!fixJobs[issue.fix.id] || fixEnded[issue.fix.id]) && (
                 <Button size="sm" busy={fix.isPending && fix.variables === issue.fix.id} onClick={() => fix.mutate(issue.fix!.id!)}>
                   {issue.fix.label || "Fix"}
                 </Button>
+              )}
+              {issue.fix?.id && fixJobs[issue.fix.id] && (
+                <div className="w-full">
+                  <JobView jobId={fixJobs[issue.fix.id]} compact onDone={() => setFixEnded((ended) => ({ ...ended, [issue.fix!.id!]: true }))} />
+                </div>
               )}
             </li>
           ))}

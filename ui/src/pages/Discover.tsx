@@ -117,7 +117,7 @@ function ModelDetail({ card, useCase, onClose }: { card: CatalogCard; useCase: s
         )}
       </div>
       {chosen ? (
-        <GetAndRun variant={chosen} useCase={useCase} onClose={() => setChosen(null)} />
+        <GetAndRun variant={chosen} useCase={useCase} projector={detail.data?.projectors?.[0]} onClose={() => setChosen(null)} />
       ) : detail.isLoading ? (
         <Spinner label="Reading the model's files…" />
       ) : (

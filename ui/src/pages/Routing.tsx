@@ -14,7 +14,8 @@ type Spec = { decision: string; question: string; routes: Record<string, Route>;
 type Stats = { requests: number; by_target: Record<string, number>; by_reason: Record<string, number>; decision_ms_median: number | null; confidence_histogram: number[] };
 type RoutersResponse = { routers: Record<string, Spec & { stats: Stats }>; suggestion: (Spec & { name: string }) | null };
 type ModelsResponse = { data: Array<{ id: string; localdeploy?: { kind?: string } }> };
-type TestResult = { text: string; option: string | null; confidence: number | null; target: string; fallback: boolean; decision_ms: number };
+type TestResult = { text: string; option: string | null; confidence: number | null; target: string | null; fallback: boolean; decision_ms: number;
+  guard?: { probability: number; verdict: "pass" | "flag" | "block" }; reasoning?: boolean };
 type Evaluation = { items: number; accuracy: number; ece: number; median_ms: number; p95_ms: number; recall: Record<string, number>;
   settled: Array<{ threshold: number; settled: number; accuracy: number | null }> };
 
@@ -84,6 +85,9 @@ function Builder({ initialName, initial, decisions, chats, editing, onDone }: {
     mutationFn: () => api.post<{ success: boolean; error?: string; results: TestResult[] }>("/hub/routers/test", { name, spec: built(), messages: samples.split("\n") }).then(ok),
   });
   const set = <K extends keyof Spec>(key: K, value: Spec[K]) => setSpec({ ...spec, [key]: value });
+  // Columns for the signals the tested definition asked (switched on when Test was pressed).
+  const testedGuard = !!test.data?.results.some((r) => r.guard);
+  const testedReasoning = !!test.data?.results.some((r) => r.reasoning !== undefined);
   return (
     <Card className="mb-5">
       <CardTitle title={editing ? `Edit ${name}` : "New router"} />
@@ -146,14 +150,30 @@ function Builder({ initialName, initial, decisions, chats, editing, onDone }: {
       <ErrorNote error={test.error} />
       {test.data && (
         <table className="mt-2 w-full text-sm" data-testid="router-test">
-          <thead><tr className="text-left text-muted"><th className="py-1">Message</th><th>Route</th><th>Sure</th><th>Goes to</th><th className="text-right">Time</th></tr></thead>
+          <thead>
+            <tr className="text-left text-muted">
+              <th className="py-1">Message</th><th>Route</th><th>Sure</th><th>Goes to</th>
+              {testedGuard && <th>Guard</th>}
+              {testedReasoning && <th>Reasoning</th>}
+              <th className="text-right">Time</th>
+            </tr>
+          </thead>
           <tbody>
             {test.data.results.map((r, i) => (
               <tr key={i} className="border-t border-line align-top">
                 <td className="py-1 pr-2">{r.text}</td>
                 <td>{r.option}</td>
                 <td>{pct(r.confidence)}</td>
-                <td className="font-mono">{r.target}{r.fallback && <span className="font-sans text-muted"> (fallback)</span>}</td>
+                <td className="font-mono">
+                  {r.target ?? <span className="font-sans text-bad">blocked</span>}
+                  {r.target && r.fallback && <span className="font-sans text-muted"> (fallback)</span>}
+                </td>
+                {testedGuard && (
+                  <td className={r.guard?.verdict === "pass" ? "text-muted" : "text-bad"}>
+                    {r.guard ? `${r.guard.verdict === "pass" ? "passes" : r.guard.verdict === "flag" ? "flagged" : "blocked"} ${pct(r.guard.probability)}` : "–"}
+                  </td>
+                )}
+                {testedReasoning && <td>{r.reasoning === undefined ? "–" : r.reasoning ? "on" : "off"}</td>}
                 <td className="text-right">{seconds(r.decision_ms)}</td>
               </tr>
             ))}

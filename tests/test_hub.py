@@ -62,7 +62,30 @@ def test_client_connection_test_reports_model_reply(monkeypatch):
     monkeypatch.setattr(proxy, "target", lambda name: "dep")
     monkeypatch.setattr(proxy, "forward", lambda dep, kind, body: StreamingResponse(iter(['data: {"choices":[{"delta":{"content":"Hello"}}]}\n\ndata: [DONE]\n\n'])))
     result = TestClient(api_server.app).post("/hub/clients/test", json={"default": "local/chat"})
-    assert result.json() == {"success": True, "model": "local/chat", "answer": "Hello", "reasoning_only": False}
+    assert result.json() == {"success": True, "model": "local/chat", "answer": "Hello", "reasoning_only": False, "routed_to": None}
+
+
+def test_client_connection_test_goes_through_a_router(monkeypatch):
+    from fastapi.responses import StreamingResponse
+
+    from localdeploy.hub import routing
+
+    sent = []
+    monkeypatch.setattr(proxy, "target", lambda name: None)  # local/auto is a router, not a deployment or a name
+    monkeypatch.setattr(routing, "is_router", lambda name: name == "local/auto")
+    monkeypatch.setattr(routing, "route", lambda name, api, body: {"dep_id": "fast", "target": "local/fast", "body": body})
+    monkeypatch.setattr(proxy, "forward", lambda dep, kind, body: sent.append(dep) or StreamingResponse(
+        iter(['data: {"choices":[{"delta":{"content":"Hi"}}]}\n\ndata: [DONE]\n\n'])))
+    client = TestClient(api_server.app)
+    result = client.post("/hub/clients/test", json={"default": "local/auto"}).json()
+    assert result["success"] and result["routed_to"] == "local/fast" and sent == ["fast"]
+
+    def refuse(name, api, body):
+        raise routing.Blocked("local/auto blocked this message")
+
+    monkeypatch.setattr(routing, "route", refuse)
+    assert client.post("/hub/clients/test", json={"default": "local/auto"}).json() == {
+        "success": False, "error": "local/auto blocked this message"}
 
 
 def test_client_connection_test_runs_the_model_request_off_the_event_loop(monkeypatch):
@@ -106,7 +129,7 @@ def test_client_connection_test_accepts_a_reasoning_only_reply(monkeypatch):
     monkeypatch.setattr(proxy, "target", lambda name: "dep")
     monkeypatch.setattr(proxy, "forward", lambda dep, kind, body: StreamingResponse(iter([stream])))
     result = TestClient(api_server.app).post("/hub/clients/test", json={"default": "local/think"}).json()
-    assert result == {"success": True, "model": "local/think", "answer": "", "reasoning_only": True}
+    assert result == {"success": True, "model": "local/think", "answer": "", "reasoning_only": True, "routed_to": None}
 
 
 def test_client_connection_test_reports_an_error_body_that_is_not_an_object(monkeypatch):

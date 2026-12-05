@@ -13,6 +13,7 @@ import {
   AttachmentPrimitive,
   ActionBarPrimitive,
   useLocalRuntime,
+  useAuiState,
   useMessageTiming,
   type AssistantRuntime,
   type ChatModelAdapter,
@@ -122,6 +123,7 @@ function makeAdapter(target: () => { model: string; ollamaCompatible: boolean },
               totalChunks: 0,
               toolCallCount: delta.toolCalls.length,
             },
+            custom: delta.routedTo ? { routedTo: delta.routedTo } : {},
           },
         };
       }
@@ -156,9 +158,11 @@ const ToolCall: FC<{ toolName: string; argsText: string }> = ({ toolName, argsTe
 
 function Stats() {
   const timing = useMessageTiming();
+  const routedTo = useAuiState((s) => (s.message.role === "assistant" ? (s.message.metadata?.custom?.routedTo as string | undefined) : undefined));
   if (!timing?.totalStreamTime) return null;
   return (
     <span className="text-xs text-muted" data-testid="message-stats">
+      {routedTo ? `via ${routedTo} · ` : ""}
       {timing.tokensPerSecond ? `${timing.tokensPerSecond.toFixed(1)} tok/s · ` : ""}
       {timing.firstTokenTime !== undefined ? `first token ${(timing.firstTokenTime / 1000).toFixed(2)} s · ` : ""}
       {(timing.totalStreamTime / 1000).toFixed(1)} s{timing.tokenCount ? ` · ${timing.tokenCount} tokens` : ""}
@@ -350,7 +354,8 @@ export default function ChatPage() {
     queryKey: ["v1-models"],
     queryFn: () => api.get<{ data: Array<{ id: string; localdeploy?: { kind?: string; loaded?: boolean; engine?: string } }> }>("/v1/models"),
   });
-  const chatModels = (models.data?.data || []).filter((m) => !m.localdeploy?.kind || m.localdeploy.kind === "chat");
+  // Chat models, and routers (local/auto), which pick one of them for each message.
+  const chatModels = (models.data?.data || []).filter((m) => !m.localdeploy?.kind || ["chat", "router"].includes(m.localdeploy.kind));
   const [model, setModel] = useState(() => searchParams.get("model") || "");
   const [modelB, setModelB] = useState("");
   const [compare, setCompare] = useState(false);
@@ -362,6 +367,7 @@ export default function ChatPage() {
   const set = (key: keyof Settings, value: string) => setSettings({ ...settings, [key]: value });
   const label = (id: string) => {
     const m = chatModels.find((x) => x.id === id);
+    if (m?.localdeploy?.kind === "router") return `${id} (router: picks a model per message)`;
     return m?.localdeploy?.engine ? `${id} (${m.localdeploy.engine}${m.localdeploy.loaded ? ", loaded" : ""})` : id;
   };
   if (!current) {

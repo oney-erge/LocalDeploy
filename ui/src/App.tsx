@@ -48,6 +48,9 @@ class PageBoundary extends Component<{ children: ReactNode; resetKey: string }, 
         <div role="alert" className="rounded-lg border border-bad/30 bg-bad/8 p-4 text-sm text-bad">
           <p className="font-medium">This page hit an error.</p>
           <p className="mt-1 font-mono text-xs">{this.state.error.message}</p>
+          <Button size="sm" className="mt-3" onClick={() => window.location.reload()}>
+            Reload page
+          </Button>
         </div>
       );
     return this.props.children;
