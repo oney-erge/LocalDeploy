@@ -2068,6 +2068,8 @@ def _responses_hub(request: OpenAIResponseRequest, chat_request: OpenAIChatCompl
         data = json.loads(upstream.body)
         choices = data.get("choices") or []
         message = choices[0].get("message") or {} if choices else {}
+        if not str(message.get("content") or "").strip() and not message.get("tool_calls"):
+            return JSONResponse(status_code=502, content={"error": {"message": "The model returned no answer. Try increasing the output token limit or disabling reasoning.", "type": "localdeploy_error"}})
         return JSONResponse(content=result_for(message, data.get("usage") or {}))
 
     async def events():
@@ -2112,6 +2114,8 @@ def _responses_hub(request: OpenAIResponseRequest, chat_request: OpenAIChatCompl
                             _merge_tool_call_deltas(tool_state, delta["tool_calls"])
             if not completed:
                 raise RuntimeError("The model response ended before completion.")
+            if not "".join(text_parts).strip() and not tool_state:
+                raise RuntimeError("The model returned no answer. Try increasing the output token limit or disabling reasoning.")
             result = result_for({"content": "".join(text_parts), "tool_calls": [tool_state[i] for i in sorted(tool_state)]}, usage)
             for index, item in enumerate(result["output"]):
                 if item["type"] == "message":

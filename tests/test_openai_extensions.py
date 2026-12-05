@@ -37,6 +37,17 @@ def test_hub_responses_routes_and_streams_tool_calls(monkeypatch):
     assert captured[0][0:2] == ("deployment", "chat")
 
 
+def test_hub_responses_stream_reports_empty_answer(monkeypatch):
+    from fastapi.responses import StreamingResponse
+    from localdeploy.hub import proxy
+
+    monkeypatch.setattr(api_server, "_hub_target", lambda name: "deployment")
+    monkeypatch.setattr(proxy, "forward", lambda *args: StreamingResponse(iter(["data: [DONE]\n\n"])))
+    response = client.post("/v1/responses", json={"model": "local/chat", "input": "Hi", "stream": True})
+    assert "event: response.failed" in response.text
+    assert "model returned no answer" in response.text
+
+
 def _success(**overrides):
     value = {
         "success": True,
