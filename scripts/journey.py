@@ -267,7 +267,7 @@ def new_user(j: Journey, engine: str, model: dict[str, str], name: str, prompt: 
 
     def first_open() -> str:
         page.goto(f"{j.base}/ui/")
-        expect(page.get_by_text("Connected", exact=True)).to_be_visible(timeout=30_000)
+        expect(page.locator("[data-testid='connection']:visible")).to_have_text("Connected", timeout=30_000)
         welcome = page.get_by_test_id("onboarding")
         expect(welcome).to_be_visible(timeout=20_000)
         expect(welcome.get_by_text("Reading the hardware")).to_have_count(0, timeout=30_000)
@@ -427,7 +427,7 @@ def demo(j: Journey, name: str, prompt: str, compare_with: Optional[str], pick: 
 
     def home() -> str:
         page.goto(f"{j.base}/ui/")
-        expect(page.get_by_text("Connected", exact=True)).to_be_visible(timeout=30_000)
+        expect(page.locator("[data-testid='connection']:visible")).to_have_text("Connected", timeout=30_000)
         j.pause(2.0)
         return ""
 
