@@ -16,6 +16,7 @@ concurrency:
 jobs:
   publish:
     name: Build, publish, and smoke-test GHCR image
+    if: github.event_name == 'release' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -60,6 +61,23 @@ jobs:
             type=semver,pattern={{version}},value=${{ github.event.release.tag_name }},enable=${{ github.event_name == 'release' }}
             type=raw,value=${{ steps.package.outputs.version }},enable=${{ github.event_name == 'workflow_dispatch' }}
             type=raw,value=latest,enable=${{ github.event_name == 'workflow_dispatch' }}
+
+      - name: Build image for smoke test
+        run: docker build -t localdeploy-release-check .
+
+      - name: Smoke-test before publishing
+        run: |
+          docker run -d --name localdeploy-prepublish -p 127.0.0.1:8000:8000 localdeploy-release-check
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8000/health >/dev/null; then
+              docker rm -f localdeploy-prepublish
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs localdeploy-prepublish || true
+          docker rm -f localdeploy-prepublish || true
+          exit 1
 
       - name: Build and publish
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0

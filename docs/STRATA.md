@@ -16,7 +16,7 @@ Strata serves OpenAI- and Anthropic-compatible APIs on `http://127.0.0.1:8080`. 
 | `localdeploy/control/strata.py` | `/strata/*` routes used by the UI and scripts |
 | `localdeploy/backends/strata.py` | Talks to a running Strata server |
 | `localdeploy/hub/engines/strata.py` | Strata as a hub engine: it runs alone, and a request for its name or profile starts it. `localdeploy/hub/proxy.py` forwards `/v1/chat/completions` and `/v1/messages` unchanged, so streaming, tool calls and `reasoning_content` pass through. |
-| `localdeploy/web/js/strata.js` | The **Strata** card on the Setup & Deploy tab |
+| `ui/src/pages/Settings.tsx` | The **Strata** card on the Settings page (status, stop) |
 
 The existing routes dispatch on the profile's backend. `/models/serve`, `/models/stop`, `/models/switch`, `/models/free`, `/system/status`, `/system/fit-check`, `/chat` and the benchmark tab all work for Strata profiles.
 

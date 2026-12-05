@@ -30,13 +30,15 @@ def test_app_home_in_source_checkout_is_repo_root(monkeypatch):
 
 
 def test_web_dir_ships_all_ui_assets():
-    for asset in ("index.html", "styles.css", "favicon.png", "logo.svg"):
+    """The built React UI (from ui/) is committed: the page and every file it loads are in the package."""
+    import re
+
+    for asset in ("index.html", "favicon.png", "logo.svg"):
         assert (web_dir() / asset).is_file(), asset
-    expected_modules = {
-        "app.js", "shared.js", "system.js", "models.js", "chat.js",
-        "benchmark.js", "benchmark-views.js", "hub.js", "strata.js",
-    }
-    assert {path.name for path in (web_dir() / "js").glob("*.js")} == expected_modules
+    html = (web_dir() / "index.html").read_text(encoding="utf-8")
+    loaded = re.findall(r'(?:src|href)="\./(assets/[^"]+)"', html)
+    assert loaded and all((web_dir() / path).is_file() for path in loaded), loaded
+    assert any(p.suffix == ".js" for p in (web_dir() / "assets").iterdir())
 
 
 def test_cli_version_flag_exits_cleanly(capsys):
@@ -103,7 +105,7 @@ def _process_is_active(pid: int) -> bool:
 def _prepare_unix_launcher(tmp_path: Path):
     scripts_dir = tmp_path / "scripts"
     scripts_dir.mkdir()
-    for name in ("start.sh", "stop.sh", "install-utils.sh"):
+    for name in ("start.sh", "stop.sh", "install-utils.sh", "port_owner.py"):
         shutil.copy2(PROJECT_ROOT / "scripts" / name, scripts_dir / name)
 
     requirements = tmp_path / "requirements.txt"

@@ -1,11 +1,11 @@
 # Architecture
 
 ```
-    Kilo · OpenCode · Continue · Claude Code · ollama CLI · SDKs · scripts · ld
+    Kilo · OpenCode · Continue · Claude Code · ollama CLI · SDKs · scripts · localdeploy CLI
         │ OpenAI /v1 · Anthropic /v1/messages · embeddings · rerank · Ollama /api/*
 ┌───────▼────────────────────────────── LocalDeploy :8000 ───────────────────────────────┐
 │ api_server.py: guardrails (token, loopback, prompt/output limits), routing by name     │
-│ web/: the UI (Setup & Deploy · Models · Library · Clients · Benchmark · Settings)       │
+│ web/: the React UI from ui/ (Home · Discover · Library · Run · Chat · Benchmark · …)    │
 │ localdeploy/hub/                                                                        │
 │   proxy.py        names and Strata profiles → their engine, unchanged pass-through      │
 │   ollama_api.py   Ollama-compatible API (pass-through to Ollama, translation otherwise) │
@@ -69,11 +69,11 @@
 - **Processes:** LocalDeploy stops only processes it recorded (by PID) or whose command line it has checked; `scripts/stop.ps1` follows the same rule.
 - **Machine changes:** every change outside LocalDeploy's own files goes through `hub/system.py`. That covers processes, the user environment, Ollama restarts and writes to other apps' configs. Tests turn this off (`tests/conftest.py`), so a test run cannot touch the developer's machine, Ollama, Strata, Kilo or WSL.
 - **Other programs' files:** they are only changed with a timestamped backup, and never when they cannot be parsed.
-- **Network:** only Hugging Face, ollama.com, Ollama's registry, GitHub releases and llmfit's model list are contacted. Every call is user-initiated or a cached catalog refresh. `OFFLINE=true` serves cached data only.
+- **Network:** catalog searches, downloads, update checks, and engine installation may contact their respective providers. `OFFLINE=true` disables these requests. Local runtimes can have their own network settings.
 
 ## Tests and docs
 
-- `pytest` runs about 360 tests against fakes. `scripts/strata_e2e.py` runs live agent checks (streaming, tools, repository edit, Anthropic, long context) against any name.
+- `pytest` uses local fakes for engine and catalog behavior. The Playwright suite runs Chromium against the bundled React UI and a real gateway. `scripts/strata_e2e.py` can check a live deployment for streaming, tools, repository edits, Anthropic compatibility, and long context.
 - `scripts/gen_docs.py` generates [API.md](API.md) and [RECOMMENDED_MODELS.md](RECOMMENDED_MODELS.md) from the code. `scripts/check_docs.py` fails when a doc names a route, file or module that does not exist; both run in the test suite.
 - `scripts/install_check.py` checks a fresh install end to end against a running gateway: install llama.cpp, Get & run a 135M model, chat through the OpenAI and Ollama APIs.
 - CI (`.github/workflows/ci.yml`) runs pytest on Linux and Windows, `start.ps1` and `stop.ps1` on Windows, the install check on a clean `ubuntu:24.04` container and on macOS, and the Docker image.

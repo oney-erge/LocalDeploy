@@ -24,7 +24,7 @@ _FILE_TYPES = {
     36: "TQ1_0", 37: "TQ2_0", 38: "MXFP4_MOE",
 }
 _QUANT_IN_NAME = re.compile(
-    r"(?i)(?:^|[-_.])((?:UD-)?(?:IQ\d_[A-Z]+|Q\d_K_[A-Z]+|Q\d_K|Q\d_\d|Q\d|BF16|F16|F32|MXFP4(?:_MOE)?))(?=[-_.]|$)"
+    r"(?i)(?:^|[-_.])((?:UD-)?(?:IQ\d_[A-Z]+|Q\d_K_[A-Z]+|Q\d_K|Q\d_\d(?:_\d_\d)?|Q\d|BF16|F16|F32|MXFP4(?:_MOE)?))(?=[-_.]|$)"
 )
 SPLIT_RE = re.compile(r"-(\d{5})-of-(\d{5})\.gguf$", re.I)
 

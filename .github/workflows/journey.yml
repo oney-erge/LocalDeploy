@@ -1,0 +1,259 @@
+name: New-user journey
+
+# A new user's first session in a real browser, on each install path, on a clean machine:
+# install, open the UI, install an engine, browse and search, Get & run a small model, chat,
+# watch it on Home, stop it, delete the deployment and the file (scripts/journey.py).
+# Real downloads, nothing stubbed. Each job uploads its report, screenshots and video.
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    paths:
+      - "ui/**"
+      - "localdeploy/**"
+      - "api_server.py"
+      - "scripts/**"
+      - "run.*"
+      - "Dockerfile"
+      - "docker-compose.yml"
+      - "pyproject.toml"
+      - "requirements.txt"
+      - ".github/workflows/journey.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: journey-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  GITHUB_TOKEN: ${{ github.token }}  # GitHub's API limits anonymous calls from shared runners (the llama.cpp release lookup)
+  PLAYWRIGHT_VERSION: "1.65.3"
+
+jobs:
+  linux-launcher:
+    name: run.sh on ubuntu:24.04 (CPU)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    container: ubuntu:24.04
+    steps:
+      - name: Install the prerequisites the README lists
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3 python3-venv curl libgomp1 git
+          # Not a LocalDeploy prerequisite: the journey's browser driver (Playwright's Node) needs it.
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libatomic1
+
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: A browser for the journey (its own environment, not LocalDeploy's)
+        run: |
+          python3 -m venv /opt/journey
+          /opt/journey/bin/pip install -q "playwright==$PLAYWRIGHT_VERSION"
+          /opt/journey/bin/python -m playwright install --with-deps chromium > /dev/null
+
+      # One step: a server started with & does not outlive its step in a container job.
+      - name: run.sh, then the journey
+        run: |
+          started=$(date +%s)
+          ./run.sh --no-browser > start.log 2>&1 &
+          for i in $(seq 1 300); do curl -fsS http://127.0.0.1:8000/health >/dev/null 2>&1 && break; sleep 1; done
+          echo "Install to a running UI: $(( $(date +%s) - started )) s"
+          /opt/journey/bin/python scripts/journey.py --out journey-report --video
+
+      - name: Gateway log
+        if: always()
+        run: cat start.log || true
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: journey-linux-launcher
+          path: journey-report
+          retention-days: 14
+
+  windows-launcher:
+    name: run.bat on Windows
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: A browser for the journey (its own environment, not LocalDeploy's)
+        shell: pwsh
+        run: |
+          python -m venv "$env:RUNNER_TEMP\journey"
+          & "$env:RUNNER_TEMP\journey\Scripts\pip.exe" install -q "playwright==$env:PLAYWRIGHT_VERSION"
+          & "$env:RUNNER_TEMP\journey\Scripts\python.exe" -m playwright install chromium
+
+      - name: run.bat
+        shell: cmd
+        run: |
+          echo %TIME%
+          call run.bat -NoBrowser
+          echo %TIME%
+
+      - name: The journey
+        shell: pwsh
+        run: '& "$env:RUNNER_TEMP\journey\Scripts\python.exe" scripts\journey.py --out journey-report --video'
+
+      - name: Gateway log
+        if: always()
+        shell: pwsh
+        run: Get-ChildItem logs -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object { "== $($_.Name)"; Get-Content $_.FullName -Tail 80 }
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: journey-windows-launcher
+          path: journey-report
+          retention-days: 14
+
+  macos-launcher:
+    name: run.command on macOS (Metal)
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: A browser for the journey (its own environment, not LocalDeploy's)
+        run: |
+          python -m venv "$RUNNER_TEMP/journey"
+          "$RUNNER_TEMP/journey/bin/pip" install -q "playwright==$PLAYWRIGHT_VERSION"
+          "$RUNNER_TEMP/journey/bin/python" -m playwright install chromium > /dev/null
+
+      - name: run.command, then the journey
+        run: |
+          started=$(date +%s)
+          ./run.command --no-browser > start.log 2>&1 &
+          for i in $(seq 1 300); do curl -fsS http://127.0.0.1:8000/health >/dev/null 2>&1 && break; sleep 1; done
+          echo "Install to a running UI: $(( $(date +%s) - started )) s"
+          # A 7 GB runner with a browser open has about 1.2 GB beyond LocalDeploy's RAM reserve (a quarter of RAM), just
+          # short of a 135M model at its full context. Lower the reserve the way a user of a small Mac would.
+          python3 -c "import json; p='config.json'; c=json.load(open(p, encoding='utf-8-sig')); c.setdefault('hub', {}).setdefault('budget', {})['ram_reserve_mb'] = 768; json.dump(c, open(p, 'w'), indent=2)"
+          "$RUNNER_TEMP/journey/bin/python" scripts/journey.py --out journey-report --video
+
+      - name: Gateway log
+        if: always()
+        run: cat start.log || true
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: journey-macos-launcher
+          path: journey-report
+          retention-days: 14
+
+  docker:
+    name: run.sh docker (Ollama inside the container)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: A browser for the journey
+        run: |
+          python -m venv "$RUNNER_TEMP/journey"
+          "$RUNNER_TEMP/journey/bin/pip" install -q "playwright==$PLAYWRIGHT_VERSION"
+          "$RUNNER_TEMP/journey/bin/python" -m playwright install --with-deps chromium > /dev/null
+
+      - name: run.sh docker
+        run: |
+          started=$(date +%s)
+          ./run.sh docker --no-browser
+          echo "Build and start to a running UI: $(( $(date +%s) - started )) s"
+
+      - name: The journey
+        run: '"$RUNNER_TEMP/journey/bin/python" scripts/journey.py --engine ollama --out journey-report --video'
+
+      - name: Container log
+        if: always()
+        run: docker compose logs --tail 150 || true
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: journey-docker
+          path: journey-report
+          retention-days: 14
+
+  pip:
+    name: pip install of the wheel
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Build the wheel
+        run: |
+          python -m pip install -q build
+          python -m build --wheel --outdir dist > /dev/null
+
+      - name: A browser for the journey
+        run: |
+          python -m venv "$RUNNER_TEMP/journey"
+          "$RUNNER_TEMP/journey/bin/pip" install -q "playwright==$PLAYWRIGHT_VERSION"
+          "$RUNNER_TEMP/journey/bin/python" -m playwright install --with-deps chromium > /dev/null
+
+      # From an empty folder, as someone who never cloned the repository would.
+      - name: pip install, localdeploy, then the journey
+        run: |
+          repo=$PWD
+          mkdir -p "$RUNNER_TEMP/user" && cd "$RUNNER_TEMP/user"
+          python -m venv venv
+          venv/bin/pip install -q "$repo"/dist/*.whl
+          venv/bin/localdeploy --no-browser > "$repo/start.log" 2>&1 &
+          for i in $(seq 1 120); do curl -fsS http://127.0.0.1:8000/health >/dev/null 2>&1 && break; sleep 1; done
+          "$RUNNER_TEMP/journey/bin/python" "$repo/scripts/journey.py" --out "$repo/journey-report" --video
+
+      - name: Gateway log
+        if: always()
+        run: cat start.log || true
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: journey-pip
+          path: journey-report
+          retention-days: 14

@@ -1,6 +1,6 @@
 # Models
 
-This page records one LocalDeploy benchmark run and explains the reference profiles in `config.example.json`. It is not a universal ranking. Model tags, runtime behavior, and quantizations change, and results vary by hardware and prompt set. Run the same suite on your own machine before choosing a default.
+This page records historical LocalDeploy benchmark runs and explains the reference profiles in `config.example.json`. The results depend on hardware and prompts. Model tags, runtime behavior, and quantizations change. Run the same suite on your own machine before choosing a default. For current setup, see the [UI guide](UI.md) and [installation guide](INSTALL.md).
 
 ## Local benchmark from July 2026
 

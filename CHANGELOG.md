@@ -2,7 +2,55 @@
 
 All notable changes to this project should be documented here.
 
-## Unreleased
+## 0.8.0
+
+### A new user's first session, tested end to end (roadmap W8)
+
+- **`scripts/journey.py`** opens the UI in Chromium against a fresh install and does what a new user does, with
+  nothing stubbed: install llama.cpp, browse recommendations, search, check a model's fit, Get & run, chat, watch it
+  on Home, stop it, delete the deployment and the file. The **New-user journey** workflow runs it after `run.sh`
+  (ubuntu:24.04), `run.bat` (Windows), `run.command` (macOS), `run.sh docker` and `pip install` of the wheel, and
+  uploads each step's screenshot and a video. On an RTX 5090 the whole journey takes about two minutes.
+- **Fixed, found by it:** a fresh install failed every request (FastAPI 0.165's OpenTelemetry with
+  opentelemetry-api 1.46; the instrumentation is now off); `pip install` shipped no curated model list, so
+  recommendations were a 500; opening a search result showed an empty dialog; Get & run of a GGUF failed when only
+  Ollama was installed (it now installs llama.cpp); Hugging Face listings offered speculative-decoding heads
+  (`mtp-*.gguf`) and four rows named Q4_0; every fit badge on a machine without a GPU said "tight"; the Library kept
+  a stopped model marked "loaded" and refused to delete it; when port 8000 was taken by another LocalDeploy (or
+  anything answering `/health`), `run.bat` said "LocalDeploy is ready" and sent the user to that server, and
+  `-Restart` could stop it. The launchers now ask `scripts/port_owner.py` who holds the port, say so, and never stop
+  a server that is not their own.
+- **Smoother first run:** no setup errors before the first model; the engine is named by its release (b13000);
+  recommendations answer from the last library scan (0.3 s instead of 7 s) while a new one runs behind; searches show
+  twelve results with a count per source; Home lists models by their names (local/chat), records chats through a
+  name in the monitor, and waits for three samples before drawing a chart; side by side waits for memory instead of
+  failing; Clients shows config paths from `~`; memory refusals give exact figures and say what to change.
+
+### Launch media (roadmap W3)
+
+- The README leads with what LocalDeploy does, three ways to install, and an animation recorded on an RTX 5090 with
+  real models (`docs/assets/hero.webp`, replacing the old UI's `demo.gif`), linked to a 1-minute tour.
+- `scripts/journey.py --story demo --record` films the demo for the videos: a visible pointer, typing at reading
+  pace, every painted frame and a timeline of the scenes.
+
+### A new web UI (roadmap W2)
+
+- **React UI** at `/ui/` (source in `ui/`: Vite, TypeScript, Tailwind, Radix, assistant-ui, TanStack Query, Recharts),
+  replacing the HTML/JavaScript UI. Its build is committed in `localdeploy/web/`, so running LocalDeploy still needs
+  no Node, and each page loads only when it is opened.
+- **Pages:** Home (what is running, memory, setup check, live monitor, "Pick the best model for me", and a first-run
+  walk-through), Discover (recommendations per use case and a search across every catalog, with a per-quant fit
+  check and Get & run), Library, Run (deployments, names, groups, the setup wizard, manifests), Chat (streaming,
+  reasoning, images, tool calls, tok/s, two models side by side), Benchmark (graded suites with a leaderboard and
+  history, quick check, compare, quality against the original weights), Clients and Settings. Light and dark
+  themes; every control is reachable by keyboard.
+- **ModelScope** is a Discover source (pulled through Ollama); importing a GGUF from a URL and choosing CPU or GPU
+  placement moved to the Library and Run pages. Open WebUI is no longer offered as a client.
+- **Tests:** `tests/test_ui_playwright.py` drives every page in Chromium against the real gateway, with model and
+  catalog answers as fixed data, and fails on any console error; it also regenerates `docs/screenshots/`. CI
+  builds the UI and fails when the committed build does not match `ui/`.
+- Removed: the old UI's modules and its unit tests, and `scripts/capture_screenshots.py` and
+  `scripts/capture_demo_gif.py`, which drove the old tabs.
 
 ### One scheduler, one CLI, one UI (the model hub merged with 0.7.0)
 
@@ -33,10 +81,6 @@ All notable changes to this project should be documented here.
 - **llama.cpp install** lists the devices the build sees and warns when a CUDA, Vulkan or Metal build finds none, instead of running on the CPU without saying so.
 - **Docs:** the generated curated list is `docs/RECOMMENDED_MODELS.md`; `docs/MODELS.md` keeps the benchmark runs.
   The doc generator and checker see routes in included routers again (FastAPI 0.165 no longer copies them).
-
-### Fixed
-
-- **Kilo Code long runs:** LocalDeploy wrote `compaction.keep` and `compaction.buffer`, which Kilo never reads. Kilo then reserved 20K tokens on top of the output and kept up to 15K tokens of recent tool output after each compaction, so long runs hit "Compaction exhausted" (Kilo stops at the fourth compaction in one prompt). It now writes `reserved: 4096` and `preserve_recent_tokens: 6000`, defaults `tool_output` to 500 lines / 20 KB, and removes the stale keys.
 
 ### Discover, Get & run, and release quality
 

@@ -19,6 +19,17 @@ from localdeploy.hub.engines import llamacpp, ollama
 PROJECT = Path(__file__).resolve().parent.parent
 
 
+def test_claude_launcher_is_written_to_user_data(monkeypatch, tmp_path):
+    from localdeploy.hub import clients
+
+    monkeypatch.setattr(clients, "model_entries", lambda: {"local/coder": {}})
+    result = clients.configure("claude-code")
+    launcher = Path(result["path"])
+    assert launcher == tmp_path / "ld-data" / "claude-local.ps1"
+    assert launcher.is_file()
+    assert not (paths.APP_DIR / "scripts" / "claude-local.ps1").exists()
+
+
 # --- a tiny GGUF writer ------------------------------------------------------------------------------
 
 def _s(text: str) -> bytes:
@@ -76,6 +87,8 @@ def test_gguf_split_parts_and_quant_names(tmp_path):
         "x-00001-of-00003.gguf", "x-00002-of-00003.gguf", "x-00003-of-00003.gguf"]
     assert gguf.quant_from_name("Qwen3-8B-UD-Q5_K_XL.gguf") == "UD-Q5_K_XL"
     assert gguf.quant_from_name("model-IQ3_S-00001-of-00002.gguf") == "IQ3_S"
+    assert gguf.quant_from_name("SmolLM2-135M-Instruct-Q4_0_4_4.gguf") == "Q4_0_4_4"  # ARM repacks are their own files
+    assert gguf.quant_from_name("SmolLM2-135M-Instruct-Q4_0.gguf") == "Q4_0"
     with pytest.raises(gguf.GGUFError):
         (tmp_path / "bad.gguf").write_bytes(b"nope")
         gguf.read_file(tmp_path / "bad.gguf")
@@ -380,6 +393,16 @@ def test_library_delete_rules(tmp_path, monkeypatch, hub_config):
 
 
 # --- doctor and clients ------------------------------------------------------------------------------------
+
+def test_doctor_says_nothing_about_a_default_before_there_is_a_model(monkeypatch):
+    # A fresh install has no default profile and nothing to make one of; the welcome card handles that.
+    monkeypatch.setattr(doctor, "_effective_default", lambda: None)
+    monkeypatch.setattr(doctor, "_best_default", lambda: None)
+    assert doctor.check_default_profile() == []
+    monkeypatch.setattr(doctor, "_best_default", lambda: "gemma_safe")
+    [issue] = doctor.check_default_profile()
+    assert issue["severity"] == "warning" and "None" not in issue["title"] and issue["fix"]["label"] == "Use gemma_safe"
+
 
 def test_doctor_finds_and_fixes_default_profile_and_port_clash(hub_config, monkeypatch):
     cfg_path = Path(api_server.get_config_path())
@@ -761,4 +784,76 @@ def test_a_config_saved_with_a_byte_order_mark_still_loads(tmp_path, monkeypatch
     assert api_server.load_config()["version"] == 1
     assert config.load_full()["profiles"] == {}
     start = (PROJECT / "scripts" / "start.ps1").read_text(encoding="utf-8")
-    assert 'Set-Content -LiteralPath ".\config.json"' not in start and "UTF8Encoding $false" in start
+    assert r'Set-Content -LiteralPath ".\config.json"' not in start and "UTF8Encoding $false" in start
+
+
+def test_modelscope_cards_pull_through_ollama_and_skip_later_parts(monkeypatch):
+    from localdeploy.control import registry
+    from localdeploy.hub.catalog import modelscope
+
+    rows = [{"name": "unsloth/Big-GGUF", "description": "", "capabilities": ["tools"], "variants": [
+        {"pull_name": "modelscope.cn/unsloth/Big-GGUF:Big-Q4_K_M-00001-of-00002.gguf", "quant": "Q4_K_M", "params_b": 30.5, "download_bytes": 9},
+        {"pull_name": "modelscope.cn/unsloth/Big-GGUF:Big-Q4_K_M-00002-of-00002.gguf", "quant": "Q4_K_M", "params_b": 30.5, "download_bytes": 9},
+        {"pull_name": "modelscope.cn/unsloth/Big-GGUF:Big-Q8_0.gguf", "quant": "Q8_0", "params_b": 30.5, "download_bytes": 9}]}]
+    monkeypatch.setattr(registry, "_modelscope_rows", lambda query, limit: (rows, None))
+    card = modelscope.search("big")[0]
+    assert card["source"] == "modelscope" and card["engines"] == ["ollama"]
+    assert [v["ref"].rsplit(":", 1)[1] for v in card["variants"]] == ["Big-Q4_K_M-00001-of-00002.gguf", "Big-Q8_0.gguf"]
+
+
+def test_discover_detail_answers_with_the_card_under_model(monkeypatch):
+    # The web UI reads data.model (Discover's model dialog); tests/test_ui_playwright.py fakes this same shape.
+    from localdeploy.control import hub as hub_routes
+
+    monkeypatch.setattr(hub_routes.catalog, "detail", lambda source, key: {"name": key, "source": source, "variants": []})
+    data = TestClient(api_server.app).get("/hub/discover/huggingface/bartowski/Tiny-GGUF").json()
+    assert data == {"success": True, "model": {"name": "bartowski/Tiny-GGUF", "source": "huggingface", "variants": []}}
+
+
+def test_paths_are_shown_from_home_without_the_user_name():
+    import os
+
+    from localdeploy.hub import paths
+
+    home = Path.home()
+    assert paths.shown(home / ".config" / "kilo.jsonc") == os.path.join("~", ".config", "kilo.jsonc")
+    assert paths.shown(home) == "~"
+    sibling = str(home) + "x" + os.sep + "file"  # a folder next to home is not home
+    assert paths.shown(sibling) == sibling
+
+
+def test_requests_through_a_name_reach_the_monitor_log():
+    from localdeploy.control import monitor
+    from localdeploy.hub import proxy
+
+    tail = b'data: {"choices":[],"usage":{"completion_tokens":42},"timings":{"predicted_n":42,"predicted_per_second":312.5}}\n\ndata: [DONE]\n\n'
+    proxy._record({"engine": "llamacpp", "model": "tiny.gguf", "context": 4096}, "local/chat", "chat", True, 0.4, tail)
+    last = monitor._request_history[-1]
+    assert (last["profile"], last["backend"], last["output_tokens"], last["tokens_per_second"], last["success"]) == ("local/chat", "llamacpp", 42, 312.5, True)
+
+
+def test_library_answers_from_a_stale_scan_and_rescans_behind_it(monkeypatch):
+    import threading
+    import time
+
+    from localdeploy.hub import library
+
+    scans, done = [], threading.Event()
+
+    def scan():
+        scans.append(1)
+        library._CACHE.update({"at": time.time(), "items": [{"id": "new"}]})
+        done.set()
+        return library._CACHE["items"]
+
+    monkeypatch.setattr(library, "_scan", scan)
+    marked = []
+    monkeypatch.setattr(library, "_attach_usage", lambda items: marked.append(len(items)))  # loaded and used-by: always fresh
+    monkeypatch.setitem(library._CACHE, "items", [{"id": "old"}])
+    monkeypatch.setitem(library._CACHE, "at", time.time() - library.CACHE_SECONDS - 5)
+    assert library.items() == [{"id": "old"}]  # answered at once
+    assert done.wait(5) and scans == [1]  # and rescanned in the background
+    assert library.items() == [{"id": "new"}]
+    monkeypatch.setitem(library._CACHE, "items", None)  # an explicit invalidation scans before answering
+    assert library.items() == [{"id": "new"}] and scans == [1, 1]
+    assert marked == [1, 1]  # each cached answer re-marked what is loaded and what uses it

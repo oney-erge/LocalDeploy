@@ -22,11 +22,13 @@ def _markdown_files() -> list[Path]:
 
 def _tracked_text_files() -> list[Path]:
     names = subprocess.check_output(["git", "ls-files"], cwd=ROOT, text=True).splitlines()
-    binary_suffixes = {".gif", ".icns", ".ico", ".png"}
+    binary_suffixes = {".gif", ".icns", ".ico", ".png", ".webp", ".mp4"}
+    # The web UI's build is generated, minified third-party code (its source in ui/ is checked).
+    generated = ("localdeploy/web/assets/",)
     return [
         ROOT / name
         for name in names
-        if Path(name).suffix.lower() not in binary_suffixes and (ROOT / name).is_file()
+        if Path(name).suffix.lower() not in binary_suffixes and not name.startswith(generated) and (ROOT / name).is_file()
     ]
 
 

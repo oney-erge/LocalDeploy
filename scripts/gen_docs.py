@@ -22,7 +22,7 @@ os.environ.setdefault("CONFIG_PATH", str(ROOT / "config.example.json"))
 GROUPS: List[Tuple[str, str, str]] = [
     ("/v1/", "OpenAI and Anthropic compatible", "Point clients here. Names (`local/coder`) and profile names both work as `model`."),
     ("/api/", "Ollama compatible", "For apps that only speak Ollama: use `http://127.0.0.1:8000` as the Ollama host."),
-    ("/hub/", "Hub: models, names, groups, library, discover", "Everything the Models, Library, Clients and Settings tabs use."),
+    ("/hub/", "Hub: models, names, groups, library, discover", "Everything the web UI's pages use."),
     ("/strata/", "Strata", "Strata catalog, downloads, deploys and speed tests (see [STRATA.md](STRATA.md))."),
     ("/system/", "System", "Hardware, fit checks, status, Ollama install."),
     ("/models/", "Model lifecycle (profiles)", "Pull, serve, stop, switch and free memory for profiles."),

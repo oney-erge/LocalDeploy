@@ -2,6 +2,7 @@ include LICENSE README.md CHANGELOG.md SECURITY.md
 include config.example.json .env.example
 include requirements.txt requirements-decision.txt
 recursive-include localdeploy/web *
+include localdeploy/hub/catalog/*.json localdeploy/strata/*.json
 prune docs
 prune tests
 prune scripts

@@ -29,7 +29,7 @@ import platform
 from typing import Any, Dict, List, Optional
 
 import yaml
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
 from . import _ollama, calibration
@@ -357,7 +357,7 @@ def manifest_recreate(req: ManifestRecreateRequest):
 
 # --- integration snippets ------------------------------------------------------
 
-_INTEGRATIONS = ["open-webui", "anythingllm", "continue", "cline", "curl", "python", "javascript", "docker-compose"]
+_INTEGRATIONS = ["anythingllm", "continue", "cline", "curl", "python", "javascript", "docker-compose"]
 
 
 def _api_base(request_host: Optional[str] = None) -> str:
@@ -369,11 +369,6 @@ def _api_base(request_host: Optional[str] = None) -> str:
 def _integration_snippet(kind: str, base_url: str, model_id: str, context: int, has_token: bool) -> Dict[str, str]:
     v1 = f"{base_url}/v1"
     api_key_line = "YOUR_API_TOKEN" if has_token else "not-needed"
-    if kind == "open-webui":
-        return {
-            "label": "Open WebUI",
-            "snippet": f"Settings -> Connections -> OpenAI API\nBase URL: {v1}\nAPI key: {api_key_line}\nModel: {model_id}",
-        }
     if kind == "anythingllm":
         return {
             "label": "AnythingLLM",
@@ -383,9 +378,9 @@ def _integration_snippet(kind: str, base_url: str, model_id: str, context: int, 
         return {
             "label": "Continue (VS Code)",
             "snippet": (
-                'Add to ~/.continue/config.json models:\n'
-                '{\n  "title": "' + model_id + '",\n  "provider": "openai",\n  "model": "' + model_id + '",\n'
-                '  "apiBase": "' + v1 + '",\n  "apiKey": "' + api_key_line + '"\n}'
+                'Add to ~/.continue/config.yaml under models:\n'
+                '- name: "' + model_id + '"\n  provider: openai\n  model: "' + model_id + '"\n'
+                '  apiBase: "' + v1 + '"\n  apiKey: "' + api_key_line + '"\n  roles: [chat, edit, apply]'
             ),
         }
     if kind == "cline":
@@ -427,20 +422,23 @@ def _integration_snippet(kind: str, base_url: str, model_id: str, context: int, 
         return {
             "label": "Docker Compose (external service)",
             "snippet": (
+                "# A container cannot reach the host's loopback address directly.\n"
+                "# Configure an accessible gateway address for your Docker network.\n"
                 "services:\n  my-app:\n    environment:\n"
-                f'      - OPENAI_BASE_URL={v1}\n      - OPENAI_API_KEY={api_key_line}\n'
+                f'      - OPENAI_BASE_URL=http://YOUR_GATEWAY_HOST:PORT/v1\n      - OPENAI_API_KEY={api_key_line}\n'
                 f'      - OPENAI_MODEL={model_id}\n'
-                "    extra_hosts:\n      - \"host.docker.internal:host-gateway\"  # if my-app itself runs in Docker"
+                "    # Configure network access to the gateway for this service."
             ),
         }
     return {"label": kind, "snippet": ""}
 
 
 @router.get("/system/integration-snippets")
-def integration_snippets(model: str, context: int = 8192) -> Dict[str, Any]:
-    from ..utils import api_token
+def integration_snippets(request: Request, model: str, context: int = 8192) -> Dict[str, Any]:
+    from ..utils import api_token, is_loopback_url
 
-    base_url = _api_base()
+    requested_base = str(request.base_url).rstrip("/")
+    base_url = requested_base if is_loopback_url(requested_base) else _api_base()
     has_token = bool(api_token())
     cards = [_integration_snippet(kind, base_url, model, context, has_token) for kind in _INTEGRATIONS]
     return {

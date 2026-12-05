@@ -7,14 +7,17 @@ GitHub releases publish the Python package to PyPI and the container image to GH
 1. Update `localdeploy/__init__.py::__version__` and add the matching section to `CHANGELOG.md`.
 2. Run the local checks from a clean checkout.
 3. Merge the release change to `main` and wait for CI.
-4. Create a GitHub release whose tag is exactly `v<package-version>`, for example `v0.6.0`.
+4. Create a GitHub release whose tag is exactly `v<package-version>`, for example `v0.8.0`.
 
 Local checks:
 
 ```powershell
 python -m ruff check .
 pytest -q
-node --test tests/js/frontend-modules.test.mjs
+cd ui
+npm ci
+npm run build
+cd ..
 python scripts\egress_selftest.py
 python -m build
 python -m twine check dist/*
@@ -26,12 +29,12 @@ After the workflow completes, verify the package from a clean environment outsid
 
 ```powershell
 python -m venv release-check
-.\release-check\Scripts\python.exe -m pip install localdeploy==0.6.0
+.\release-check\Scripts\python.exe -m pip install localdeploy==0.8.0
 .\release-check\Scripts\localdeploy.exe --version
 ```
 
-Use the released version in place of `0.6.0`. Verify the container separately:
+Use the released version in place of `0.8.0`. Verify the container separately:
 
 ```bash
-docker pull ghcr.io/oney-erge/localdeploy:0.6.0
+docker pull ghcr.io/oney-erge/localdeploy:0.8.0
 ```

@@ -10,7 +10,7 @@ Apps reach every model through one address and stable names. The gateway at `htt
 
 Ask for a **name** such as `local/coder`, `local/fast`, `local/vision`, `local/embed` or `local/rerank` (see [HUB.md](HUB.md)). The model behind a name can change without touching any app, and a name loads its model on the first request. Profile names from `config.json` keep working too.
 
-The **Clients** tab, or `POST /hub/clients/{id}/configure`, writes the settings below for you. It merges a `localdeploy` provider into each app's config and keeps the app's other providers. A backup is saved first, and nothing is written when nothing changed.
+The **Clients** page, or `POST /hub/clients/{id}/configure`, writes the settings below for you. It merges a `localdeploy` provider into each app's config and keeps the app's other providers. A backup is saved first, and nothing is written when nothing changed.
 
 ## Kilo Code
 
@@ -35,7 +35,7 @@ After registering, reload the VS Code window. A workspace with its own `opencode
 
 ## OpenCode
 
-LocalDeploy writes the same provider to `~/.config/opencode/opencode.jsonc`. This repository's own [opencode.json](../opencode.json) uses only the standard names (`local/coder`, `local/fast`, ...) and defaults to `localdeploy/local/coder`, so a checkout works on any machine whose names are set up.
+LocalDeploy writes the provider to `~/.config/opencode/opencode.jsonc`. The optional project configuration is created in the checkout when requested and uses the standard names available on that machine.
 
 ## Continue
 
@@ -45,14 +45,14 @@ Checked with Continue 2.0.0 for VS Code and its CLI 1.5.47 (`cn -p ... --config 
 
 ## Claude Code
 
-Claude Code's global settings are not changed. Instead, `scripts/claude-local.ps1` starts one Claude Code session against the gateway, with:
+Claude Code's global settings are not changed. Clients writes a launcher in the LocalDeploy data directory and displays its path. It starts a Claude Code session against the gateway, with:
 
 - `ANTHROPIC_BASE_URL` set to the gateway;
 - its model aliases (opus, sonnet, haiku) mapped to local names;
 - `CLAUDE_CODE_MAX_CONTEXT_TOKENS` set to the model's real context window.
 
 ```powershell
-.\scripts\claude-local.ps1 -p "Reply with OK"   # every argument goes to Claude Code
+& "<launcher path shown in Clients>" -p "Reply with OK"
 ```
 
 `LOCALDEPLOY_CLAUDE_MODEL` and `LOCALDEPLOY_CLAUDE_SMALL_MODEL` choose other names. When the main model runs alone (Strata), the helper model is the same name.

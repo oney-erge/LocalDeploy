@@ -21,7 +21,10 @@ Those tests skip when Playwright or Chromium is unavailable.
 ```powershell
 python -m ruff check .
 pytest -q
-node --test tests/js/frontend-modules.test.mjs
+cd ui
+npm ci
+npm run build
+cd ..
 python scripts\egress_selftest.py
 ```
 
@@ -54,9 +57,7 @@ Run one file with `pytest tests/test_guardrails.py -v`.
 
 ### Web UI
 
-- `test_web_assets.py` checks the seven ES modules, import graph, cache token, static routes, and package data.
-- `test_web_js_units.py` runs dependency-free Node tests for model and benchmark transforms and view builders.
-- `test_ui_playwright.py` drives the real page in headless Chromium with mocked routes. It covers setup, pull, deploy, chat, attachments, benchmark queues, cancellation, import and export, comparison, and cross-module updates.
+- `test_ui_playwright.py` drives the bundled React UI against a local gateway with selected operations mocked.
 - The other `test_web_*.py` files cover control routes, registry behavior, benchmark endpoints, reports, and DOM contracts.
 
 ### Packaging and maintenance

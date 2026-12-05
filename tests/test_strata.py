@@ -527,29 +527,6 @@ def test_deploy_reports_a_launch_that_exits_without_a_server(tmp_path, monkeypat
 
 # ---------------------------------------------------------------------- UI ---
 
-def test_strata_ui_assets_parse_and_ids_exist():
-    """localdeploy/web/js/strata.js must parse and every element id it uses must exist in the page."""
-    import re
-    import shutil
-    import subprocess
-
-    web = Path(__file__).resolve().parent.parent / "localdeploy" / "web"
-    js = (web / "js" / "strata.js").read_text(encoding="utf-8")
-    html = (web / "index.html").read_text(encoding="utf-8")
-    used = set(re.findall(r'\$\("#([A-Za-z0-9_-]+)"\)', js))
-    assert used, "strata.js should reference page elements"
-    missing = sorted(i for i in used if f'id="{i}"' not in html)
-    assert not missing, f"ids used by strata.js but missing from index.html: {missing}"
-    assert 'href="strata.css?v=' in html and 'from "./strata.js?v=' in (web / "js" / "app.js").read_text(encoding="utf-8")
-    if shutil.which("node"):
-        done = subprocess.run(["node", "--input-type=module", "--check"], input=js, capture_output=True, text=True)
-        assert done.returncode == 0, done.stderr
-
-
-def test_ui_served_with_strata_assets():
-    assert client.get("/ui/js/strata.js").status_code == 200 and client.get("/ui/strata.css").status_code == 200
-
-
 def test_speed_below_target_recommends_the_fallback(tmp_path):
     with FakeStrata() as fake:
         prof = iq3s_profile(fake.base_url)

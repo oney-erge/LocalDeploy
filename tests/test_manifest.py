@@ -223,7 +223,7 @@ def test_integration_snippets_returns_all_cards():
     body = client.get("/system/integration-snippets", params={"model": MODEL_ID, "context": 8192}).json()
     assert body["success"] is True
     labels = {c["label"] for c in body["cards"]}
-    assert {"Open WebUI", "curl", "Python (openai SDK)"} <= labels
+    assert {"curl", "Python (openai SDK)"} <= labels and "Open WebUI" not in labels
     curl_card = next(c for c in body["cards"] if c["label"] == "curl")
     assert MODEL_ID in curl_card["snippet"]
     assert "/v1/chat/completions" in curl_card["snippet"]
@@ -236,3 +236,12 @@ def test_integration_snippets_include_auth_header_when_token_set(monkeypatch):
     ).json()
     curl_card = next(c for c in body["cards"] if c["label"] == "curl")
     assert "X-API-Token" in curl_card["snippet"]
+
+
+def test_integration_snippets_use_loopback_host_port():
+    mapped = TestClient(app, base_url="http://127.0.0.1:8001")
+    body = mapped.get("/system/integration-snippets", params={"model": MODEL_ID}).json()
+    assert body["base_url"] == "http://127.0.0.1:8001"
+    cards = {card["label"]: card["snippet"] for card in body["cards"]}
+    assert "~/.continue/config.yaml" in cards["Continue (VS Code)"]
+    assert "YOUR_GATEWAY_HOST" in cards["Docker Compose (external service)"]

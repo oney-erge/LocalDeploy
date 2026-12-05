@@ -1,36 +1,49 @@
 # Screenshots
 
-These images come from the real UI. The capture scripts seed deterministic local data so recommendations, chat, comparison, and monitoring views are populated without exposing private prompts or machine details. They do not replace the interface with a mockup.
+These images come from the browser tests (`tests/test_ui_playwright.py`) against a local gateway. Model and catalog answers use test data. Review hardware names, paths, and ports before sharing regenerated screenshots.
 
-## Setup and Deploy
+## Home
 
-![Setup and Deploy tab in dark mode](screenshots/setup-deploy.png)
+![Home: what is running, memory, setup check and the monitor](screenshots/home.png)
 
-![Setup and Deploy tab in light mode](screenshots/setup-deploy-light.png)
+## Discover
 
-## Model catalog
+![Discover: recommendations for this machine](screenshots/discover.png)
 
-![Model catalog](screenshots/model-catalog.png)
+## Library
+
+![Library: models on disk and adding a model file](screenshots/library.png)
+
+## Run
+
+![Run: deployments, names and groups](screenshots/run.png)
 
 ## Chat
 
-![Chat playground](screenshots/chat-playground.png)
+![Chat: a streamed answer with its reasoning](screenshots/chat.png)
 
-## Benchmark and Compare
+## Benchmark
 
-![Benchmark and Compare tab](screenshots/benchmark-compare.png)
+![Benchmark: a graded suite with its leaderboard](screenshots/benchmark.png)
+
+## Clients
+
+![Clients: addresses and one-click connections](screenshots/clients.png)
+
+## Settings (dark theme)
+
+![Settings in the dark theme](screenshots/settings-dark.png)
 
 ## Demo
 
-The README uses [docs/assets/demo.gif](assets/demo.gif), captured by the same tooling. It tours recommendations, deployment, chat, benchmark comparisons, and monitoring, then returns to the opening view. The GIF is encoded with an infinite loop.
+The README uses [a 12-second animation](assets/hero.webp) recorded with `scripts/journey.py --story demo --record` on an RTX 5090 with real models.
 
 ## Regenerate the files
 
 ```powershell
 python -m pip install -e . --group dev
 python -m playwright install chromium
-python scripts/capture_screenshots.py
-python scripts/capture_demo_gif.py
+$env:UPDATE_SCREENSHOTS = "1"; pytest tests/test_ui_playwright.py
 ```
 
-The commands overwrite the tracked images. Run them after a layout change and review the result before committing.
+The run overwrites the tracked images. Review them before committing.

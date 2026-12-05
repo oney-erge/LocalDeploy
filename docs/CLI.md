@@ -89,7 +89,7 @@ List configured profiles:
 python compare_models.py --all
 ```
 
-For the leaderboard, heatmap, report cards, and run comparison, use the Benchmark and Compare tab described in [UI.md](UI.md).
+For graded suites, quick checks, and comparisons, use the Benchmark page described in [UI.md](UI.md).
 
 ## Calling the API by hand
 

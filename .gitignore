@@ -2,6 +2,7 @@
 .setup/
 .env
 config.json
+opencode.json
 calibration.json
 
 # Python

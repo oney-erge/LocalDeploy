@@ -3,6 +3,10 @@
 | Read this | For |
 | --- | --- |
 | [../README.md](../README.md) | What LocalDeploy is and how to start it |
+| [INSTALL.md](INSTALL.md) | Installation and runtime commands |
+| [PACKAGING.md](PACKAGING.md) | Experimental desktop packages |
+| [RELEASING.md](RELEASING.md) | Release procedure |
+| [../SECURITY.md](../SECURITY.md) | Security and network behavior |
 | [HUB.md](HUB.md) | Finding models, running several at once, names, groups, the library, the recommender |
 | [CLIENTS.md](CLIENTS.md) | Connecting Kilo Code, OpenCode, Continue, Claude Code, Ollama-only apps and SDKs |
 | [STRATA.md](STRATA.md) | Very large mixture-of-experts models on one GPU with Strata |

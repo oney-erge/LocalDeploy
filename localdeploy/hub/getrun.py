@@ -78,6 +78,23 @@ def _strata_profile(entry: Dict[str, Any]) -> str:
     return name
 
 
+def _ensure_llamacpp(job: Any, dep_id: str) -> None:
+    """A GGUF deployment needs llama.cpp: install the official build here rather than fail a new user's first run."""
+    from ..utils import offline_mode
+    from .engines import get as get_engine
+
+    dep = config.deployments(include_disabled_profiles=True).get(dep_id) or {}
+    if dep.get("engine") != "llamacpp":
+        return
+    llama = get_engine("llamacpp")
+    if llama.detect().get("installed"):
+        return
+    if offline_mode():
+        raise RuntimeError("llama.cpp is not installed, and OFFLINE=true blocks downloading it. Install it from Settings when online.")
+    job.update(phase="engine", message="Installing llama.cpp, the official build for this machine")
+    llama.install(job)
+
+
 def get_and_run(job: Any, ref: str, engine: str, use_case: str = "chat", name: Optional[str] = None,
                 context: Optional[int] = None, take_use_case_name: bool = False, client_default: Optional[str] = None,
                 check: bool = True) -> Dict[str, Any]:
@@ -120,6 +137,7 @@ def get_and_run(job: Any, ref: str, engine: str, use_case: str = "chat", name: O
         config.set_name(use_case_name, dep_id)
         result["names"].append(use_case_name)
     library._CACHE["items"] = None  # noqa: SLF001
+    _ensure_llamacpp(job, dep_id)
     job.update(phase="start", message=f"Starting {dep_id}")
     if not scheduler.is_running(dep_id):
         scheduler.start(dep_id, job=job, reason="get and run")

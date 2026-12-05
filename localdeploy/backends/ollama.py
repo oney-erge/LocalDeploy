@@ -201,8 +201,9 @@ def call_ollama_detailed(prepared: Dict[str, Any]) -> Dict[str, Any]:
     # Thinking models (Qwen3, DeepSeek-R1) put reasoning into a separate `thinking`
     # field; `content` is empty until the model finishes. `think: false` disables
     # the reasoning pass entirely for cases where we only want the final answer.
-    if profile.get("think") is not None:
-        payload["think"] = bool(profile["think"])
+    think = prepared.get("think", profile.get("think"))
+    if think is not None:
+        payload["think"] = bool(think)
     try:
         response = requests.post(f"{base_url}/api/chat", json=payload, timeout=prepared["timeout_seconds"])
     except requests.Timeout as exc:
@@ -254,8 +255,9 @@ def stream_ollama_events(prepared: Dict[str, Any]) -> Iterator[Dict[str, Any]]:
     native_format = ollama_format(prepared.get("response_format"))
     if native_format is not None:
         payload["format"] = native_format
-    if profile.get("think") is not None:
-        payload["think"] = bool(profile["think"])
+    think = prepared.get("think", profile.get("think"))
+    if think is not None:
+        payload["think"] = bool(think)
     try:
         response = requests.post(
             f"{base_url}/api/chat",
@@ -287,12 +289,13 @@ def stream_ollama_events(prepared: Dict[str, Any]) -> Iterator[Dict[str, Any]]:
                 message = data.get("message") if isinstance(data.get("message"), dict) else {}
                 event = {
                     "content": str(message.get("content", data.get("response", ""))),
+                    "reasoning_content": message.get("thinking") or "",
                     "tool_calls": message.get("tool_calls") or [],
                     "done": bool(data.get("done")),
                     "done_reason": data.get("done_reason"),
                     "metrics": ollama_metrics(data) if data.get("done") else None,
                 }
-                if event["content"] or event["tool_calls"] or event["done"]:
+                if event["content"] or event["reasoning_content"] or event["tool_calls"] or event["done"]:
                     yield event
                 if data.get("done"):
                     break

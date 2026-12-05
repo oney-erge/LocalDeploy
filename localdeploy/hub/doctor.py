@@ -42,6 +42,14 @@ def _effective_default() -> Optional[str]:
 
 def check_default_profile() -> List[Issue]:
     name = _effective_default()
+    if not name:
+        # A fresh install has no default and nothing to make one of: the welcome card gets the first model.
+        best = _best_default()
+        if not best:
+            return []
+        return [{"id": "default-profile", "severity": "warning", "title": "No default profile is set",
+                 "detail": "Requests without a profile (and the UI's default) fail until one is set.",
+                 "fix": {"id": "default-profile", "label": f"Use {best}"}}]
     profiles = config.load_profiles()
     profile = profiles.get(str(name))
     if profile and profile.get("enabled") and _model_present(profile, _installed_ollama()):
@@ -75,8 +83,12 @@ def check_missing_models() -> List[Issue]:
 
 def check_opencode_project() -> List[Issue]:
     path = paths.APP_DIR / "opencode.json"
-    if not path.is_file():
-        return []
+    if not path.is_file() or not config.names():
+        return []  # before the first name exists there is nothing to point it at
+    from .clients import kilo_binary
+
+    if not (kilo_binary() or shutil.which("opencode")):
+        return []  # only Kilo and OpenCode read this file
     data = json.loads(path.read_text(encoding="utf-8"))
     model = str(data.get("model") or "")
     provider, _, name = model.partition("/")
@@ -164,7 +176,7 @@ def check_disk() -> List[Issue]:
         free = system.disk_free_gb(root)
         if free is not None and free < 25:
             out.append({"id": f"disk-{label}", "severity": "warning", "title": f"Only {free} GB free on the drive with {label}",
-                        "detail": "The Library tab lists unused and duplicate models you can delete."})
+                        "detail": "The Library page lists unused and duplicate models you can delete."})
     return out
 
 

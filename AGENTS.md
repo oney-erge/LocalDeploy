@@ -29,8 +29,10 @@ python scripts\egress_selftest.py
 
 The stable cross-platform launchers are `run.bat` and `run.ps1` on Windows,
 `run.command` on macOS, and `run.sh` on Linux. Keep `scripts/start.ps1` and
-`scripts/start.sh` as the lower-level lifecycle implementation. The frontend is
-native HTML/CSS/ES modules and has no npm build step.
+`scripts/start.sh` as the lower-level lifecycle implementation. The web UI is a
+React app in `ui/` (Vite, TypeScript, Tailwind, assistant-ui). Its build output
+in `localdeploy/web/` is committed, so running LocalDeploy needs no Node: after
+changing `ui/`, run `npm ci && npm run build` in `ui/` and commit both.
 
 Packaging and release workflows are documented in `docs/PACKAGING.md`; do not
 build installers, publish packages/images, or create releases unless explicitly
@@ -51,7 +53,8 @@ requested.
 - Preserve `OFFLINE=true`, redaction, and no-telemetry behavior. Make every new
   outbound request explicit and cover it in the egress self-test.
 - Do not commit `.env`, `config.json`, model data, benchmark state, local runtime
-  paths, build outputs, or credentials.
+  paths, build outputs (except the web UI's build in `localdeploy/web/`), or
+  credentials.
 
 ## Change Style
 
@@ -63,6 +66,30 @@ requested.
 - Treat packaging, installers, model deletion, process control, and network
   exposure as high-impact surfaces.
 
+## React UI
+
+- Reuse the semantic theme tokens in `ui/src/styles.css`, the UI components in
+  `ui/src/components/`, and Radix for dialogs and tabs. Keep one clear primary
+  action per task. Keep model identity, quant, context, and estimated or measured
+  memory and speed visible where users make decisions.
+- Give loading, empty, offline, unauthorized, and failed requests distinct
+  treatments. Offer a next action when the view is empty and a retry where a
+  failed operation can be repeated. Keep running jobs reachable through Activity.
+- Use TanStack Query for gateway data and `ui/src/lib/api.ts` for HTTP and SSE.
+  Keep expensive pages split by route. Add a UI dependency when it replaces
+  duplicated behavior or addresses a measured problem.
+- Use named native controls and Radix's keyboard interactions. Test keyboard
+  focus, long paths and model IDs, 320-pixel widths, light and dark themes, and
+  reduced motion. Aim for WCAG 2.2 AA and check important flows with Playwright.
+
+References: [React component and state design](https://react.dev/learn/thinking-in-react),
+[Vercel web interface guidelines](https://github.com/vercel-labs/web-interface-guidelines),
+[WCAG 2.2](https://www.w3.org/TR/WCAG22/), and
+[Playwright accessibility testing](https://playwright.dev/docs/accessibility-testing).
+For performance, use the client-side guidance in
+[Vercel React best practices](https://github.com/vercel-labs/agent-skills/blob/main/skills/react-best-practices/SKILL.md)
+as it applies to this Vite app.
+
 ## Verification
 
 - Documentation or guidance only: verify referenced paths and run
@@ -70,8 +97,8 @@ requested.
 - Python behavior: run the focused test, then `pytest -q`.
 - Python quality: run `python -m ruff check .`.
 - Network/offline behavior: run `python scripts\egress_selftest.py`.
-- Frontend changes: run the relevant pytest/Playwright coverage and JavaScript
-  syntax check.
+- Frontend changes: `npm run build` in `ui/` (it typechecks first), then
+  `pytest tests/test_ui_playwright.py`.
 - Packaging, Docker, and platform launcher changes: run only the affected smoke
   lane and report unavailable platforms explicitly.
 

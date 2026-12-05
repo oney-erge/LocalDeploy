@@ -487,6 +487,9 @@ def openai_request_to_local_payload(request_model: OpenAIChatCompletionRequest) 
         payload["model"] = model_override
     if images:
         payload["images_base64"] = images
+    template = (request_model.model_extra or {}).get("chat_template_kwargs")
+    if isinstance(template, dict) and isinstance(template.get("enable_thinking"), bool):
+        payload["think"] = template["enable_thinking"]
     return payload, bool(images)
 
 
@@ -683,6 +686,7 @@ def prepare_request(
         "images_base64": data.get("images_base64") or [],
         "response_format": response_format,
         "keep_alive": data.get("keep_alive"),
+        "think": request_data.get("think") if isinstance(request_data.get("think"), bool) else profile.get("think"),
         "messages": data.get("messages") or [],
         "tools": data.get("tools") or [],
         "tool_choice": data.get("tool_choice"),
@@ -1152,6 +1156,8 @@ def openai_stream_response(request_model: OpenAIChatCompletionRequest) -> Stream
                 else stream_openai_compatible(prepared)
             )
             for event in events:
+                if event.get("reasoning_content"):
+                    yield openai_sse_chunk(completion_id, model_name, {"reasoning_content": event["reasoning_content"]}, None)
                 if event.get("content"):
                     yield openai_sse_chunk(completion_id, model_name, {"content": event["content"]}, None)
                 if event.get("tool_calls"):
@@ -1169,8 +1175,8 @@ def openai_stream_response(request_model: OpenAIChatCompletionRequest) -> Stream
                     yield openai_sse_chunk(
                         completion_id, model_name, {"tool_calls": streamed_tool_calls}, None
                     )
-                if event.get("done_reason") == "tool_calls":
-                    finish_reason = "tool_calls"
+                if event.get("done_reason") in {"tool_calls", "length"}:
+                    finish_reason = event["done_reason"]
                 if isinstance(event.get("metrics"), dict):
                     metrics_seen.update(event["metrics"])
         except BackendCallError as exc:
@@ -1297,7 +1303,13 @@ def normalize_structured_content(content: str) -> str:
     return content
 
 
-app = FastAPI(title="LocalDeploy", version=localdeploy.__version__)
+# FastAPI 0.165 instruments every request with OpenTelemetry by default. LocalDeploy has no telemetry, and with
+# opentelemetry-api 1.46 that instrumentation raised a TypeError on every request of a fresh install.
+app = FastAPI(
+    title="LocalDeploy",
+    version=localdeploy.__version__,
+    telemetry={"tracing": False, "metrics": False, "logs": False, "operation_spans": False},
+)
 
 
 def _host_is_loopback(host: str) -> bool:
@@ -1597,7 +1609,7 @@ def rerank(request: Dict[str, Any]) -> Any:
     hub_target = _hub_target(request.get("model"))
     if not hub_target:
         return JSONResponse(status_code=404, content={"error": {
-            "message": "Rerank needs a hub name for a rerank model (for example local/rerank). Create one on the Deploy tab.",
+            "message": "Rerank needs a hub name for a rerank model (for example local/rerank). Create one on the Run page.",
             "type": "localdeploy_error", "code": "rerank_model_not_found"}})
     from localdeploy.hub.proxy import forward
 

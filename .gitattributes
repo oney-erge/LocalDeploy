@@ -11,3 +11,7 @@ requirements.txt text eol=lf
 *.yml text eol=lf
 *.yaml text eol=lf
 *.ps1 text eol=crlf
+
+# The web UI build (from ui/): generated, so diffs and language stats skip it
+localdeploy/web/assets/** -diff linguist-generated
+localdeploy/web/index.html linguist-generated

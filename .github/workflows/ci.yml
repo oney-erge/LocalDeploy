@@ -75,6 +75,35 @@ jobs:
         shell: pwsh
         run: ./scripts/smoke_test.ps1
 
+  ui:
+    name: Web UI (typecheck, build, committed bundle is current)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Install, typecheck and build
+        working-directory: ui
+        run: |
+          npm ci
+          npm run build
+
+      # The build is committed so running LocalDeploy needs no Node: it must match the source.
+      - name: The committed build matches ui/
+        run: |
+          git status --porcelain -- localdeploy/web
+          test -z "$(git status --porcelain -- localdeploy/web)" || { echo "localdeploy/web is out of date: run 'npm run build' in ui/ and commit it."; exit 1; }
+
   tests-linux:
     name: Pytest (Linux, Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
@@ -95,10 +124,6 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       # Parse every native ES module without executing browser code.
-      - name: Check web UI JavaScript parses
-        if: matrix.python-version == '3.12'
-        run: for file in localdeploy/web/js/*.js; do node --input-type=module --check < "$file"; done
-
       - name: Install dependencies
         run: python -m pip install --upgrade pip && python -m pip install -e . --group dev
 
@@ -155,10 +180,11 @@ jobs:
           from zipfile import ZipFile
 
           wheel = next(Path("dist").glob("*.whl"))
-          expected = {"app.js", "shared.js", "system.js", "models.js", "chat.js", "benchmark.js", "benchmark-views.js", "hub.js", "strata.js"}
           with ZipFile(wheel) as archive:
-              actual = {Path(name).name for name in archive.namelist() if "/web/js/" in name and name.endswith(".js")}
-          assert actual == expected, f"wheel web modules: expected {expected}, got {actual}"
+              names = archive.namelist()
+          assert any(n.endswith("localdeploy/web/index.html") for n in names), "the UI's index.html is not in the wheel"
+          assets = [n for n in names if "/web/assets/" in n]
+          assert any(n.endswith(".js") for n in assets) and any(n.endswith(".css") for n in assets), assets
           PY
 
       - name: Audit runtime dependencies
@@ -174,19 +200,25 @@ jobs:
       - name: Verify web assets ship in the wheel
         working-directory: ${{ runner.temp }}
         run: |
-          python -c "from localdeploy.utils import web_dir; p = web_dir(); expected = {'app.js', 'shared.js', 'system.js', 'models.js', 'chat.js', 'benchmark.js', 'benchmark-views.js', 'hub.js', 'strata.js'}; actual = {x.name for x in (p / 'js').glob('*.js')}; assert actual == expected, f'web modules missing: expected {expected}, got {actual}'; print('web assets at', p)"
+          python -c "from localdeploy.utils import web_dir; p = web_dir(); assert (p / 'index.html').is_file() and any((p / 'assets').glob('*.js')), 'the UI is missing from the installed package'; print('web assets at', p)"
           python - <<'PY'
           from fastapi.testclient import TestClient
           from api_server import app
 
           client = TestClient(app)
-          modules = ("app", "shared", "system", "models", "chat", "benchmark", "benchmark-views", "hub", "strata")
-          for module in modules:
-              response = client.get(f"/ui/js/{module}.js")
-              assert response.status_code == 200, (module, response.status_code)
-              assert response.headers["content-type"].startswith("text/javascript"), (module, response.headers["content-type"])
+          import re
+
+          page = client.get("/ui/")
+          assert page.status_code == 200
+          for asset in re.findall(r'(?:src|href)="\./(assets/[^"]+\.(?:js|css))"', page.text):
+              response = client.get(f"/ui/{asset}")
+              assert response.status_code == 200, asset
+              expected = "text/javascript" if asset.endswith(".js") else "text/css"
+              assert response.headers["content-type"].startswith(expected), (asset, response.headers["content-type"])
           PY
           python -c "from localdeploy.utils import app_home; from pathlib import Path; h = app_home(); assert h == Path.home() / '.localdeploy', f'installed app_home should default to ~/.localdeploy, got {h}'; print('app home:', h)"
+          # Data files the code reads at run time (a missing curated.json made Discover's recommendations a 500).
+          python -c "from localdeploy.hub.catalog import curated; from localdeploy.strata import catalog; assert curated.entries(), 'no curated models'; assert catalog._HERE.joinpath('catalog.json').is_file(); print(len(curated.entries()), 'curated models')"
 
   docker-build:
     name: Docker build + boot smoke test
