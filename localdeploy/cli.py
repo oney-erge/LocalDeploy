@@ -65,7 +65,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     parser = argparse.ArgumentParser(
         prog="localdeploy",
-        description="Pick, deploy & benchmark the best local AI model for your machine.",
+        description="Run AI models that fit your PC, in one click.",
         epilog="Terminal commands for a running LocalDeploy: " + ", ".join(sorted(COMMANDS))
         + " (localdeploy <command> --help).",
     )

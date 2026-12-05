@@ -482,7 +482,7 @@ if (-not $NoBrowser -and $CanPrompt) {
     # Opening the browser is a convenience, not part of a successful start. On a
     # machine with no default browser association this throws, and because
     # $ErrorActionPreference is "Stop" that would make start.ps1 exit non-zero -
-    # so start.bat would print "LocalDeploy did not start" even though it is
+    # so the launcher would report a failed start even though LocalDeploy is
     # running fine. Never let the browser step fail the launch.
     try {
         Start-Process $uiUrl -ErrorAction Stop
