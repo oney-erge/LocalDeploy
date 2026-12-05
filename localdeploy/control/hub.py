@@ -350,7 +350,8 @@ async def client_test(req: ClientRequest) -> Dict[str, Any]:
             data = json.loads(response.body)
         except (TypeError, ValueError):
             return {"success": False, "error": "The model request failed."}
-        return {"success": False, "error": (data.get("error") or {}).get("message", "The model request failed.")}
+        error = data.get("error") or "The model request failed."
+        return {"success": False, "error": str(error.get("message") or error) if isinstance(error, dict) else str(error)}
     decoder = codecs.getincrementaldecoder("utf-8")()
     buffer = ""
     parts = []
@@ -370,7 +371,8 @@ async def client_test(req: ClientRequest) -> Dict[str, Any]:
                     except ValueError:
                         return {"success": False, "error": "The model returned an invalid stream."}
                     if parsed.get("error"):
-                        return {"success": False, "error": str(parsed["error"].get("message") or parsed["error"])}
+                        error = parsed["error"]
+                        return {"success": False, "error": str(error.get("message") or error) if isinstance(error, dict) else str(error)}
                     for choice in parsed.get("choices") or []:
                         parts.append((choice.get("delta") or {}).get("content") or "")
     finally:

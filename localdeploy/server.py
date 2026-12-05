@@ -2065,7 +2065,10 @@ def _responses_hub(request: OpenAIResponseRequest, chat_request: OpenAIChatCompl
                                            "metrics": usage}, response_id=response_id)
 
     if not request.stream:
-        data = json.loads(upstream.body)
+        try:
+            data = json.loads(upstream.body)
+        except (TypeError, ValueError):
+            return JSONResponse(status_code=502, content={"error": {"message": "The model returned invalid JSON.", "type": "localdeploy_error"}})
         choices = data.get("choices") or []
         message = choices[0].get("message") or {} if choices else {}
         if not str(message.get("content") or "").strip() and not message.get("tool_calls"):
@@ -2098,7 +2101,8 @@ def _responses_hub(request: OpenAIResponseRequest, chat_request: OpenAIChatCompl
                         continue
                     parsed = json.loads(data)
                     if parsed.get("error"):
-                        raise RuntimeError(str(parsed["error"].get("message") or parsed["error"]))
+                        error = parsed["error"]
+                        raise RuntimeError(str(error.get("message") or error) if isinstance(error, dict) else str(error))
                     usage.update(parsed.get("usage") or {})
                     for choice in parsed.get("choices") or []:
                         delta = choice.get("delta") or {}
