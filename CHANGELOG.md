@@ -31,6 +31,19 @@ All notable changes to this project should be documented here.
   saving, see requests per target, and evaluate the decision model on a labeled file (accuracy, calibration, and how
   many messages each confidence threshold settles alone).
 
+### Speed-ups from inference research
+
+- **Speed-ups** on a llama.cpp or vLLM deployment lists techniques from inference research, each a switch, with its
+  evidence and its last measured effect here: speculative decoding (MTP, n-gram, a draft model of the same family
+  found in the library, and EAGLE-3 or DFlash drafts as experimental), KV cache quantization (q8_0, q4_0; FP8 and
+  TurboQuant as experimental where the build has them), prompt reuse, direct I/O loading, flash attention, parallel
+  slots; for vLLM prefix caching, FP8 KV, n-gram speculation, sleep mode and the Run:ai Model Streamer.
+- **Tune** tries every available technique that is off, and keeps a lossy one (it can change answers) only when the
+  quick quality check does not drop by more than 0.05. It also measures how fast an agent's second turn reads a long
+  shared prompt. vLLM deployments can be tuned too.
+- A sleeping vLLM model keeps its weights in RAM (level 1) only when RAM can hold them, and otherwise sleeps at level
+  2. An opt-in warm page cache reads recently used stopped models into the OS file cache while the gateway is idle.
+
 ## 0.8.1
 
 ### MCP for agents

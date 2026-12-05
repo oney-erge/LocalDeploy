@@ -52,6 +52,8 @@ Everything the web UI's pages use.
 | `POST` | `/hub/deployments/{dep_id}/estimate` |  |
 | `GET` | `/hub/deployments/{dep_id}/logs` | The last lines of a deployment's server log, with a plain-language reason when it failed. |
 | `POST` | `/hub/deployments/{dep_id}/measure` |  |
+| `GET` | `/hub/deployments/{dep_id}/speedups` |  |
+| `POST` | `/hub/deployments/{dep_id}/speedups` |  |
 | `POST` | `/hub/deployments/{dep_id}/start` |  |
 | `POST` | `/hub/deployments/{dep_id}/stop` |  |
 | `POST` | `/hub/deployments/{dep_id}/tune` |  |

@@ -66,7 +66,33 @@ The scheduler (`localdeploy/hub/scheduler.py`) admits each start against the VRA
 | Ollama | flash attention, q8_0 KV, up to 3 loaded models, 30 min keep-alive | (server-wide; applied from Settings) |
 | vLLM | prefix caching, FP8 KV, sleep mode | Qwen3-0.6B: cold start 49 s; asleep, VRAM fell from 7.8 to 3.6 GB; the next request woke it and answered in 0.4 s |
 
-**Tune** on a llama.cpp deployment restarts it with each optional change and measures load time, prompt speed and generation speed. It keeps a change only if the speed gain is at least 3%. For a group member, a faster setting that needs more VRAM is refused: f16 KV was 4.9% faster but needed 1.7 GB more.
+### Speed-ups
+
+**Speed-ups** on a llama.cpp or vLLM chat deployment (Run page) lists techniques from inference research, each with
+what it does, whether it is exact (same answers) or lossy, a link to its evidence, and its last measured effect on this
+machine. Each is a switch; a switch writes the deployment's settings and overrides what Tune chose.
+
+| Area | llama.cpp | vLLM |
+| --- | --- | --- |
+| Speculative decoding (exact) | MTP heads; n-gram self-speculation; a draft model of the same family (found in the library: same tokenizer, at most an eighth of the size); experimental: n-gram cache, EAGLE-3 and DFlash drafts | n-gram (prompt lookup) |
+| KV cache (lossy) | q8_0 (default), q4_0; experimental: FP8 (`f8_e4m3`), TurboQuant on builds that have it | FP8 (default) |
+| Prompt reuse (exact) | prompt cache reuse and save/restore across restarts | automatic prefix caching |
+| Loading and switching (exact) | direct I/O into GPU memory | sleep mode; experimental: Run:ai Model Streamer |
+| Other | flash attention; two parallel slots | |
+
+**Tune** restarts the deployment with each available technique that is off and measures load time, prompt speed,
+generation speed and, for prompt reuse, how fast an agent's second turn reads a long shared system prompt. It keeps a
+change only if its target improves by at least 3% without slowing generation. A **lossy** change must also keep the
+quick quality check (six graded questions) within 0.05 of the setting before it; otherwise it is not kept, whatever its
+speed. For a group member, a faster setting that needs more VRAM is refused: f16 KV was 4.9% faster but needed 1.7 GB
+more. Experimental techniques are tried only when asked (**Include experimental techniques**).
+
+Two switching speed-ups are machine-wide. A sleeping vLLM model uses **level 1** (weights moved to RAM, the fastest
+wake) when RAM can hold its weights with LocalDeploy's reserve left, and **level 2** (weights dropped, reloaded on
+wake) otherwise; `settings.sleep_level` forces one. **Warm page cache** (`"hub": {"speedups": {"warm_page_cache":
+true}}`, off by default) reads the two most recently used stopped llama.cpp models into the operating system's file
+cache after a minute without requests, at a limited rate and at most every six hours per file, so their next start
+reads from memory; the OS drops those pages first when RAM is needed.
 
 ## Library
 
@@ -168,7 +194,8 @@ streaming and tools passing through.
 | --- | --- |
 | Quick check (`localdeploy check`, `POST /hub/quickcheck/{id}`) | About a minute. Speed is streamed on every engine: a warm-up, then generation speed and prompt reading on a unique 2K–8K token prompt. Quality is five graded questions, one per benchmark category. Embedding and rerank models get a throughput check. Results are stored and feed the recommender |
 | Compare (`POST /hub/compare`) | The same prompts on two or more names, one model at a time, graded or for side-by-side reading |
-| Tune (`POST /hub/deployments/{id}/tune`) | Measures optional llama.cpp settings and keeps only what is faster (and, for a group member, not larger) |
+| Tune (`POST /hub/deployments/{id}/tune`) | Measures the speed-ups available to a llama.cpp or vLLM deployment and keeps only what is faster (for a lossy one, also no worse on the quality check; for a group member, not larger). `{"experimental": true}` includes young techniques |
+| Speed-ups (`GET /hub/deployments/{id}/speedups`) | Every technique for a deployment: available or why not, on or off, its evidence and its last measured effect; `POST` with `{"id", "on"}` switches one |
 | Quality check (`POST /hub/quality`) | A quant against its original weights (normally BF16 through Afterimage); a small test count shows large losses, not fine differences |
 
 ## Reliability

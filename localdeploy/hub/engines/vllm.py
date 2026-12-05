@@ -47,6 +47,17 @@ class VllmEngine(Engine):
     supports_anthropic = False
     default_ttl_minutes = 30
 
+    def default_settings(self, dep: Dict[str, Any], info: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+        """On unless a deployment turns them off: prefix caching, an FP8 KV cache, sleep mode."""
+        return {"prefix_caching": True, "kv": "fp8", "sleep_mode": True}
+
+    def tune_candidates(self, dep: Dict[str, Any], info: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        if dep.get("kind", "chat") != "chat":
+            return []
+        from ..speedups import candidates
+
+        return candidates(dep, info, self)
+
     def detect(self) -> Dict[str, Any]:
         exe = find()
         if not exe:
@@ -107,6 +118,12 @@ echo "VLLM_VERSION=$("$ENV/bin/python" -c 'import vllm; print(vllm.__version__)'
             cmd += ["--kv-cache-dtype", settings.get("kv", "fp8")]
         if settings.get("sleep_mode", True):
             cmd.append("--enable-sleep-mode")
+        if settings.get("speculative"):  # speed-ups: n-gram (prompt lookup) or a draft model, checked by the model
+            import json as _json
+
+            cmd += ["--speculative-config", _json.dumps(settings["speculative"])]
+        if settings.get("load_format"):  # speed-ups: runai_streamer reads safetensors with many readers at once
+            cmd += ["--load-format", str(settings["load_format"])]
         if dep.get("kind") == "embed":
             cmd += ["--task", "embed"]
         cmd += [str(a) for a in settings.get("extra_args") or []]
@@ -134,8 +151,21 @@ echo "VLLM_VERSION=$("$ENV/bin/python" -c 'import vllm; print(vllm.__version__)'
         else:
             super().stop(dep, run)
 
+    def sleep_level(self, dep: Dict[str, Any], run: Dict[str, Any]) -> int:
+        """Level 1 moves the weights to RAM and wakes fastest; level 2 drops them and reloads from disk. Auto picks level 1
+        when RAM has room for the weights (about the model's GPU footprint) with LocalDeploy's reserve left over."""
+        wanted = (dep.get("settings") or {}).get("sleep_level", "auto")
+        if wanted in (1, 2, "1", "2"):
+            return int(wanted)
+        from .. import estimator
+
+        machine = estimator.budget()
+        free_ram = int(machine.get("ram_available_mb") or 0) - int(machine.get("ram_reserve_mb") or 0)
+        weights = int(run.get("vram_mb") or 0)
+        return 1 if weights and free_ram > weights * 1.1 else 2
+
     def sleep(self, dep: Dict[str, Any], run: Dict[str, Any]) -> None:
-        resp = requests.post(f"{self.base_url(dep, run)}/sleep?level=1", timeout=300)
+        resp = requests.post(f"{self.base_url(dep, run)}/sleep?level={self.sleep_level(dep, run)}", timeout=300)
         if not resp.ok:
             raise EngineError(f"vLLM sleep failed: HTTP {resp.status_code} {resp.text[:200]}")
 

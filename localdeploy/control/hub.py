@@ -237,9 +237,34 @@ def deployment_stop(dep_id: str) -> Dict[str, Any]:
     return _safe(lambda: scheduler.stop(dep_id, "stopped from the UI"))
 
 
+class TuneRequest(BaseModel):
+    experimental: bool = False  # also try young techniques (EAGLE-3, DFlash, FP8 or TurboQuant KV cache)
+    only: Optional[List[str]] = None  # technique ids or candidate names
+
+
 @router.post("/deployments/{dep_id}/tune")
-def deployment_tune(dep_id: str) -> Dict[str, Any]:
-    return _job("tune", f"Tune {dep_id}", lambda job: tune.tune(job, dep_id), dep_id)
+def deployment_tune(dep_id: str, req: Optional[TuneRequest] = None) -> Dict[str, Any]:
+    req = req or TuneRequest()
+    return _job("tune", f"Tune {dep_id}", lambda job: tune.tune(job, dep_id, req.only, req.experimental), dep_id)
+
+
+class SpeedupRequest(BaseModel):
+    id: str
+    on: bool
+
+
+@router.get("/deployments/{dep_id}/speedups")
+def deployment_speedups(dep_id: str) -> Dict[str, Any]:
+    from ..hub import speedups
+
+    return _safe(lambda: speedups.list_for(dep_id))
+
+
+@router.post("/deployments/{dep_id}/speedups")
+def deployment_speedup_set(dep_id: str, req: SpeedupRequest) -> Dict[str, Any]:
+    from ..hub import speedups
+
+    return _safe(lambda: speedups.set_technique(dep_id, req.id, req.on))
 
 
 @router.post("/deployments/{dep_id}/measure")

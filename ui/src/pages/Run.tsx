@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FileText, Gauge, Play, Plus, SlidersHorizontal, Square, Star, Trash2 } from "lucide-react";
+import { ExternalLink, FileText, Gauge, Play, Plus, SlidersHorizontal, Square, Star, Trash2, Zap } from "lucide-react";
 import { api, ok, type Deployment, type DeploymentsResponse, type Engine, type Job } from "../lib/api";
 import { cn, gb, tps, verdictTone } from "../lib/format";
 import { Badge, Button, Card, CardTitle, Dialog, Field, Input, Select, Spinner, Switch, Textarea } from "../components/ui";
@@ -11,6 +11,72 @@ type JobResponse = { success: boolean; error?: string; job?: { id: string } };
 function useInvalidate() {
   const queryClient = useQueryClient();
   return () => queryClient.invalidateQueries({ queryKey: ["deployments"] });
+}
+
+type Technique = {
+  id: string; title: string; what: string; category: string; exact: boolean; experimental: boolean; metric: string;
+  evidence: Array<{ title: string; url: string }>; available: boolean; why_not: string | null; on: boolean; source: string;
+  measured: { gain: number; kept?: boolean; before?: number; after?: number; quality_before?: number; quality_after?: number } | null;
+};
+
+/** Research-backed techniques for one deployment: what each does, whether it is on, its measured effect here. */
+function SpeedupsDialog({ dep, onClose }: { dep: Deployment; onClose: () => void }) {
+  const queryClient = useQueryClient();
+  const base = `/hub/deployments/${encodeURIComponent(dep.id)}`;
+  const list = useQuery({ queryKey: ["speedups", dep.id], queryFn: () => api.get<{ success: boolean; error?: string; techniques: Technique[] }>(`${base}/speedups`).then(ok) });
+  const [experimental, setExperimental] = useState(false);
+  const [jobId, setJobId] = useState<string | null>(null);
+  const toggle = useMutation({
+    mutationFn: (t: Technique) => api.post<{ success: boolean; error?: string; techniques: Technique[] }>(`${base}/speedups`, { id: t.id, on: !t.on }).then(ok),
+    onSuccess: (data) => queryClient.setQueryData(["speedups", dep.id], data),
+  });
+  const tune = useMutation({
+    mutationFn: () => api.post<JobResponse>(`${base}/tune`, { experimental }).then(ok),
+    onSuccess: (data) => setJobId(data.job?.id || null),
+  });
+  const shown = (list.data?.techniques || []).filter((t) => experimental || !t.experimental);
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()} wide title={`Speed-ups: ${dep.id}`}
+      description="Techniques from inference research, each a switch. Tune tries the available ones on this machine and keeps what wins; a lossy one (it can change answers) must also keep the quality check.">
+      <ErrorNote error={list.error || toggle.error || tune.error} />
+      {list.isPending ? <Spinner label="Reading the engine's options…" /> : (
+        <ul className="flex flex-col gap-2" data-testid="speedups">
+          {shown.map((t) => (
+            <li key={t.id} className={cn("rounded-md border border-line p-3", !t.available && "opacity-70")}>
+              <div className="flex flex-wrap items-center gap-2">
+                <Switch checked={t.on} onChange={() => toggle.mutate(t)} label={t.title} />
+                {t.exact ? <Badge tone="good">same answers</Badge> : <Badge tone="warn">lossy</Badge>}
+                {t.experimental && <Badge tone="accent">experimental</Badge>}
+                {t.on && t.source !== "default" && <Badge>{t.source === "tuned" ? "kept by Tune" : "set by you"}</Badge>}
+                {t.measured && (
+                  <span className={cn("text-xs", t.measured.kept ? "text-good" : "text-muted")}>
+                    measured here: {t.measured.gain >= 0 ? "+" : ""}{Math.round(t.measured.gain * 100)}% {t.measured.kept ? "(kept)" : "(not kept)"}
+                    {t.measured.quality_after != null && ` · quality ${t.measured.quality_before} → ${t.measured.quality_after}`}
+                  </span>
+                )}
+              </div>
+              <p className="mt-1 text-sm text-muted">{t.what}{!t.available && t.why_not ? ` Not available: ${t.why_not}.` : ""}</p>
+              <p className="mt-1 flex flex-wrap gap-3 text-xs">
+                {t.evidence.map((e) => (
+                  <a key={e.url + e.title} className="inline-flex items-center gap-1 text-accent underline" href={e.url} target="_blank" rel="noreferrer">
+                    {e.title} <ExternalLink className="h-3 w-3" aria-hidden />
+                  </a>
+                ))}
+              </p>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <Button variant="primary" busy={tune.isPending} disabled={!!jobId} onClick={() => tune.mutate()}>
+          <SlidersHorizontal className="h-4 w-4" aria-hidden /> Tune on this machine
+        </Button>
+        <Switch checked={experimental} onChange={setExperimental} label="Include experimental techniques" />
+      </div>
+      <p className="mt-2 text-xs text-muted">A switch applies on the model's next start. Tune restarts the model several times; requests wait meanwhile.</p>
+      {jobId && <JobView jobId={jobId} onDone={() => { setJobId(null); queryClient.invalidateQueries({ queryKey: ["speedups", dep.id] }); }} />}
+    </Dialog>
+  );
 }
 
 function LogsDialog({ dep, onClose }: { dep: Deployment; onClose: () => void }) {
@@ -32,7 +98,7 @@ function LogsDialog({ dep, onClose }: { dep: Deployment; onClose: () => void }) 
   );
 }
 
-function DeploymentRow({ dep, names, onLogs, isDefault }: { dep: Deployment; names: string[]; onLogs: () => void; isDefault: boolean }) {
+function DeploymentRow({ dep, names, onLogs, onSpeedups, isDefault }: { dep: Deployment; names: string[]; onLogs: () => void; onSpeedups: () => void; isDefault: boolean }) {
   const invalidate = useInvalidate();
   const [jobId, setJobId] = useState<string | null>(null);
   const call = useMutation({
@@ -96,9 +162,9 @@ function DeploymentRow({ dep, names, onLogs, isDefault }: { dep: Deployment; nam
           <Button size="sm" variant="ghost" onClick={() => call.mutate({ path: `/hub/quickcheck/${encodeURIComponent(dep.id)}` })} title="One-minute speed and quality check">
             <Gauge className="h-3.5 w-3.5" aria-hidden /> Check
           </Button>
-          {dep.engine === "llamacpp" && (
-            <Button size="sm" variant="ghost" onClick={() => call.mutate({ path: `${base}/tune` })} title="Try engine settings on this machine and keep the fastest">
-              <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden /> Tune
+          {["llamacpp", "vllm"].includes(dep.engine) && !fromProfile && (dep.kind || "chat") === "chat" && (
+            <Button size="sm" variant="ghost" onClick={onSpeedups} title="Speed-ups from inference research: switches, and Tune to measure them here">
+              <Zap className="h-3.5 w-3.5" aria-hidden /> Speed-ups
             </Button>
           )}
           <Button size="sm" variant="ghost" onClick={onLogs}>
@@ -523,6 +589,7 @@ function Manifests({ deployments }: { deployments: Deployment[] }) {
 
 export default function RunPage() {
   const [logsFor, setLogsFor] = useState<Deployment | null>(null);
+  const [speedupsFor, setSpeedupsFor] = useState<Deployment | null>(null);
   const [show, setShow] = useState<"all" | "running" | "hub">("all");
   const deployments = useQuery({
     queryKey: ["deployments"],
@@ -568,7 +635,7 @@ export default function RunPage() {
           ) : (
             <div className="flex flex-col gap-2">
               {list.map((d) => (
-                <DeploymentRow key={d.id} dep={d} names={namesByDep[d.id] || []} onLogs={() => setLogsFor(d)} isDefault={profiles.data?.default_profile === d.id} />
+                <DeploymentRow key={d.id} dep={d} names={namesByDep[d.id] || []} onLogs={() => setLogsFor(d)} onSpeedups={() => setSpeedupsFor(d)} isDefault={profiles.data?.default_profile === d.id} />
               ))}
             </div>
           )}
@@ -584,6 +651,7 @@ export default function RunPage() {
         {data && <Manifests deployments={data.deployments} />}
       </div>
       {logsFor && <LogsDialog dep={logsFor} onClose={() => setLogsFor(null)} />}
+      {speedupsFor && <SpeedupsDialog dep={speedupsFor} onClose={() => setSpeedupsFor(null)} />}
       <p className="mt-4 text-xs text-muted">VRAM budget: {gb(data?.budget.vram_total_mb)} total, {gb(data?.budget.vram_reserve_mb)} kept free for the desktop.</p>
     </>
   );
