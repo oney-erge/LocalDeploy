@@ -131,6 +131,8 @@ def test_recommender_on_apple_silicon(monkeypatch):
     monkeypatch.setattr(hw_module, "detect_hardware", lambda: {
         "gpus": [{"name": "Apple M2 Pro GPU (Metal)", "vram_total_mb": None, "unified_memory": True}],
         "system": {"ram_total_mb": 32768, "physical_cores": 10}})
+    monkeypatch.setattr(recommender.estimator, "budget", lambda: {
+        "vram_free_mb": None, "ram_available_mb": 32768, "vram_reserve_mb": 1536, "ram_reserve_mb": 6144})
     hw = recommender.hardware()
     assert hw["unified_memory"] and hw["bandwidth_gbs"] == 200 and hw["vram_mb"] == int(32768 * recommender.UNIFIED_GPU_SHARE)
     monkeypatch.setattr(recommender, "_installed_refs", lambda: {})
