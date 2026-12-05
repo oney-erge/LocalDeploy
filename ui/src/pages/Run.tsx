@@ -422,6 +422,7 @@ function NewDeployment() {
             <option value="chat">Chat</option>
             <option value="embed">Embeddings</option>
             <option value="rerank">Rerank</option>
+            <option value="decision">Decision</option>
           </Select>
         </Field>
         <Field label="Context (tokens)" hint="Empty: the engine's default">

@@ -75,6 +75,7 @@ The tools:
 | `search_models` | Search Hugging Face, the Ollama library, ModelScope, LM Studio's picks and the curated list |
 | `recommend_models` | Models that fit this machine for a use case (coding, chat, vision, long, embed, rerank, fast) |
 | `check_fit` | Whether one GGUF file fits, from its header, before downloading it |
+| `decide` | Ask a decision model a typed question about a text: each option's probability, without writing text |
 
 They only read. With `LOCALDEPLOY_MCP_ALLOW_CHANGES=true` in the gateway's environment (or the stdio server's), four more appear: `get_and_run` downloads, deploys and starts a model, `start_model` and `stop_model` run or stop one, and `job_status` follows their progress. Leave it off unless you want an agent to download gigabytes or stop a model other clients use. Searches, recommendations and fit checks reach model catalogs through the gateway, so they follow its `OFFLINE` setting. If LocalDeploy is not running, the stdio tools say so. `ENABLE_MCP=false` removes the `/mcp` endpoint.
 

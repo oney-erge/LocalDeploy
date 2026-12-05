@@ -117,6 +117,22 @@ A decision model does not write text. You give it a piece of text (the *state*) 
 single forward pass. Use it inside an application to classify or route ("is this chat or a task,
 and which route?") and call a language model only when the answer is not confident.
 
+**The easy way: Get & run.** Discover's **Decision** use case lists the d3 family with this machine's placement and
+answer time; **Get & run** downloads one, runs it on the CPU or the GPU (Auto puts small ones on the CPU), and names it
+`local/router`. Ask it through `POST /v1/systemone` with `"model": "local/router"`, or with no model at all: without a
+decision profile, the gateway uses its decision name. The **Decide** page asks it questions in the browser, and MCP
+clients get a `decide` tool. A CPU decision model holds no GPU memory, so it runs next to your language models, even
+next to Strata, which otherwise runs alone. The profiles below remain for d1 and Laya through PyTorch and for other
+servers.
+
+```bash
+curl http://127.0.0.1:8000/v1/systemone -H "Content-Type: application/json" -d '{
+  "model": "local/router",
+  "state": "Can you fix the failing test in src/parser.py?",
+  "questions": {"kind": {"type": "choice", "instructions": "What does the user want?",
+                         "criteria": {"code": "programming help", "chat": "small talk"}}}}'
+```
+
 Decision profiles (`"backend": "decision"`) are off by default. Set `"enabled": true` on one in `config.json`; a model
 with its own license also needs `"license_accepted": true` once you have read it (LiquidAI d1 uses the LFM Open
 License v1.0). Models load on first use, which the response reports as `load_ms`, and stay loaded. The examples in

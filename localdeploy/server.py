@@ -1686,16 +1686,59 @@ def _default_decision_profile(config: Dict[str, Any]) -> Optional[str]:
     return None
 
 
+def _hub_decision_name() -> Optional[str]:
+    """A hub name served by a decision deployment: local/router when it is one, else the first such name."""
+    if not enable_web_ui():
+        return None
+    try:
+        from localdeploy.hub import config as hub_config
+
+        names, deps = hub_config.names(), hub_config.deployments(include_disabled_profiles=True)
+    except Exception:  # noqa: BLE001 - a broken hub config must not break profile routing
+        return None
+    decision_names = [n for n, d in sorted(names.items()) if (deps.get(d) or {}).get("kind") == "decision"]
+    return "local/router" if "local/router" in decision_names else (decision_names[0] if decision_names else None)
+
+
+def _system_one_hub(request: SystemOneRequest, name: str, dep_id: str) -> Any:
+    """Answer through a hub deployment of kind decision (llama.cpp serves /v1/systemone for decision GGUFs)."""
+    from localdeploy.hub.proxy import forward
+
+    try:
+        decision.validate_request(request.state, request.questions)
+    except decision.DecisionRequestError as exc:
+        return _decision_error(400, "invalid_request", f"Invalid request: {exc}")
+    started = time.perf_counter()
+    upstream = forward(dep_id, "decide", {"model": name, "state": request.state, "questions": request.questions})
+    if upstream.status_code >= 400:
+        return upstream
+    try:
+        data = json.loads(upstream.body)
+    except (TypeError, ValueError):
+        data = None
+    if not isinstance(data, dict) or not isinstance(data.get("answers"), dict):
+        return _decision_error(502, "decision_failed", f"The decision model behind '{name}' returned no answers.")
+    # The engine names its model by file path; the client asked for a name and gets that name back.
+    return {"answers": data["answers"], "model": name, "usage": data.get("usage") or {},
+            "latency_ms": int((time.perf_counter() - started) * 1000)}
+
+
 @app.post("/v1/systemone")
 def system_one(request: SystemOneRequest) -> Any:
     """Typed answers (with probabilities) to named questions about one state.
 
     Wire-compatible with the System One request/response shape: ``state`` plus
     ``questions`` in, ``answers`` plus ``usage`` out. ``model`` (or ``profile``)
-    names a decision profile; without one, the default decision profile is used.
+    names a decision profile or a hub name such as local/router; without one, the
+    default decision profile is used, else a hub decision name.
     """
     config = load_config()
     requested = request.profile or request.model
+    if not requested and not _default_decision_profile(config):
+        requested = _hub_decision_name()
+    hub_target = _hub_target(requested)
+    if hub_target:
+        return _system_one_hub(request, str(requested), hub_target)
     profiles = config.get("profiles", {})
     if requested and requested not in profiles:
         requested = next((n for n, p in profiles.items() if str(p.get("model_id")) == requested), requested)

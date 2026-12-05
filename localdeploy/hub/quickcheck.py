@@ -81,6 +81,28 @@ def run(dep_id: str, job: Any = None, quality: bool = True) -> Dict[str, Any]:
     headers = engine.request_headers(dep)
     digest = settings_hash(dep)
     out: Dict[str, Any] = {"deployment": dep_id, "engine": dep["engine"], "kind": dep.get("kind", "chat")}
+    if dep.get("kind") == "decision":
+        from .decisions import CHECK_QUESTIONS, CHECK_STATE
+
+        if job:
+            job.update(phase="speed", message="Asking a test question")
+        body: Dict[str, Any] = {"state": CHECK_STATE, "questions": CHECK_QUESTIONS}
+        if engine.systemone_model:
+            body["model"] = model
+        times = []
+        for _ in range(3):  # the first answer includes warming caches; the median of three is what clients see
+            started = time.time()
+            resp = requests.post(f"{base}/v1/systemone", json=body, headers=headers, timeout=600)
+            times.append(time.time() - started)
+            if not resp.ok:
+                raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:200]}")
+        answer = ((resp.json().get("answers") or {}).get("kind") or {})
+        out["decision_ms"] = int(sorted(times)[1] * 1000)
+        out["answer"] = {"choice": answer.get("choice"), "probabilities": answer.get("probabilities")}
+        out["passed"] = answer.get("choice") == "code"
+        state.record(dep_id, digest, "quick_decision_ms", out["decision_ms"])
+        state.event("quickcheck", f"{dep_id}: decision_ms={out['decision_ms']}, answer={answer.get('choice')}", dep_id)
+        return out
     if dep.get("kind") in ("embed", "rerank"):
         texts = [f"def function_{i}(x): return x * {i}  # helper number {i}" for i in range(64)]
         started = time.time()
@@ -134,7 +156,7 @@ def latest(dep: Dict[str, Any]) -> Dict[str, Any]:
     """The newest quick-check numbers for a deployment's current settings."""
     digest = settings_hash(dep)
     out = {}
-    for key in ("decode_tps", "prefill_tps", "ttft_s", "quality", "items_per_s"):
+    for key in ("decode_tps", "prefill_tps", "ttft_s", "quality", "items_per_s", "decision_ms"):
         row = state.latest(dep["id"], f"quick_{key}", digest)
         if row:
             out[key] = row["value"]

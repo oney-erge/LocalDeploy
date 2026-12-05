@@ -116,6 +116,14 @@ def _exclusive(dep: Dict[str, Any]) -> bool:
     return get_engine(dep["engine"]).exclusive_default
 
 
+def _companion(dep: Dict[str, Any]) -> bool:
+    """A CPU decision model: it holds no GPU memory and little RAM, so it runs beside a model that otherwise runs alone
+    (Strata), in both directions: starting Strata keeps it, and starting it does not stop Strata."""
+    from .decisions import on_cpu
+
+    return on_cpu(dep) and dep.get("exclusive") is not True
+
+
 # --- what is running --------------------------------------------------------------------------------
 
 _RESIDENTS_CACHE: Dict[str, Any] = {"at": 0.0, "value": None}
@@ -206,6 +214,7 @@ def _resident(dep: Dict[str, Any], run: Dict[str, Any]) -> Dict[str, Any]:
         "exclusive": _exclusive(dep) if dep.get("engine") else False,
         "ttl_minutes": _ttl(dep) if dep.get("engine") else None, "status": run.get("status") or "running",
         "source": dep.get("source"), "log_path": run.get("log_path"),
+        "kind": dep.get("kind", "chat"), "companion": _companion(dep) if dep.get("engine") else False,
     }
 
 
@@ -270,8 +279,10 @@ def plan(dep: Dict[str, Any], current: Optional[List[Dict[str, Any]]] = None, ma
     evict: List[Dict[str, Any]] = []
     blocked: List[str] = []
     if _exclusive(dep):
-        evict = [r for r in current if not _held(r)]
-        blocked = [r["dep_id"] for r in current if _held(r)]
+        evict = [r for r in current if not _held(r) and not r.get("companion")]
+        blocked = [r["dep_id"] for r in current if _held(r) and not r.get("companion")]
+    elif _companion(dep):
+        evict, blocked = [], []
     else:
         evict = [r for r in current if r["exclusive"] and not _held(r)]
         blocked = [r["dep_id"] for r in current if r["exclusive"] and _held(r)]

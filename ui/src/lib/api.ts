@@ -312,6 +312,8 @@ export type Variant = {
   size_bytes?: number | null;
   // An estimate, or (Hugging Face listings) a guess from the file size: "fits", "hybrid", "too big", "unknown".
   fit?: { verdict?: string; headline?: string } | string | null;
+  quantize?: string; // Get & run makes this quantization once from the downloaded file (decision models)
+  note?: string;
 };
 
 export type CatalogCard = {
@@ -350,7 +352,9 @@ export type Pick = {
   measured_tps?: number | null;
   measurement_source?: "local" | "reference" | null;
   reason: string;
-  get_and_run: { ref: string; engine: string; use_case: string; context?: number };
+  device?: "cpu" | "gpu"; // decision models
+  latency_ms?: number | null;
+  get_and_run: { ref: string; engine: string; use_case: string; context?: number; device?: string; quantize?: string | null };
 };
 
 export type LibraryItem = {

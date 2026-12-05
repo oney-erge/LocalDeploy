@@ -236,7 +236,8 @@ def _github_releases() -> List[Dict[str, Any]]:
 class LlamaCppEngine(Engine):
     name = "llamacpp"
     title = "llama.cpp"
-    kinds = ("chat", "embed", "rerank")
+    kinds = ("chat", "embed", "rerank", "decision")
+    systemone_model = False
     managed_process = True
     supports_anthropic = True
     default_ttl_minutes = 30
@@ -417,6 +418,10 @@ class LlamaCppEngine(Engine):
     # --- defaults --------------------------------------------------------------------------------------
     def default_settings(self, dep: Dict[str, Any], info: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         kind = dep.get("kind", "chat")
+        if kind == "decision":
+            # A decision model reads one state and its questions in a single forward pass: the whole prompt goes in one
+            # batch, one request at a time. Nothing chat-specific (templates, prompt cache, drafting) applies.
+            return {"fit": True, "parallel": 1, "batch": 4096, "ubatch": 4096, "default_context": 4096}
         out: Dict[str, Any] = {"flash_attn": "on", "fit": True, "parallel": 1}
         if kind in ("embed", "rerank"):
             # One input must fit in one micro-batch for embeddings/rerank; 8K tokens covers code chunks without
@@ -518,6 +523,8 @@ class LlamaCppEngine(Engine):
         elif settings.get("fit", True):
             # Builds without --fit (ik_llama.cpp, older llama.cpp) keep every layer on the CPU unless told otherwise.
             cmd.extend(self._explicit_placement(dep, settings, context, has))
+        if settings.get("threads"):
+            cmd.extend(["-t", str(int(settings["threads"]))])
         if settings.get("parallel") and not {"-np", "--parallel"} & {str(a) for a in settings.get("extra_args") or []}:
             cmd.extend(["-np", str(settings["parallel"])])
         if kind == "chat":
@@ -540,6 +547,7 @@ class LlamaCppEngine(Engine):
                 cmd.extend(["--pooling", settings["pooling"]])
         elif kind == "rerank":
             cmd.append("--reranking")
+        # kind "decision": llama-server serves /v1/systemone by itself for a GGUF decision model.
         load_mode = settings.get("load_mode") or self._auto_load_mode(dep, settings, context)
         if load_mode:
             add("--load-mode", load_mode)

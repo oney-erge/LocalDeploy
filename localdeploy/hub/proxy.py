@@ -91,8 +91,9 @@ def profile_target(model: Optional[str]) -> Optional[str]:
     return name if profile and str(profile.get("backend", "")).lower() == "strata" else None
 
 _LOCAL_ONLY = {"profile", "context_limit", "safe_mode", "allow_clamp", "timeout_seconds", "repeat_penalty"}
-_PATHS = {"chat": "/v1/chat/completions", "messages": "/v1/messages", "embeddings": "/v1/embeddings", "rerank": "/v1/rerank"}
-_KIND_FOR = {"chat": "chat", "messages": "chat", "embeddings": "embed", "rerank": "rerank"}
+_PATHS = {"chat": "/v1/chat/completions", "messages": "/v1/messages", "embeddings": "/v1/embeddings", "rerank": "/v1/rerank",
+          "decide": "/v1/systemone"}
+_KIND_FOR = {"chat": "chat", "messages": "chat", "embeddings": "embed", "rerank": "rerank", "decide": "decision"}
 
 
 def _error(status: int, message: str, anthropic: bool = False, code: str = "localdeploy_error") -> JSONResponse:
@@ -133,8 +134,9 @@ def forward(dep_id: str, api: str, body: Dict[str, Any]) -> Response:
     for key in ("max_prompt_chars", "max_output_tokens"):
         if profile.get(key):
             limits[key] = min(int(profile[key]), int(limits[key]))
-    if api in ("chat", "messages"):
-        size = _text_size(body.get("messages")) + _text_size(body.get("system")) + _text_size(body.get("tools"))
+    if api in ("chat", "messages", "decide"):
+        size = (_text_size(body.get("state")) + _text_size(body.get("questions")) if api == "decide" else
+                _text_size(body.get("messages")) + _text_size(body.get("system")) + _text_size(body.get("tools")))
         if size > int(limits["max_prompt_chars"]):
             return _error(400, f"Prompt is too large: {size} characters exceeds configured limit {limits['max_prompt_chars']}.", anthropic)
     try:
@@ -156,6 +158,8 @@ def forward(dep_id: str, api: str, body: Dict[str, Any]) -> Response:
         upstream_body = {k: v for k, v in body.items() if k not in _LOCAL_ONLY}
         requested = upstream_body.get("model")
         upstream_body["model"] = engine.upstream_model(dep, run)
+        if api == "decide" and not engine.systemone_model:
+            upstream_body.pop("model")  # llama-server hosts one model and answers for it
         defaults = dict(dep.get("request_defaults") or {})
         if dep["engine"] == "strata" and profile and api == "chat":
             from ..backends.strata import reasoning_fields

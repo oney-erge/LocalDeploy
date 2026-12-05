@@ -35,8 +35,9 @@ EFFICIENCY = 0.7    # share of peak bandwidth llama.cpp reaches when decoding (m
 MTP_SPEEDUP = 2.3   # measured with Qwen3.8 27B on llama.cpp: 184 vs 80 tok/s
 PER_TOKEN_OVERHEAD_S = 0.0025
 MIN_ONLINE_DOWNLOADS = 500_000  # Ollama library models outside the curated list must be widely used
-CONTEXT = {"coding": 65536, "long": 131072, "chat": 16384, "vision": 16384, "fast": 16384, "embed": 8192, "rerank": 8192}
-MIN_TPS = {"coding": 20, "long": 10, "chat": 15, "vision": 10, "fast": 30, "embed": 0, "rerank": 0}
+CONTEXT = {"coding": 65536, "long": 131072, "chat": 16384, "vision": 16384, "fast": 16384, "embed": 8192, "rerank": 8192,
+           "decision": 4096}
+MIN_TPS = {"coding": 20, "long": 10, "chat": 15, "vision": 10, "fast": 30, "embed": 0, "rerank": 0, "decision": 0}
 
 
 def hardware() -> Dict[str, Any]:
@@ -328,6 +329,8 @@ def recommend(use_case: str = "coding", prefer: str = "balanced", limit: int = 3
         raise ValueError(f"Unknown use case '{use_case}'. Choose one of: {', '.join(USE_CASES)}.")
     if prefer not in ("balanced", "quality", "speed"):
         raise ValueError("prefer must be balanced, quality or speed.")
+    if use_case == "decision":
+        return recommend_decision(prefer, limit)
     hw = hardware()
     installed = _installed_refs()
     cards: List[Dict[str, Any]] = list(curated_source.for_use_case(use_case))
@@ -374,6 +377,55 @@ def recommend(use_case: str = "coding", prefer: str = "balanced", limit: int = 3
         })
     return {"use_case": use_case, "description": USE_CASES[use_case], "prefer": prefer, "hardware": hw, "picks": picks,
             "considered": len(evaluated)}
+
+
+def recommend_decision(prefer: str = "balanced", limit: int = 3) -> Dict[str, Any]:
+    """Decision models for this machine, from the curated list: each placed on the CPU or the GPU (see decisions.py),
+    with its estimated answer time. Accuracy order comes from the curated ranks (LocalDeploy's routing benchmark)."""
+    from . import decisions
+
+    hw = hardware()
+    machine = estimator.budget()
+    installed = _installed_refs()
+    threads = decisions.default_threads()
+    free_vram = max(0, int(machine.get("vram_free_mb") or 0) - int(machine.get("vram_reserve_mb") or 0))
+    free_ram = max(0, int(machine.get("ram_available_mb") or 0) - int(machine.get("ram_reserve_mb") or 0))
+    options = []
+    for card in curated_source.for_use_case("decision"):
+        variant = card["variants"][0]
+        size_mb = int((variant.get("size_bytes") or 0) / 2**20)
+        run_mb = int(size_mb * float(variant.get("run_size_ratio") or 1.0))  # a quantized copy is smaller than its source
+        device = decisions.choose_device("auto", card.get("params_b"), run_mb * 2**20, machine)
+        if device == "gpu" and run_mb + 1024 > free_vram:
+            continue
+        if device == "cpu" and run_mb + 512 > free_ram:
+            continue
+        latency = decisions.latency_ms(card.get("params_b"), variant.get("run_quant") or variant.get("quant"), device, threads)
+        estimate = ({"placement": "cpu", "vram_mb": 0, "ram_mb": run_mb + 300} if device == "cpu"
+                    else {"placement": "gpu", "vram_mb": run_mb + 600, "ram_mb": 300})
+        options.append({"card": card, "variant": variant, "device": device, "latency_ms": latency, "estimate": estimate,
+                        "installed": variant["ref"] in installed, "rank": (card.get("rank") or {}).get("decision", 9)})
+    if prefer == "speed":
+        options.sort(key=lambda o: (o["latency_ms"] or 10**9, o["rank"]))
+    elif prefer == "quality":
+        options.sort(key=lambda o: (o["rank"], o["latency_ms"] or 10**9))
+    else:  # balanced: the most accurate one that answers within about 1.5 s
+        options.sort(key=lambda o: ((o["latency_ms"] or 10**9) > 1500, o["rank"], o["latency_ms"] or 10**9))
+    picks = []
+    for i, o in enumerate(options[:limit], 1):
+        where = f"on the CPU ({threads} threads)" if o["device"] == "cpu" else "on the GPU"
+        picks.append({
+            "rank": i, "score": None,
+            "model": {k: o["card"].get(k) for k in ("id", "source", "name", "description", "params_b", "active_params_b", "capabilities", "license", "url")},
+            "variant": o["variant"], "engine": o["variant"]["engine"], "context": CONTEXT["decision"], "installed": o["installed"],
+            "estimate": o["estimate"], "exact_estimate": False, "predicted_tps": None, "measured_tps": None, "measurement_source": None,
+            "device": o["device"], "latency_ms": o["latency_ms"],
+            "reason": f"About {o['latency_ms'] / 1000:.1f} s per question {where}." if o["latency_ms"] else f"Runs {where}.",
+            "get_and_run": {"ref": o["variant"]["ref"], "engine": o["variant"]["engine"], "use_case": "decision",
+                            "context": CONTEXT["decision"], "device": o["device"], "quantize": o["variant"].get("quantize")},
+        })
+    return {"use_case": "decision", "description": USE_CASES["decision"], "prefer": prefer, "hardware": hw, "picks": picks,
+            "considered": len(options)}
 
 
 def _slug(text: str) -> str:

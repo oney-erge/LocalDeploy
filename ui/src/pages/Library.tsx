@@ -103,6 +103,7 @@ function RunDialog({ item, onClose }: { item: LibraryItem; onClose: () => void }
             <option value="chat">Chat</option>
             <option value="embed">Embeddings</option>
             <option value="rerank">Rerank</option>
+            <option value="decision">Decision</option>
           </Select>
         </Field>
         <Field label="Name for clients (optional)" hint="For example local/fast. Leave empty to use the deployment id.">

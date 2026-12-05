@@ -61,7 +61,7 @@ def api_markdown() -> str:
 
 
 USE_CASE_TITLES = {"coding": "Coding agent", "chat": "Chat", "vision": "Vision", "long": "Long documents", "fast": "Fast helper",
-                   "embed": "Embeddings", "rerank": "Rerank"}
+                   "embed": "Embeddings", "rerank": "Rerank", "decision": "Decision models"}
 
 
 def models_markdown() -> str:
