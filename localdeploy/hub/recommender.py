@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 import re
+import shutil
 from typing import Any, Dict, List, Optional
 
 from . import estimator, gguf, state, system
@@ -40,6 +41,8 @@ MIN_TPS = {"coding": 20, "long": 10, "chat": 15, "vision": 10, "fast": 30, "embe
 
 def hardware() -> Dict[str, Any]:
     from ..control.hardware import detect_hardware
+    from . import paths
+    from .engines import get as get_engine
 
     hw = detect_hardware()
     gpu = (hw.get("gpus") or [{}])[0] if hw.get("gpus") else {}
@@ -56,7 +59,21 @@ def hardware() -> Dict[str, Any]:
         bandwidth = next((bw for key, bw in GPU_BANDWIDTH.items() if key in name), None)
         if bandwidth is None and vram_mb:
             bandwidth = max(200, int(vram_mb / 1024 * 30))
+    machine = estimator.budget()
+    ollama = get_engine("ollama").detect()
+    def free_space(path):
+        while not path.exists() and path != path.parent:
+            path = path.parent
+        try:
+            return shutil.disk_usage(path).free
+        except OSError:
+            return None
+
     return {"gpu": gpu.get("name"), "vram_mb": vram_mb, "ram_mb": ram_mb, "unified_memory": unified,
+            "vram_available_mb": machine.get("vram_free_mb"), "ram_available_mb": machine.get("ram_available_mb"),
+            "vram_reserve_mb": machine.get("vram_reserve_mb", 1536), "ram_reserve_mb": machine.get("ram_reserve_mb", 0),
+            "ollama_ready": bool(ollama.get("installed") or ollama.get("running")),
+            "model_disk_free": free_space(paths.models_dir()), "ollama_disk_free": free_space(paths.ollama_models_dir()),
             "bandwidth_gbs": bandwidth or 0, "cpu_cores": system_info.get("physical_cores"),
             "wsl": system.wsl_available()}
 
@@ -155,7 +172,7 @@ def _installed_refs() -> Dict[str, str]:
     return out
 
 
-def _measured_tps(ref: str, card: Dict[str, Any], hw: Dict[str, Any]) -> Optional[float]:
+def _measured_tps(ref: str, card: Dict[str, Any], hw: Dict[str, Any]) -> tuple[Optional[float], Optional[str]]:
     """Generation speed measured on this machine: a deployment of this model with its current settings, or the
     curated list's measurement when it was taken on the same GPU."""
     from . import config
@@ -164,29 +181,42 @@ def _measured_tps(ref: str, card: Dict[str, Any], hw: Dict[str, Any]) -> Optiona
     for dep in config.deployments(include_disabled_profiles=True).values():
         model = str(dep.get("model") or "")
         same = model == ref or f"ollama:{model}" == ref or model == ref.replace("ollama:", "")
-        if dep["engine"] == "strata" and ref.startswith("strata:"):
-            same = True
         if same:
             digest = settings_hash(dep)
             row = state.latest(dep["id"], "decode_tps", digest) or state.latest(dep["id"], "quick_decode_tps", digest)
             if row:
-                return float(row["value"])
+                return float(row["value"]), "local"
     gpu = str(hw.get("gpu") or "").lower()
     for machine, tps in (card.get("measured_tps") or {}).items():
         if machine.lower() in gpu:
-            return float(tps)
-    return None
+            return float(tps), "reference"
+    return None, None
 
 
 def _evaluate(card: Dict[str, Any], variant: Dict[str, Any], use_case: str, hw: Dict[str, Any], installed: Dict[str, str],
               exact: bool) -> Optional[Dict[str, Any]]:
     engine = variant["engine"]
+    ref = variant["ref"]
+    is_installed = ref in installed or ref.replace("ollama:", "") in installed
+    ollama_source = not ref.startswith(("hf:", "strata:")) and engine not in ("vllm", "afterimage")
+    disk_free = hw.get("ollama_disk_free" if ollama_source else "model_disk_free")
+    if not is_installed and disk_free is not None and variant.get("size_bytes") and variant["size_bytes"] > disk_free:
+        return None
+    needs_ollama = (engine == "ollama" or (ollama_source and not is_installed)) and hw.get("ollama_ready") is False
     ctx = min(CONTEXT.get(use_case, 16384), int(variant.get("context") or card.get("context") or 32768))
+    available_vram = hw.get("vram_available_mb")
+    available_ram = hw.get("ram_available_mb")
+    vram_budget = max(0, (available_vram if available_vram is not None else hw["vram_mb"]) - hw.get("vram_reserve_mb", 1536))
+    ram_budget = max(0, (available_ram if available_ram is not None else hw["ram_mb"]) - hw.get("ram_reserve_mb", estimator.default_ram_reserve_mb(hw["ram_mb"])))
     if engine == "strata":
-        needs = card.get("needs") or {}
-        if hw["vram_mb"] < needs.get("min_vram_gb", 12) * 1024 or hw["ram_mb"] < needs.get("min_ram_gb", 60) * 1024:
+        from ..strata import cli as strata_cli
+
+        if not strata_cli.find_strata():
             return None
-        placed = {"placement": "strata", "vram_mb": hw["vram_mb"], "ram_mb": int(needs.get("min_ram_gb", 60) * 1024)}
+        needs = card.get("needs") or {}
+        if vram_budget < needs.get("min_vram_gb", 12) * 1024 or ram_budget < needs.get("min_ram_gb", 60) * 1024:
+            return None
+        placed = {"placement": "strata", "vram_mb": vram_budget, "ram_mb": int(needs.get("min_ram_gb", 60) * 1024)}
         tps = None
         info = None
     else:
@@ -200,18 +230,17 @@ def _evaluate(card: Dict[str, Any], variant: Dict[str, Any], use_case: str, hw: 
             if not variant.get("size_bytes"):
                 return None
             info = _approx_info(int(variant["size_bytes"]), float(card.get("params_b") or 7), card.get("active_params_b"), ctx)
-        reserve = 1536
-        placed = estimator.place(info, ctx, "q8_0", max(0, hw["vram_mb"] - reserve) if hw["vram_mb"] else 0)
+        placed = estimator.place(info, ctx, "q8_0", vram_budget if hw["vram_mb"] else 0)
         uses_ram = placed["ram_mb"] + ((placed.get("vram_mb") or 0) if hw.get("unified_memory") else 0)
-        if uses_ram > max(0, hw["ram_mb"] - estimator.default_ram_reserve_mb(hw["ram_mb"])):
+        if uses_ram > ram_budget:
             return None
         tps = predict_tps(info, placed, hw, engine)
-    measured = _measured_tps(variant["ref"], card, hw)
+    measured, measurement_source = _measured_tps(variant["ref"], card, hw)
     speed = measured or tps
     # Too slow for the use case: kept only so a machine where nothing is fast enough still gets an answer.
     slow = speed is not None and speed < MIN_TPS.get(use_case, 10) and placed["placement"] != "strata"
     return {"card": card, "variant": variant, "context": ctx, "placement": placed, "predicted_tps": tps, "slow": slow,
-            "measured_tps": measured, "installed": variant["ref"] in installed or variant["ref"].replace("ollama:", "") in installed,
+            "measured_tps": measured, "measurement_source": measurement_source, "installed": is_installed, "needs_ollama": needs_ollama,
             "exact": bool(info and exact and "file_bytes" in info)}
 
 
@@ -234,8 +263,8 @@ def _order(c: Dict[str, Any], use_case: str, prefer: str) -> tuple:
     enough) after them. Speed then limits the choice, so it is preferred and judged against the speed the use case
     wants: 2 tok/s for a coding agent ranks far below 10."""
     if c["slow"]:
-        return (1, -_score(c, use_case, "speed", speed_scale=MIN_TPS.get(use_case, 10)))
-    return (0, -_score(c, use_case, prefer))
+        return (bool(c.get("needs_ollama")), 1, -_score(c, use_case, "speed", speed_scale=MIN_TPS.get(use_case, 10)))
+    return (bool(c.get("needs_ollama")), 0, -_score(c, use_case, prefer))
 
 
 def _reason(c: Dict[str, Any], hw: Dict[str, Any], use_case: str) -> str:
@@ -249,9 +278,9 @@ def _reason(c: Dict[str, Any], hw: Dict[str, Any], use_case: str) -> str:
         "partial": "part of it runs from RAM, so it is slower",
         "cpu": "runs on the CPU",
     }[placed["placement"]]
-    speed = f"measured {c['measured_tps']:.0f} tok/s here" if c["measured_tps"] else (
+    speed = f"{c['measured_tps']:.0f} tok/s measured {'on this machine' if c.get('measurement_source') == 'local' else 'on a similar GPU'}" if c["measured_tps"] else (
         f"about {c['predicted_tps']:.0f} tok/s predicted" if c["predicted_tps"] else "")
-    measured_note = next(iter((card.get("measured") or {}).values()), None)
+    measured_note = next(iter((card.get("measured") or {}).items()), None)
     parts = [f"{card['name']}: {where} at {c['context'] // 1024}K context"]
     if speed:
         parts.append(speed)
@@ -259,8 +288,10 @@ def _reason(c: Dict[str, Any], hw: Dict[str, Any], use_case: str) -> str:
         parts.append(f"slower than the {MIN_TPS.get(use_case, 10)} tok/s this use case wants, but the best fit for this machine")
     if c["installed"]:
         parts.append("already downloaded")
+    if c.get("needs_ollama"):
+        parts.append("requires Ollama to be installed")
     if measured_note and not c["measured_tps"]:
-        parts.append(f"LocalDeploy measured: {measured_note}")
+        parts.append(f"Reference on {measured_note[0]}: {measured_note[1]}")
     return "; ".join(parts) + "."
 
 
@@ -325,13 +356,12 @@ def recommend(use_case: str = "coding", prefer: str = "balanced", limit: int = 3
                 options.append(result)
         if options:
             evaluated.append(min(options, key=lambda r: _order(r, use_case, prefer)))
-    evaluated = [r for r in evaluated if not r["slow"]] or evaluated
     evaluated.sort(key=lambda r: _order(r, use_case, prefer))
     top = []
     for r in evaluated[: limit + 3]:
-        exact = _evaluate(r["card"], r["variant"], use_case, hw, installed, exact=online) or r
-        top.append(exact)
-    top = [r for r in top if not r["slow"]] or top
+        exact = _evaluate(r["card"], r["variant"], use_case, hw, installed, exact=online)
+        if exact:
+            top.append(exact)
     top.sort(key=lambda r: _order(r, use_case, prefer))
     picks = []
     for i, r in enumerate(top[:limit], 1):
@@ -339,7 +369,7 @@ def recommend(use_case: str = "coding", prefer: str = "balanced", limit: int = 3
             "rank": i, "score": _score(r, use_case, prefer), "model": {k: r["card"].get(k) for k in ("id", "source", "name", "description", "params_b", "active_params_b", "capabilities", "license", "url")},
             "variant": r["variant"], "engine": r["variant"]["engine"], "context": r["context"], "installed": r["installed"],
             "estimate": {k: r["placement"].get(k) for k in ("placement", "vram_mb", "ram_mb")}, "exact_estimate": r["exact"],
-            "predicted_tps": r["predicted_tps"], "measured_tps": r["measured_tps"], "reason": _reason(r, hw, use_case),
+            "predicted_tps": r["predicted_tps"], "measured_tps": r["measured_tps"], "measurement_source": r["measurement_source"], "reason": _reason(r, hw, use_case),
             "get_and_run": {"ref": r["variant"]["ref"], "engine": r["variant"]["engine"], "use_case": use_case, "context": r["context"]},
         })
     return {"use_case": use_case, "description": USE_CASES[use_case], "prefer": prefer, "hardware": hw, "picks": picks,

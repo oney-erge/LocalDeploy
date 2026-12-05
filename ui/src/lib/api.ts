@@ -348,6 +348,7 @@ export type Pick = {
   estimate: { placement?: string; vram_mb?: number; ram_mb?: number };
   predicted_tps?: number | null;
   measured_tps?: number | null;
+  measurement_source?: "local" | "reference" | null;
   reason: string;
   get_and_run: { ref: string; engine: string; use_case: string; context?: number };
 };

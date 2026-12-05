@@ -55,14 +55,54 @@ def _machine(monkeypatch, vram_gb: int, ram_gb: int, gpu: str):
 def test_recommender_ranks_what_fits_this_machine(monkeypatch):
     _machine(monkeypatch, 32, 64, "NVIDIA GeForce RTX 5090")
     picks = recommender.recommend("coding", online=False)["picks"]
-    assert picks[0]["engine"] == "strata", "the strongest model runs on a 32 GB GPU with 64 GB of RAM"
     assert all(p["reason"] for p in picks) and len(picks) == 3
+    assert all(p["engine"] != "strata" for p in picks), "60 GB plus the system reserve exceeds 64 GB"
 
     _machine(monkeypatch, 8, 16, "NVIDIA GeForce RTX 4060")
     picks = recommender.recommend("coding", online=False)["picks"]
     refs = [p["variant"]["ref"] for p in picks]
     assert "strata:qwen/IQ3_S" not in refs, "Strata needs 60 GB of RAM"
     assert all(p["estimate"]["vram_mb"] <= 8 * 1024 for p in picks if p["estimate"]["placement"] == "gpu")
+
+
+def test_recommender_accounts_for_free_memory(monkeypatch):
+    from localdeploy.strata import cli
+
+    monkeypatch.setattr(cli, "find_strata", lambda: "strata")
+    hw = {"gpu": "RTX 5090", "vram_mb": 32768, "ram_mb": 65536, "vram_available_mb": 20000,
+          "ram_available_mb": 30000, "vram_reserve_mb": 1536, "ram_reserve_mb": 6144,
+          "unified_memory": False, "bandwidth_gbs": 1792}
+    card = next(c for c in curated.entries() if any(v["engine"] == "strata" for v in c["variants"]))
+    variant = next(v for v in card["variants"] if v["engine"] == "strata")
+    assert recommender._evaluate(card, variant, "coding", hw, {}, exact=False) is None
+
+
+def test_recommender_accounts_for_disk_and_engine_readiness(monkeypatch):
+    monkeypatch.setattr(recommender, "_measured_tps", lambda *args: (None, None))
+    hw = {"gpu": "GPU", "vram_mb": 8192, "ram_mb": 32768, "bandwidth_gbs": 400,
+          "ollama_ready": False, "ollama_disk_free": 100, "model_disk_free": 10**10}
+    card = {"name": "Example", "params_b": 1, "rank": {"chat": 1}}
+    variant = {"ref": "example:latest", "engine": "ollama", "size_bytes": 1000}
+    assert recommender._evaluate(card, variant, "chat", hw, {}, exact=False) is None
+    hw["ollama_disk_free"] = 10**10
+    pick = recommender._evaluate(card, variant, "chat", hw, {}, exact=False)
+    assert pick and pick["needs_ollama"]
+    assert "requires Ollama" in recommender._reason(pick, hw, "chat")
+
+
+def test_get_and_run_preserves_name_if_start_fails(monkeypatch, tmp_path):
+    from unittest.mock import Mock
+    from localdeploy.hub import config, scheduler
+
+    monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "config.json"))
+    monkeypatch.setattr(getrun, "_installed_ollama", lambda tag: True)
+    monkeypatch.setattr(scheduler, "is_running", lambda dep: False)
+    monkeypatch.setattr(scheduler, "start", Mock(side_effect=RuntimeError("start failed")))
+    config.upsert_deployment("existing", {"engine": "ollama", "model": "old", "kind": "chat"})
+    config.set_name("local/chat", "existing")
+    with pytest.raises(RuntimeError, match="start failed"):
+        getrun.get_and_run(Mock(), "new", "ollama", name="local/chat", check=False)
+    assert config.names()["local/chat"] == "existing"
 
 
 def test_recommender_rejects_unknown_use_cases():

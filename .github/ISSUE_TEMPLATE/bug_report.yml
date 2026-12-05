@@ -16,6 +16,16 @@ body:
       label: OS and version
       placeholder: Windows 11, macOS 15, or Ubuntu 24.04
   - type: input
+    id: version
+    attributes:
+      label: LocalDeploy version and install method
+      description: Run localdeploy --version and say whether you used pip, a clone, or Docker.
+  - type: input
+    id: hardware
+    attributes:
+      label: GPU and RAM
+      placeholder: CPU only, 16 GB RAM
+  - type: input
     id: backend
     attributes:
       label: Backend

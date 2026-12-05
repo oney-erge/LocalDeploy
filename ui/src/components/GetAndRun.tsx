@@ -27,6 +27,7 @@ export function GetAndRun({ variant, useCase, pick, onClose }: {
   const [confirmedTarget, setConfirmedTarget] = useState("");
   const [jobId, setJobId] = useState<string | null>(null);
   const [terminal, setTerminal] = useState<Job["state"]>();
+  const [check, setCheck] = useState(false);
   const names = useQuery({
     queryKey: ["running"],
     queryFn: () => api.get<{ names: Record<string, string> }>("/hub/running"),
@@ -41,7 +42,7 @@ export function GetAndRun({ variant, useCase, pick, onClose }: {
         use_case: useCase,
         context: pick?.context,
         name: name.trim() || undefined,
-        check: true,
+        check,
       }).then(ok),
     onSuccess: ({ job }) => {
       setJobId(job.id);
@@ -66,7 +67,8 @@ export function GetAndRun({ variant, useCase, pick, onClose }: {
           </>
         )}
       </dl>
-      <p className="text-sm text-muted">LocalDeploy downloads files if needed, starts the model, and runs a quick check.</p>
+      <p className="text-sm text-muted">LocalDeploy downloads files if needed and starts the model.</p>
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={check} disabled={active || done} onChange={(event) => setCheck(event.target.checked)} /> Run a speed and quality check</label>
       <div className="flex flex-wrap items-end gap-2">
         <Field label="Name clients use" className="min-w-0 flex-1 basis-56">
           <Input value={name} onChange={(event) => {
@@ -94,7 +96,7 @@ export function GetAndRun({ variant, useCase, pick, onClose }: {
       {jobId && <JobView jobId={jobId} onDone={(job) => setTerminal(job.state)} />}
       {done && (
         <div className="flex gap-3 text-sm font-medium text-accent">
-          {!["embed", "rerank"].includes(useCase) && <Link className="underline" to="/chat" onClick={onClose}>Open Chat</Link>}
+          {!["embed", "rerank"].includes(useCase) && <Link className="underline" to={`/chat?model=${encodeURIComponent(name.trim())}`} onClick={onClose}>Open Chat</Link>}
           <Link className="underline" to="/run" onClick={onClose}>View deployment</Link>
         </div>
       )}

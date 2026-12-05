@@ -229,6 +229,7 @@ def test_discover_searches_opens_a_model_and_gets_and_runs_it(ui):
     variants.get_by_role("button", name="Get & run").nth(1).click()
     page.get_by_role("button", name="Get & run").last.click()
     page.locator("[data-job-state='done']").wait_for()
+    assert "model=local%2Fcoder" in page.get_by_role("link", name="Open Chat").get_attribute("href")
 
 
 def test_library_and_adding_a_model_file(ui, tmp_path):

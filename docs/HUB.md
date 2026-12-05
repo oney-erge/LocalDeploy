@@ -106,20 +106,20 @@ Settings → Quantization quality check sends the same benchmark tests, with gre
 **The recommender** (`localdeploy recommend <use case>`, `GET /hub/recommend`) works in five steps:
 1. It reads this machine: GPU, VRAM, RAM, and the GPU's memory bandwidth.
 2. It gathers candidates: the curated list, the models on your disk, and widely used models from the Ollama library.
-3. It checks each candidate's best variant. Memory comes from the model file's header (read remotely before a download), placement follows llama.cpp's `--fit`, and speed is predicted from bandwidth or taken from a measurement made here.
+3. It checks each candidate's best variant against available memory and disk space. Memory comes from the model file's header (read remotely before a download), placement follows llama.cpp's `--fit`, and speed is predicted from bandwidth or taken from a measurement. Reference measurements identify the hardware used.
 4. It ranks by quality, fit and speed. The `prefer` setting (`balanced`, `quality` or `speed`) shifts the balance.
 5. It returns the top picks, each with a reason in one sentence.
 
 **Get & run** (`localdeploy get`, `POST /hub/get-and-run`) takes a reference: an Ollama tag, `hf:<repo>/<file>.gguf`, `strata:<catalog id>`, or a Hugging Face repo for vLLM/Afterimage. Then it:
 1. downloads what is missing through the queue;
-2. creates the deployment and names it;
-3. starts it;
-4. runs the quick check;
+2. creates the deployment;
+3. starts it and optionally runs the quick check (the UI offers it as a choice);
+4. updates its names after those steps succeed;
 5. optionally makes the name a client's default.
 
 **Pick the best model for me** (`localdeploy pick <use case>`, `POST /hub/pick-best`) does this for the recommender's top pick and gives it the use-case name (`local/coder` for coding).
 
-**Downloads** (`localdeploy downloads`, `/hub/downloads`) run one at a time. They resume after a pause or a gateway restart and are verified against published checksums.
+**Downloads** (`localdeploy downloads`, `/hub/downloads`) run one at a time. They resume after a pause or a gateway restart. Files are verified when the source provides a checksum.
 
 ## Measuring on this machine
 

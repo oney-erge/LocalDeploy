@@ -131,10 +131,8 @@ def get_and_run(job: Any, ref: str, engine: str, use_case: str = "chat", name: O
     # A name of its own unless the use-case name is all that was asked for (pick-best).
     if name or not (take_use_case_name and takes_use_case):
         chosen = name or f"local/{slug(ref.split('/')[-1].replace('.gguf', ''))}"
-        config.set_name(chosen, dep_id)
         result["names"].append(chosen)
     if takes_use_case:
-        config.set_name(use_case_name, dep_id)
         result["names"].append(use_case_name)
     library._CACHE["items"] = None  # noqa: SLF001
     _ensure_llamacpp(job, dep_id)
@@ -144,6 +142,15 @@ def get_and_run(job: Any, ref: str, engine: str, use_case: str = "chat", name: O
     if check:
         job.update(phase="check", message="Quick check")
         result["quickcheck"] = quickcheck.run(dep_id, job=job)
+    def assign_names(hub: Dict[str, Any], _cfg: Dict[str, Any]) -> None:
+        current = hub.setdefault("names", {})
+        for selected in result["names"]:
+            if current.get(selected) != names.get(selected):
+                raise RuntimeError(f"{selected} changed while the model was starting. Review the name and retry.")
+        for selected in result["names"]:
+            current[selected] = dep_id
+
+    config.save_hub(assign_names)
     if client_default:
         from . import clients
 

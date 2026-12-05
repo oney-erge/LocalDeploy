@@ -90,9 +90,9 @@ function Snippets({ names }: { names: string[] }) {
         }
       />
       <ErrorNote error={snippets.error} />
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
         {(snippets.data?.cards || []).map((card) => (
-          <div key={card.label}>
+          <div key={card.label} className="min-w-0">
             <p className="mb-1 text-sm font-medium">{card.label}</p>
             <CodeBlock code={card.snippet} />
           </div>

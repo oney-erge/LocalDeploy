@@ -4,6 +4,12 @@ All notable changes to this project should be documented here.
 
 ## 0.8.0
 
+### Launch fixes
+
+- Recommendations account for available memory and disk space, identify engine prerequisites, and label reference speed measurements.
+- Get & run preserves an existing name if starting its replacement fails. The optional check can be skipped and Open Chat selects the new name.
+- The Clients page keeps snippets and their copy controls usable at narrow widths.
+
 ### A new user's first session, tested end to end (roadmap W8)
 
 - **`scripts/journey.py`** opens the UI in Chromium against a fresh install and does what a new user does, with

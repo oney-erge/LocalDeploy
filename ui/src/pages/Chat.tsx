@@ -2,7 +2,7 @@
 // OpenAI-compatible API: streaming, reasoning, images, tool calls, tok/s, and two models side by side.
 import { useMemo, useRef, useState, useSyncExternalStore, type FC } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import {
   AssistantRuntimeProvider,
   ComposerPrimitive,
@@ -345,12 +345,13 @@ function SharedComposer({ left, right }: { left: AssistantRuntime; right: Assist
 }
 
 export default function ChatPage() {
+  const [searchParams] = useSearchParams();
   const models = useQuery({
     queryKey: ["v1-models"],
     queryFn: () => api.get<{ data: Array<{ id: string; localdeploy?: { kind?: string; loaded?: boolean; engine?: string } }> }>("/v1/models"),
   });
   const chatModels = (models.data?.data || []).filter((m) => !m.localdeploy?.kind || m.localdeploy.kind === "chat");
-  const [model, setModel] = useState("");
+  const [model, setModel] = useState(() => searchParams.get("model") || "");
   const [modelB, setModelB] = useState("");
   const [compare, setCompare] = useState(false);
   const [settings, setSettings] = useState<Settings>({ system: "", temperature: "", maxTokens: "", reasoning: "default", tools: "" });

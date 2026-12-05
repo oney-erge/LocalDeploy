@@ -35,12 +35,16 @@ Use `.\run.ps1` from PowerShell. Add an action after any launcher, such as
 `.\run.ps1 doctor` or `./run.sh docker`. The default `run` action waits for
 LocalDeploy to become ready before opening the UI.
 
-Install from PyPI when Python and Ollama are already available:
+Install from PyPI with Python 3.11 or later:
 
 ```bash
 python -m pip install localdeploy
 localdeploy
 ```
+
+On Home, choose Chat, review a recommended model and select **Get & run**.
+llama.cpp can be installed from the UI. Models from the Ollama library require
+Ollama to be installed and running. CPU-only machines can run smaller models.
 
 The launchers below can also set up a local clone and help install prerequisites.
 
@@ -81,7 +85,8 @@ The launcher starts Ollama when it is installed but not already reachable, then 
 
 ### Docker
 
-The published container bundles Ollama, so Python is not needed on the host:
+The published container bundles Ollama, so Python is not needed on the host.
+The published image currently targets Linux amd64:
 
 ```bash
 docker run -d --name localdeploy \

@@ -28,24 +28,28 @@ pip install localdeploy
 localdeploy                 # opens http://localhost:8000/ui
 ```
 
-The welcome page installs an engine (the official llama.cpp build for your GPU or
-CPU) and picks a first model. Other ways in:
+On Home, select Chat, choose **Pick the best model for me**, review the download,
+and select **Get & run**. Open Chat and try “Hello, what can you help me with?”
+The welcome page can install llama.cpp for your GPU or CPU. Ollama is needed
+for models pulled from the Ollama library. CPU-only machines can run smaller
+models, though responses may be slower. Other ways in:
 
 | | |
 |---|---|
 | Windows, macOS, Linux without Python set up | `git clone https://github.com/oney-erge/LocalDeploy.git`, then `run.bat`, `./run.command` or `./run.sh` |
 | Docker (Ollama included) | `docker compose up`, then open http://localhost:8000/ui |
-| No install | `uvx localdeploy` |
+| Run with uv | `uvx localdeploy` |
 
 [Installation](docs/INSTALL.md) has the details, including the NVIDIA GPU in Docker.
+If setup fails, [report an install problem](https://github.com/oney-erge/LocalDeploy/issues/new?template=bug_report.yml).
 
 ## What it does
 
 - **Recommends what fits.** Pick a use case (coding agent, chat, vision, long
   documents, fast helper, embeddings, rerank) and get models ranked for this
   machine, with the exact quant, the memory it needs and the speed to expect.
-- **Gets and runs in one click.** Download (resumable, checksum-verified),
-  deploy on the right engine, start, run a one-minute speed and quality check,
+- **Gets and runs in one click.** Download, deploy on the right engine, start,
+  optionally run a speed and quality check,
   and give it a name.
 - **Searches everywhere.** Hugging Face, the Ollama library, LM Studio's picks,
   ModelScope and a curated list, plus your own GGUF files and URLs. Open a result

@@ -2,7 +2,8 @@
 
 LocalDeploy serves its UI at `http://127.0.0.1:8000/ui` by default. It is a React app (source in `ui/`) whose build ships inside the package, so running it needs no Node and loads nothing from the internet.
 
-Set `ENABLE_WEB_UI=false` if you only want the API.
+Use `localdeploy --no-browser` to run the API without opening a browser. Setting
+`ENABLE_WEB_UI=false` also disables the model hub and its client-facing names.
 
 ## Start it
 
@@ -19,7 +20,7 @@ On macOS and Linux:
 ./run.sh       # Linux
 ```
 
-For API-only startup, use `.\run.ps1 -NoBrowser` on Windows or `./run.sh --no-browser` on macOS and Linux. The lower-level `.\scripts\start.ps1 -Foreground` command exposes development-specific foreground logging.
+To start without opening a browser, use `.\run.ps1 -NoBrowser` on Windows or `./run.sh --no-browser` on macOS and Linux. The lower-level `.\scripts\start.ps1 -Foreground` command exposes development-specific foreground logging.
 
 The launchers read `API_HOST` and `API_PORT` from `.env`. When the server binds to `0.0.0.0`, the local browser link still uses `127.0.0.1`. On macOS and Linux, `start.sh` starts an installed Ollama server when needed. Use `START_OLLAMA=false` when Ollama is managed elsewhere, and `./scripts/stop.sh --ollama` to stop a server started by the launcher.
 
