@@ -66,6 +66,38 @@ requested.
 - Treat packaging, installers, model deletion, process control, and network
   exposure as high-impact surfaces.
 
+## React UI design and release discipline
+
+Before changing UI, read `docs/UX_RELEASE_AUDIT.md` for launch-critical flows and
+regression cases. Consult the upstream [React best practices](https://github.com/vercel-labs/agent-skills/tree/main/skills/react-best-practices),
+[Web Interface Guidelines](https://github.com/vercel-labs/agent-skills/tree/main/skills/web-design-guidelines)
+and [assistant-ui runtime guidance](https://www.assistant-ui.com/docs/runtimes/custom/local-runtime)
+when relevant. They are development references, not runtime dependencies; do not
+introduce cloud services or automatically install unreviewed skills.
+
+- Keep the UI a local-first desktop control center, not a marketing landing page.
+  Use the existing semantic Tailwind tokens, Radix primitives, shared components,
+  and a restrained accent; do not mix competing component systems.
+- Make hardware, fit, model state, and the next meaningful action visually clear.
+  Distinguish estimated, measured, unknown, and stale values. Never use color alone.
+- Design the empty, loading, disconnected, offline, unauthorized, failure, partial
+  success, cancellation, and retry states before treating a flow as complete.
+- Show download size, destination, likely placement, context and consequences
+  before starting a costly operation. Keep advanced options discoverable without
+  making them mandatory. Destructive actions require specific confirmation.
+- Keep jobs discoverable across navigation and reload; prevent duplicate actions
+  while active, expose cancellation errors and allow deliberate retry after failure.
+- Use TanStack Query for remote state, local state for ephemeral UI, typed API
+  adapters, and abortable streams with explicit completion/error handling.
+  Validate against the exact input snapshot before enabling a consequential action.
+- Meet WCAG 2.2 AA contrast and keyboard requirements; support reduced motion,
+  visible focus, descriptive accessible names, zoom and narrow layouts. Test both
+  themes. Use tabular numbers and consistent units for hardware and timings.
+- Verify meaningful interactions in Playwright (not just page loads). Cover real
+  packaged assets, a clean installation and failure paths. Do not claim GPU/model
+  behavior based only on mocked responses. Build from source and commit matching
+  assets per the frontend build contract.
+
 ## Verification
 
 - Documentation or guidance only: verify referenced paths and run
