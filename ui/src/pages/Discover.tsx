@@ -186,7 +186,7 @@ function Shelf({ useCase }: { useCase: string }) {
                 </div>
                 <p className="text-sm">{p.reason}</p>
                 <p className="text-xs text-muted">
-                  {p.variant.quant} · {gb(p.estimate.vram_mb)} VRAM + {gb(p.estimate.ram_mb)} RAM · {p.measured_tps ? `measured ${tps(p.measured_tps)}` : p.predicted_tps ? `about ${tps(p.predicted_tps)}` : ""}
+                  {p.variant.quant} · {gb(p.estimate.vram_mb)} VRAM + {gb(p.estimate.ram_mb)} RAM · {p.measured_tps ? `${tps(p.measured_tps)} ${p.measurement_source === "local" ? "measured here" : "reference"}` : p.predicted_tps ? `about ${tps(p.predicted_tps)}` : ""}
                 </p>
                 <Button variant="primary" size="sm" className="mt-auto" onClick={() => setChosen(p)}>
                   Get &amp; run
