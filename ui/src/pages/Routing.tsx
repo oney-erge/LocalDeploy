@@ -8,7 +8,9 @@ import { Badge, Button, Card, CardTitle, Field, Input, Select, Spinner, Switch, 
 import { Empty, ErrorNote, JobView, Note, PageHeader } from "../components/common";
 
 type Route = { description: string; target: string };
-type Spec = { decision: string; question: string; routes: Record<string, Route>; threshold: number; fallback: string; images?: string | null; sticky: boolean };
+type Signal = { question?: string; threshold?: number; action?: "flag" | "block" };
+type Spec = { decision: string; question: string; routes: Record<string, Route>; threshold: number; fallback: string; images?: string | null; sticky: boolean;
+  reasoning?: Signal | boolean | null; guard?: Signal | null };
 type Stats = { requests: number; by_target: Record<string, number>; by_reason: Record<string, number>; decision_ms_median: number | null; confidence_histogram: number[] };
 type RoutersResponse = { routers: Record<string, Spec & { stats: Stats }>; suggestion: (Spec & { name: string }) | null };
 type ModelsResponse = { data: Array<{ id: string; localdeploy?: { kind?: string } }> };
@@ -31,6 +33,8 @@ function RouterCard({ name, spec, onEdit }: { name: string; spec: Spec & { stats
       <p className="mb-2 text-sm text-muted">
         {spec.decision} asks “{spec.question}”. Sure at {pct(spec.threshold)}, otherwise {spec.fallback}.
         {spec.images ? ` Images go to ${spec.images}.` : ""} {spec.sticky ? "A conversation stays on its model." : ""}
+        {spec.reasoning ? " Turns reasoning on only for messages that need it." : ""}
+        {spec.guard && typeof spec.guard === "object" ? ` Guard: ${spec.guard.action === "block" ? "blocks" : "flags"} prompt injection.` : ""}
       </p>
       <ul className="mb-3 flex flex-col gap-1 text-sm">
         {Object.entries(spec.routes).map(([option, r]) => (
@@ -122,8 +126,18 @@ function Builder({ initialName, initial, decisions, chats, editing, onDone }: {
           </Select>
         </Field>
       </div>
-      <div className="mt-3">
+      <div className="mt-3 flex flex-col gap-2">
         <Switch checked={spec.sticky} onChange={(v) => set("sticky", v)} label="Keep a conversation on its model (keeps its prompt cache)" />
+        <Switch checked={!!spec.reasoning} onChange={(v) => set("reasoning", v ? true : null)} label="Turn reasoning on only for messages that need it (asked in the same step)" />
+        <div className="flex flex-wrap items-center gap-2">
+          <Switch checked={!!spec.guard} onChange={(v) => set("guard", v ? { action: "flag" } : null)} label="Guard against prompt injection" />
+          {spec.guard && (
+            <Select aria-label="Guard action" className="w-56" value={(spec.guard as Signal).action || "flag"} onChange={(e) => set("guard", { ...(spec.guard as Signal), action: e.target.value as "flag" | "block" })}>
+              <option value="flag">Flag it (a response header)</option>
+              <option value="block">Block it (the request is refused)</option>
+            </Select>
+          )}
+        </div>
       </div>
       <div className="mt-4 grid gap-3 md:grid-cols-[1fr_auto] md:items-end">
         <Field label="Try it: one message per line"><Textarea rows={3} value={samples} onChange={(e) => setSamples(e.target.value)} /></Field>

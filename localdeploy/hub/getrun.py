@@ -141,6 +141,8 @@ def get_and_run(job: Any, ref: str, engine: str, use_case: str = "chat", name: O
                 info = None
             size = (paths.models_dir() / run_ref[3:]).stat().st_size if run_ref.startswith("hf:") else None
             chosen = decisions.choose_device(device, (info or {}).get("params_b"), size)
+            if fields.get("engine") in decisions.GPU_ONLY_ENGINES:
+                chosen = "gpu"  # vLLM serves decision checkpoints on the GPU only
             fields["settings"] = {**((existing or {}).get("settings") or {}), **decisions.deployment_settings(chosen)}
             # On the CPU it is asked on every request and holds about 1 GB of RAM: it stays loaded. On the GPU it keeps the
             # usual idle stop, so it does not hold GPU memory a language model could use.

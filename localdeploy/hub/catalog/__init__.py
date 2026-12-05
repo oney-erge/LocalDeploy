@@ -120,7 +120,10 @@ def search(query: str = "", source: Optional[str] = None, use_case: Optional[str
         if source and name != source:
             continue
         try:
-            results.extend(module.search(query, limit=limit))
+            if use_case and use_case in getattr(module, "USE_CASE_SEARCH", ()):
+                results.extend(module.search(query, limit=limit, use_case=use_case))  # e.g. Hugging Face's decision-model tag
+            else:
+                results.extend(module.search(query, limit=limit))
         except Exception as exc:  # noqa: BLE001
             errors[name] = str(exc)
     if use_case:

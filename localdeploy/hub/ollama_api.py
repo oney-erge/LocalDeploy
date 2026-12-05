@@ -57,13 +57,14 @@ def _target(model: Optional[str]) -> Tuple[Optional[str], Optional[Dict[str, Any
     return dep_id, config.get_deployment(dep_id)
 
 
-async def _routed_target(model: Optional[str], body: Dict[str, Any], generate: bool = False) -> Tuple[Optional[str], Optional[Dict[str, Any]]]:
-    """Like _target, but a router (local/auto) first chooses the name from the request. Routing asks a decision model,
-    which blocks, so it runs off the event loop."""
+async def _routed_target(model: Optional[str], body: Dict[str, Any],
+                         generate: bool = False) -> Tuple[Optional[str], Optional[Dict[str, Any]], Dict[str, Any]]:
+    """Like _target, but a router (local/auto) first chooses the name from the request, and may turn thinking on or off
+    for it. Routing asks a decision model, which blocks, so it runs off the event loop."""
     from . import routing
 
     if not routing.is_router(model):
-        return _target(model)
+        return (*_target(model), body)
     from starlette.concurrency import run_in_threadpool
 
     view = body
@@ -71,7 +72,9 @@ async def _routed_target(model: Optional[str], body: Dict[str, Any], generate: b
         view = {"system": body.get("system"), "messages": [{"role": "user", "content": body.get("prompt") or "",
                                                               "images": body.get("images")}]}
     routed = await run_in_threadpool(routing.route, str(model), "ollama", view)
-    return routed["dep_id"], config.get_deployment(routed["dep_id"])
+    if "think" in routed["body"] and "think" not in body:
+        body = {**body, "think": routed["body"]["think"]}
+    return routed["dep_id"], config.get_deployment(routed["dep_id"]), body
 
 
 def _ollama_passthrough(path: str, body: Dict[str, Any], stream: bool) -> Response:
@@ -335,11 +338,13 @@ async def show(request: Request) -> Response:
 
 @router.post("/chat")
 async def chat(request: Request) -> Response:
-    from .routing import RoutingError
+    from .routing import Blocked, RoutingError
 
     body = await request.json()
     try:
-        dep_id, dep = await _routed_target(body.get("model"), body)
+        dep_id, dep, body = await _routed_target(body.get("model"), body)
+    except Blocked as exc:
+        return _error(400, str(exc))
     except RoutingError as exc:
         return _error(503, str(exc))
     stream = bool(body.get("stream", True))
@@ -363,11 +368,13 @@ async def chat(request: Request) -> Response:
 
 @router.post("/generate")
 async def generate(request: Request) -> Response:
-    from .routing import RoutingError
+    from .routing import Blocked, RoutingError
 
     body = await request.json()
     try:
-        dep_id, dep = await _routed_target(body.get("model"), body, generate=True)
+        dep_id, dep, body = await _routed_target(body.get("model"), body, generate=True)
+    except Blocked as exc:
+        return _error(400, str(exc))
     except RoutingError as exc:
         return _error(503, str(exc))
     stream = bool(body.get("stream", True))

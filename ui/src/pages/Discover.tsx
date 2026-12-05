@@ -226,7 +226,9 @@ export default function DiscoverPage() {
     queryFn: () =>
       api
         .get<{ success: boolean; error?: string; results: CatalogCard[]; errors: Record<string, string> }>(
-          `/hub/discover?q=${encodeURIComponent(submitted || "")}&limit=30${source ? `&source=${source}` : ""}`,
+          // Decision models are a different kind of model: that use case filters the search to them. The others only
+          // set what the estimate and Get & run are for.
+          `/hub/discover?q=${encodeURIComponent(submitted || "")}&limit=30${source ? `&source=${source}` : ""}${useCase === "decision" ? "&use_case=decision" : ""}`,
         )
         .then(ok),
   });

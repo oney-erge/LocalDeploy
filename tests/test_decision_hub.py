@@ -210,6 +210,35 @@ def test_decision_is_a_use_case_everywhere():
     assert {r["key"] for r in found} >= {"d3-lite", "d3-mini"}
 
 
+def test_hugging_face_search_finds_decision_models_by_their_tag(monkeypatch, hub_config):  # noqa: F811
+    from localdeploy.hub import catalog
+    from localdeploy.hub.catalog import huggingface
+
+    calls = []
+    gguf_repo = {"id": "ggml-org/vllm-d3-lite-GGUF", "pipeline_tag": "image-text-to-text",
+                 "tags": ["gguf", "decision-model", "license:apache-2.0"]}
+    full_repo = {"id": "vllm-sr/d3-lite", "pipeline_tag": "zero-shot-classification", "tags": ["safetensors", "decision-model"]}
+
+    def api(path, **params):
+        calls.append((path, params))
+        if path.startswith("models/"):
+            return full_repo if path == "models/vllm-sr/d3-lite" else []
+        if params.get("filter") == "decision-model":
+            return [gguf_repo, full_repo]
+        return [gguf_repo, {"id": "Qwen/Qwen3.5-9B", "pipeline_tag": "text-generation", "tags": []}]
+
+    monkeypatch.setattr(huggingface, "_api", api)
+    found = catalog.search("d3-decision-test", source="huggingface", use_case="decision")["results"]
+    assert calls[0][1]["filter"] == "decision-model", "a decision search asks the Hub for the tag"
+    assert [r["key"] for r in found] == ["ggml-org/vllm-d3-lite-GGUF", "vllm-sr/d3-lite"]
+    assert all(r["use_cases"] == ["decision"] for r in found), "not a vision or chat model because of its pipeline tag"
+    general = huggingface.search("d3-general-test", limit=5)
+    assert "filter" not in calls[-1][1]
+    assert {r["key"]: r["use_cases"] for r in general}["ggml-org/vllm-d3-lite-GGUF"] == ["decision"]
+    detail = huggingface.detail("vllm-sr/d3-lite")
+    assert [v["engine"] for v in detail["variants"]] == ["vllm"], "Afterimage does not serve decision checkpoints"
+
+
 def test_mcp_decide_builds_a_choice_or_a_yes_no_question():
     pytest.importorskip("mcp")
     import asyncio
@@ -232,3 +261,12 @@ def test_mcp_decide_builds_a_choice_or_a_yes_no_question():
     asyncio.run(run())
     assert calls[0][:2] == ("POST", "/v1/systemone") and calls[0][2]["questions"]["answer"]["type"] == "choice"
     assert calls[1][2]["questions"]["answer"]["type"] == "noul" and calls[1][2]["model"] == "local/router"
+
+
+def test_vllm_serves_decision_checkpoints_on_the_gpu_only(with_router, monkeypatch):
+    from localdeploy.hub.engines import vllm
+
+    assert "decision" in vllm.ENGINE.kinds and vllm.ENGINE.systemone_model, "vLLM hosts several models: it is told which"
+    vllm_dep = {"id": "vd", "engine": "vllm", "kind": "decision", "settings": decisions.deployment_settings("cpu")}
+    assert not decisions.on_cpu(vllm_dep), "a vLLM decision model holds GPU memory, so it is never a CPU companion"
+    assert vllm.ENGINE.tune_candidates(vllm_dep, None) == []
