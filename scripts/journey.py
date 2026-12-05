@@ -385,6 +385,9 @@ def new_user(j: Journey, engine: str, model: dict[str, str], name: str, prompt: 
         expect(card).to_be_visible(timeout=30_000)
         j.pause()
         j.click(card.get_by_role("button", name=f"Delete {dep}"))
+        confirm = page.get_by_role("dialog")  # the app asks, and says the model file stays
+        expect(confirm).to_contain_text("The model file stays on disk")
+        j.click(confirm.get_by_role("button", name="Delete", exact=True))
         expect(card).to_have_count(0, timeout=30_000)
         return f"deleted the deployment {dep}; the file stays"
 

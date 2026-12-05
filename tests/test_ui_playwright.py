@@ -337,7 +337,7 @@ def test_benchmark_runs_a_suite_and_a_quick_check(ui):
     ui.fake_sse("**/benchmark/run", events)
     ui.fake_json("**/benchmark/history/save", {"success": True, "id": "run-test"})
     page = ui.open("benchmark")
-    page.get_by_role("button", name="Run").click()
+    page.get_by_role("button", name="Run", exact=True).click()  # saved runs have "Delete run …" buttons
     page.locator("[data-testid='leaderboard']").get_by_text("75%").wait_for()
     ui.shot("benchmark")
     ui.fake_job("**/hub/quickcheck/*", "job-qc", {"decode_tps": 92.5, "prefill_tps": 2400.0, "ttft_s": 0.21, "quality": 0.8}, label="Quick check")

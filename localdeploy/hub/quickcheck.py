@@ -21,9 +21,13 @@ from .engines import get as get_engine, settings_hash
 _FILLER = " ".join(f"Note {i}: the cache keeps recent entries and evicts the oldest when it is full." for i in range(400))
 
 
-def _stream(base: str, model: str, headers: Dict[str, str], prompt: str, max_tokens: int) -> Dict[str, Any]:
+def _stream(base: str, model: str, headers: Dict[str, str], prompt: str, max_tokens: int, engine: str = "") -> Dict[str, Any]:
     body = {"model": model, "messages": [{"role": "user", "content": prompt}], "max_tokens": max_tokens, "temperature": 0,
             "stream": True, "stream_options": {"include_usage": True}, "chat_template_kwargs": {"enable_thinking": False}}
+    if engine == "ollama":  # called directly, not through the proxy: Ollama turns thinking off its own way
+        from .proxy import _thinking_off_for_ollama
+
+        _thinking_off_for_ollama(body)
     started = time.time()
     first: Optional[float] = None
     chunks = 0
@@ -119,13 +123,13 @@ def run(dep_id: str, job: Any = None, quality: bool = True) -> Dict[str, Any]:
         if job:
             job.update(phase="speed", message="Measuring speed")
         prompt = "Write a Python function that checks whether a string is a palindrome, with a docstring."
-        _stream(base, model, headers, prompt, 64)  # warm-up: fresh servers fill caches (Strata's expert cache) first
-        short = _stream(base, model, headers, prompt, 256)
+        _stream(base, model, headers, prompt, 64, dep["engine"])  # warm-up: fresh servers fill caches (Strata's expert cache)
+        short = _stream(base, model, headers, prompt, 256, dep["engine"])
         context = int(dep.get("context") or 8192)
         # A unique first line, so a prompt cache from an earlier check cannot answer for the prompt reading.
         nonce = f"Session {uuid.uuid4().hex}. "
         long_prompt = nonce + (_FILLER if context >= 16384 else _FILLER[: len(_FILLER) // 4])
-        long = _stream(base, model, headers, long_prompt + "\n\nIn one sentence, what does the cache do?", 32)
+        long = _stream(base, model, headers, long_prompt + "\n\nIn one sentence, what does the cache do?", 32, dep["engine"])
         out.update({"decode_tps": short["decode_tps"], "ttft_s": short["ttft_s"],
                     "prefill_tps": round((long["prompt_tokens"] or 0) / max(long["ttft_s"], 1e-3), 1) if long["prompt_tokens"] else None,
                     "long_prompt_tokens": long["prompt_tokens"]})
@@ -138,7 +142,8 @@ def run(dep_id: str, job: Any = None, quality: bool = True) -> Dict[str, Any]:
             scores = []
             for test in _quality_tests():
                 try:
-                    answer = _stream(base, model, headers, test.prompt, min(1024, max(256, test.max_output_tokens * 2)))
+                    answer = _stream(base, model, headers, test.prompt, min(1024, max(256, test.max_output_tokens * 2)),
+                                     dep["engine"])
                     score = float(test.grader(benchmark.strip_thinking_tags(answer["text"])))
                 except Exception as exc:  # noqa: BLE001 - one failed question scores zero, it does not stop the check
                     score = 0.0

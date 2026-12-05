@@ -101,6 +101,7 @@ function LogsDialog({ dep, onClose }: { dep: Deployment; onClose: () => void }) 
 function DeploymentRow({ dep, names, onLogs, onSpeedups, isDefault }: { dep: Deployment; names: string[]; onLogs: () => void; onSpeedups: () => void; isDefault: boolean }) {
   const invalidate = useInvalidate();
   const [jobId, setJobId] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const call = useMutation({
     mutationFn: ({ path, body, method }: { path: string; body?: unknown; method?: "post" | "del" }) =>
       (method === "del" ? api.del<JobResponse>(path) : api.post<JobResponse>(path, body ?? {})).then(ok),
@@ -182,7 +183,7 @@ function DeploymentRow({ dep, names, onLogs, onSpeedups, isDefault }: { dep: Dep
               )}
             </>
           ) : (
-            <Button size="sm" variant="ghost" aria-label={`Delete ${dep.id}`} onClick={() => window.confirm(`Delete the deployment ${dep.id}? The model file stays.`) && call.mutate({ path: base, method: "del" })}>
+            <Button size="sm" variant="ghost" aria-label={`Delete ${dep.id}`} onClick={() => setConfirmDelete(true)}>
               <Trash2 className="h-3.5 w-3.5" aria-hidden />
             </Button>
           )}
@@ -193,6 +194,21 @@ function DeploymentRow({ dep, names, onLogs, onSpeedups, isDefault }: { dep: Dep
         <div className="mt-2">
           <JobView jobId={jobId} onDone={() => invalidate()} />
         </div>
+      )}
+      {confirmDelete && (
+        <Dialog open onOpenChange={setConfirmDelete} title={`Delete the deployment ${dep.id}?`}
+          description={names.length
+            ? `The model file stays on disk. Its name ${names.join(", ")} goes too: apps that use it get an error until you give the name to another model.`
+            : "The model file stays on disk."}>
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setConfirmDelete(false)}>
+              Keep it
+            </Button>
+            <Button variant="danger" busy={call.isPending} onClick={() => { setConfirmDelete(false); call.mutate({ path: base, method: "del" }); }}>
+              <Trash2 className="h-4 w-4" aria-hidden /> Delete
+            </Button>
+          </div>
+        </Dialog>
       )}
     </div>
   );

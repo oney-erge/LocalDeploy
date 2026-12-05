@@ -151,8 +151,8 @@ brew install llama.cpp            # macOS
 # or download a release from https://github.com/ggml-org/llama.cpp/releases and set LLAMACPP_SERVER_PATH
 ```
 
-LocalDeploy finds `llama-server` at the profile's `server_path`, at `LLAMACPP_SERVER_PATH`, on `PATH`, or in a WinGet
-install. Then set `"enabled": true` on `d3_lite_decision`. Its `"quantize": "Q4_K_M"` makes LocalDeploy download the
+LocalDeploy finds `llama-server` at the profile's `server_path`, at `LLAMACPP_SERVER_PATH`, in the build it installed
+(Home or Settings → Engines), on `PATH`, or in a WinGet install. Then set `"enabled": true` on `d3_lite_decision`. Its `"quantize": "Q4_K_M"` makes LocalDeploy download the
 model's BF16 file once and turn it into a Q4_K_M file with `llama-quantize` (shipped next to `llama-server`), kept in
 LocalDeploy's `models/decision` folder; on a CPU that file answers about 1.8 times faster than the published Q8_0 at the
 same accuracy. The first request waits for this (about a minute); `scripts/make_decision_gguf.py` does it ahead of time.

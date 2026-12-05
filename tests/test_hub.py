@@ -1018,3 +1018,64 @@ def test_library_answers_from_a_stale_scan_and_rescans_behind_it(monkeypatch):
     monkeypatch.setitem(library._CACHE, "items", None)  # an explicit invalidation scans before answering
     assert library.items() == [{"id": "new"}] and scans == [1, 1]
     assert marked == [1, 1]  # each cached answer re-marked what is loaded and what uses it
+
+
+def test_an_ollama_pull_shows_one_bar_for_the_whole_model(monkeypatch, tmp_path):
+    from localdeploy.control import _ollama
+    from localdeploy.hub import catalog, downloads
+
+    # Ollama announces each layer only when it starts it: 207 MB, then 812 MB. Discover showed 1.0 GB for the tag.
+    events = [{"status": "pulling manifest"},
+              {"status": "pulling 5ba2", "digest": "sha256:5ba2", "total": 207, "completed": 100},
+              {"status": "pulling 5ba2", "digest": "sha256:5ba2", "total": 207, "completed": 207},
+              {"status": "pulling 889e", "digest": "sha256:889e", "total": 812, "completed": 0},
+              {"status": "pulling 889e", "digest": "sha256:889e", "total": 812, "completed": 500},
+              {"status": "pulling 889e", "digest": "sha256:889e", "total": 812, "completed": 812},
+              {"status": "verifying sha256 digest"}, {"status": "success"}]
+    monkeypatch.setattr(_ollama, "pull_stream", lambda tag: iter(events))
+    monkeypatch.setattr(catalog, "cache_dir", lambda: tmp_path)
+    catalog.cached("ollama-tags:qwen3.5", 3600, lambda: [{"tag": "qwen3.5:0.8b", "size_bytes": 1019}])
+    clock = iter(range(0, 1000, 2))
+    monkeypatch.setattr(downloads.time, "time", lambda: next(clock))
+    updates = []
+
+    class Job:
+        def check_cancel(self):
+            pass
+
+        def update(self, **fields):
+            updates.append(fields)
+
+    downloads._pull_ollama(Job(), "qwen3.5:0.8b")  # noqa: SLF001
+    percents = [u["percent"] for u in updates if u.get("percent") is not None]
+    assert percents == sorted(percents) and percents[-1] == 100.0, "one bar for the model, never back to zero per layer"
+    assert percents[1] < 25, "the first layer is a fifth of the model, not all of it"
+    assert all("5ba2" not in u["message"] and "889e" not in u["message"] for u in updates), "no layer digests"
+    assert updates[2]["message"] == "Downloading qwen3.5:0.8b from Ollama"
+    assert updates[-1]["metrics"]["total_bytes"] == 1019
+
+
+def test_thinking_off_reaches_an_ollama_model():
+    # Ollama's OpenAI API ignores chat_template_kwargs: measured, qwen3.5:0.8b still reasoned (194 tokens for a one-liner).
+    off = {"chat_template_kwargs": {"enable_thinking": False}}
+    proxy._thinking_off_for_ollama(off)  # noqa: SLF001
+    assert off["reasoning_effort"] == "none"
+    for body in ({"chat_template_kwargs": {"enable_thinking": True}}, {"messages": []},
+                 {"chat_template_kwargs": {"enable_thinking": False}, "reasoning_effort": "high"}):
+        before = dict(body)
+        proxy._thinking_off_for_ollama(body)  # noqa: SLF001
+        assert body == before, "thinking on, no choice, or the client's own effort: left alone"
+
+
+def test_ollama_tags_for_apple_mlx_are_offered_only_where_they_run(monkeypatch):
+    from localdeploy.hub.catalog import ollama_library
+
+    tags = [{"tag": t, "size_bytes": 1} for t in ("qwen3.5:0.8b", "qwen3.5:0.8b-q8_0", "qwen3.5:0.8b-mlx", "qwen3.5:0.8b-mlx-bf16",
+                                                   "qwen3.5:0.8b-nvfp4", "qwen3.5:0.8b-mxfp8", "qwen3.5:2b-bf16")]
+    monkeypatch.setattr(ollama_library, "search", lambda name, limit=50: [])
+    monkeypatch.setattr(ollama_library, "cached", lambda key, ttl, fetch: tags)
+    monkeypatch.setattr(ollama_library, "mlx_available", lambda: False)
+    refs = [v["ref"] for v in ollama_library.detail("qwen3.5")["variants"]]
+    assert refs == ["qwen3.5:0.8b", "qwen3.5:0.8b-q8_0", "qwen3.5:2b-bf16"], "Ollama refuses MLX tags without the MLX runtime"
+    monkeypatch.setattr(ollama_library, "mlx_available", lambda: True)
+    assert len(ollama_library.detail("qwen3.5")["variants"]) == len(tags), "an Apple Silicon Mac runs them all"

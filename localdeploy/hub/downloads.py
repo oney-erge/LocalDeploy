@@ -162,21 +162,51 @@ def _run(item: Dict[str, Any], job: Any) -> Dict[str, Any]:
     raise RuntimeError(f"Unknown download kind '{kind}'.")
 
 
+def _expected_ollama_size(tag: str) -> int:
+    """The size Discover showed for an Ollama tag, from the cached library listing (nothing is fetched for it)."""
+    from .catalog import cached
+
+    def not_cached() -> Any:
+        raise LookupError("not in the cache")
+
+    full = tag if ":" in tag else f"{tag}:latest"
+    try:
+        tags = cached(f"ollama-tags:{full.split(':', 1)[0]}", 30 * 86400, not_cached)
+        return int(next((t.get("size_bytes") or 0 for t in tags if t.get("tag") == full), 0))
+    except Exception:  # noqa: BLE001 - only the progress bar uses it
+        return 0
+
+
 def _pull_ollama(job: Any, tag: str) -> Dict[str, Any]:
     from ..control import _ollama
 
-    last = 0.0
+    # Ollama reports each layer (weights, vision projector, template) on its own, by digest, and only once it starts
+    # it. Sum the layers against the size Discover showed, so the bar fills once for the whole model instead of
+    # restarting per layer.
+    expected = _expected_ollama_size(tag)
+    layers: Dict[str, List[int]] = {}
+    started, last, shown = time.time(), 0.0, 0.0
     for event in _ollama.pull_stream(tag):
         job.check_cancel()
         if event.get("error"):
             raise RuntimeError(f"Ollama: {event['error']}")
-        total, done = event.get("total") or 0, event.get("completed") or 0
+        status = str(event.get("status") or "")
+        if event.get("digest") and event.get("total"):
+            layers[event["digest"]] = [int(event.get("completed") or 0), int(event["total"])]
         now = time.time()
         if now - last > 1:
             last = now
-            job.update(percent=round(100 * done / total, 1) if total else None, message=f"Ollama: {event.get('status', '')}",
-                       metrics={"bytes": done, "total_bytes": total})
-        if event.get("status") == "success":
+            done = sum(d for d, _ in layers.values())
+            total = max(expected, sum(t for _, t in layers.values()))
+            speed = done / max(now - started, 0.001)
+            percent = round(100 * min(done, total) / total, 1) if total else None
+            if percent is not None and expected:
+                shown = percent = max(shown, percent)  # a known total: the bar only moves forward
+            message = f"Downloading {tag} from Ollama" if status.startswith("pulling") else f"Ollama: {status}"
+            job.update(percent=percent, message=message,
+                       metrics={"bytes": done, "total_bytes": total, "speed_mb_s": round(speed / 1e6, 1),
+                                "eta_seconds": int((total - done) / speed) if speed > 0 and total > done else None})
+        if status == "success":
             break
     return {"tag": tag}
 

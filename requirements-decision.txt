@@ -1,5 +1,6 @@
-# Optional: run decision models (typed questions answered with probabilities, POST /v1/systemone).
-# Not needed for chat, benchmarks or the UI. Install into LocalDeploy's environment:
+# Optional, and only for the PyTorch decision adapters (d1, Laya) set up as profiles. Not needed for chat, benchmarks,
+# the UI, or the decision models in Discover's Decision use case (d3 GGUF files run in the llama.cpp LocalDeploy
+# installs). Install into LocalDeploy's environment:
 #   python -m pip install -r requirements-decision.txt
 #
 # On Windows the default torch wheel is CPU-only. For an NVIDIA GPU install torch first from

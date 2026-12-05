@@ -177,7 +177,8 @@ def test_iter_run_happy_path(monkeypatch):
     assert kinds[-1] == "run_end"
     assert kinds.count("test_result") == 2
     end = [e for e in events if e["event"] == "profile_end"][0]
-    assert end["summary"] == {"tests": 2, "passed": 2, "avg_accuracy": 1.0}
+    assert {k: end["summary"][k] for k in ("tests", "passed", "avg_accuracy")} == {"tests": 2, "passed": 2, "avg_accuracy": 1.0}
+    assert end["summary"]["avg_latency_seconds"] is not None and "mean_tokens_per_second" in end["summary"]
 
 
 def test_iter_run_aborts_on_not_pulled(monkeypatch):

@@ -145,16 +145,32 @@ class RunRequest(BaseModel):
     repetitions: int = Field(default=1, ge=1, le=10)
 
 
+def hub_chat_names() -> Dict[str, Dict[str, Any]]:
+    """Chat model names (local/chat) that point at a deployment: benchmark targets asked through /v1."""
+    from ..hub import config as hub_config
+
+    deployments = hub_config.deployments()
+    return {name: {"backend": "hub", "model_id": name, "enabled": True}
+            for name, dep_id in hub_config.names().items()
+            if dep_id in deployments and (deployments[dep_id].get("kind") or "chat") == "chat"}
+
+
 @router.post("/benchmark/run")
 def benchmark_run(req: RunRequest):
     bench = _bench()
     from api_server import load_config  # lazy: api_server owns config loading
 
-    profiles_map = load_config().get("profiles", {})
-    selected = req.profiles or [n for n, p in profiles_map.items() if p.get("enabled", False)]
-    selected = [n for n in selected if n in profiles_map]
+    profiles_map = dict(load_config().get("profiles", {}))
+    # The names Get & run creates (local/chat) are models too: a new user has those and no profiles.
+    hub_names = {name: spec for name, spec in hub_chat_names().items() if name not in profiles_map}
+    enabled = [n for n, p in profiles_map.items() if p.get("enabled", False) and str(p.get("backend") or "") != "decision"]
+    profiles_map.update(hub_names)
+    selected = req.profiles or enabled + list(hub_names)
+    unknown = [n for n in (req.profiles or []) if n not in profiles_map]
+    if unknown:
+        return {"success": False, "error": f"Not a model name or profile here: {', '.join(unknown)}."}
     if not selected:
-        return {"success": False, "error": "No profiles selected or enabled in config."}
+        return {"success": False, "error": "No models to test yet. Get one on Home or Discover first."}
 
     # Build a fresh test list so request-specific limits and filtering cannot
     # mutate the built-in definitions used by another request.
