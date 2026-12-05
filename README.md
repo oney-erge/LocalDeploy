@@ -13,7 +13,9 @@
   <img src="https://img.shields.io/badge/python-3.11%2B-blue.svg" alt="Python 3.11+" />
 </p>
 
-![LocalDeploy on an RTX 5090 recommends models, starts Qwen3.6 35B-A3B, and streams an answer.](docs/assets/hero.webp)
+[![LocalDeploy searches every model source, shows which version fits the PC, gets and runs Qwen3.6 35B-A3B in one click, and streams an answer at 308 tokens per second.](docs/assets/hero.webp)](https://youtu.be/h2VFJcPMbJ0)
+
+<p align="center"><a href="https://youtu.be/h2VFJcPMbJ0">Watch the 81-second video</a></p>
 
 Which model, which quant, which engine, and will it fit? LocalDeploy reads your
 GPU, RAM and disk, recommends models that fit, then downloads, runs and measures
