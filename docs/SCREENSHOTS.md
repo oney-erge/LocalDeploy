@@ -37,6 +37,9 @@ These images come from the browser tests (`tests/test_ui_playwright.py`) against
 ## Demo
 
 The README uses [a 12-second animation](assets/hero.webp) recorded with `scripts/journey.py --story demo --record` on an RTX 5090 with real models.
+The launch video is cut from `--story launch --record`: it types its search, picks a model with `--pick`, follows Get
+& run's progress, chats, and compares with `--compare-with`. Each recorded frame comes with the box of every key element,
+so captions and highlights can point at them.
 
 ## Regenerate the files
 
