@@ -10,12 +10,18 @@ from __future__ import annotations
 
 import json
 import os
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 import requests
 
 from ..utils import BackendCallError, is_loopback_url, strip_trailing_slash
+
+
+# Ollama is always on this machine. A running one accepts at once; when it is not running, Windows retries the
+# connection for about 2 s before giving up, which every status check paid. Half a second is plenty for loopback.
+CONNECT_SECONDS = 0.5
 
 
 def base_url() -> str:
@@ -32,7 +38,7 @@ def list_installed() -> Tuple[List[Dict[str, Any]], Optional[str]]:
     except BackendCallError as exc:
         return [], str(exc)
     try:
-        response = requests.get(f"{base}/api/tags", timeout=5)
+        response = requests.get(f"{base}/api/tags", timeout=(CONNECT_SECONDS, 5))
         response.raise_for_status()
     except requests.ConnectionError:
         return [], f"Ollama is not reachable at {base}. Start Ollama and retry."
@@ -57,7 +63,7 @@ def version() -> Tuple[Optional[str], Optional[str]]:
     """Return the exact Ollama server version when the local daemon is reachable."""
     try:
         base = base_url()
-        response = requests.get(f"{base}/api/version", timeout=3)
+        response = requests.get(f"{base}/api/version", timeout=(CONNECT_SECONDS, 3))
         response.raise_for_status()
         value = response.json().get("version")
         return (str(value) if value else None), None
@@ -71,7 +77,7 @@ def show_model(model: str) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
     """Return Ollama's model metadata, including quant and context parameters."""
     try:
         base = base_url()
-        response = requests.post(f"{base}/api/show", json={"model": model}, timeout=10)
+        response = requests.post(f"{base}/api/show", json={"model": model}, timeout=(CONNECT_SECONDS, 10))
         response.raise_for_status()
         data = response.json()
         return data if isinstance(data, dict) else None, None
@@ -88,7 +94,7 @@ def list_running() -> Tuple[List[Dict[str, Any]], Optional[str]]:
     except BackendCallError as exc:
         return [], str(exc)
     try:
-        response = requests.get(f"{base}/api/ps", timeout=5)
+        response = requests.get(f"{base}/api/ps", timeout=(CONNECT_SECONDS, 5))
         response.raise_for_status()
     except requests.ConnectionError:
         return [], f"Ollama is not reachable at {base}. Start Ollama and retry."
@@ -186,6 +192,19 @@ def unload_all() -> Tuple[int, Optional[str]]:
         except (BackendCallError, requests.RequestException):
             continue  # best-effort; keep unloading the rest
     return unloaded, None
+
+
+@contextmanager
+def pulling(model: str) -> Iterator[Iterator[Dict[str, Any]]]:
+    """``pull_stream`` that ends Ollama's pull when the reader stops (a cancelled job, a browser that left). Left to
+    the garbage collector, the connection stayed open and Ollama kept downloading a cancelled model."""
+    stream = pull_stream(model)
+    try:
+        yield stream
+    finally:
+        close = getattr(stream, "close", None)
+        if close is not None:
+            close()
 
 
 def pull_stream(model: str) -> Iterator[Dict[str, Any]]:

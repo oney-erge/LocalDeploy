@@ -1079,3 +1079,73 @@ def test_ollama_tags_for_apple_mlx_are_offered_only_where_they_run(monkeypatch):
     assert refs == ["qwen3.5:0.8b", "qwen3.5:0.8b-q8_0", "qwen3.5:2b-bf16"], "Ollama refuses MLX tags without the MLX runtime"
     monkeypatch.setattr(ollama_library, "mlx_available", lambda: True)
     assert len(ollama_library.detail("qwen3.5")["variants"]) == len(tags), "an Apple Silicon Mac runs them all"
+
+
+def test_the_memory_reserve_is_set_in_settings(hub_config, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(system, "gpu_memory", lambda: {"total_mb": 32000, "free_mb": 30000, "used_mb": 2000})
+    monkeypatch.setattr(system, "ram_memory", lambda: {"total_mb": 64000, "available_mb": 40000})
+    client = TestClient(api_server.app)
+    saved = client.post("/hub/budget", json={"vram_reserve_mb": 2048, "ram_reserve_mb": 4096}).json()
+    assert saved["success"] and saved["budget"]["vram_reserve_mb"] == 2048 and saved["budget"]["ram_reserve_mb"] == 4096
+    assert config.hub_section()["budget"]["ram_reserve_mb"] == 4096, "kept in config.json"
+    assert client.get("/hub/running").json()["budget"]["ram_reserve_mb"] == 4096, "the scheduler's budget uses it"
+    too_much = client.post("/hub/budget", json={"ram_reserve_mb": 64000}).json()
+    assert too_much["success"] is False and "less than the 62.5 GB" in too_much["error"]
+    assert client.post("/hub/budget", json={"vram_reserve_mb": -1}).json()["success"] is False
+    reset = client.post("/hub/budget", json={"reset": True}).json()
+    assert reset["budget"]["vram_reserve_mb"] == 1536 and reset["budget"]["ram_reserve_mb"] == 6144, "the defaults again"
+
+
+def test_cancelling_an_ollama_download_ends_the_pull(monkeypatch):
+    # Measured: after Cancel, Ollama kept writing the model file; the pull's connection stayed open until the GC.
+    from localdeploy.control import _ollama
+    from localdeploy.hub import downloads
+
+    closed = []
+
+    def pull_stream(tag):
+        try:
+            while True:
+                yield {"status": "pulling 889e", "digest": "sha256:889e", "total": 812, "completed": 10}
+        finally:
+            closed.append(True)  # the real one closes its HTTP connection here, and Ollama stops
+
+    class Cancelled(Exception):
+        pass
+
+    class Job:
+        calls = 0
+
+        def check_cancel(self):
+            self.calls += 1
+            if self.calls > 1:
+                raise Cancelled()
+
+        def update(self, **fields):
+            pass
+
+    monkeypatch.setattr(_ollama, "pull_stream", pull_stream)
+    with pytest.raises(Cancelled):
+        downloads._pull_ollama(Job(), "qwen3.5:0.8b")  # noqa: SLF001
+    assert closed == [True], "the pull ends with the job, not whenever the garbage collector runs"
+
+
+def test_cancelling_get_and_run_pauses_its_download(monkeypatch):
+    from localdeploy.hub import downloads
+
+    paused = []
+    monkeypatch.setattr(downloads, "get", lambda item_id: {"id": item_id, "status": "running", "progress": {}})
+    monkeypatch.setattr(downloads, "pause", lambda item_id: paused.append(item_id))
+
+    class Cancelled(Exception):
+        pass
+
+    class Job:
+        message = ""
+
+        def check_cancel(self):
+            raise Cancelled()
+
+    with pytest.raises(Cancelled):
+        downloads.wait("dl-1", Job())
+    assert paused == ["dl-1"], "the download stops with Get & run; Get & run again resumes it"

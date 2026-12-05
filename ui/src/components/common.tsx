@@ -105,6 +105,21 @@ export function MemoryBars({ budget }: { budget?: Budget | null }) {
   );
 }
 
+/** A spinner for a request that can take a while: what it is doing, and the seconds so far once it passes three. */
+export function Working({ label, detail }: { label: string; detail?: string }) {
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setElapsed((s) => s + 1), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return (
+    <div className="flex flex-col gap-1" data-testid="working">
+      <Spinner label={elapsed >= 3 ? `${label} ${elapsed} s` : label} />
+      {detail && <p className="text-xs text-muted">{detail}</p>}
+    </div>
+  );
+}
+
 /** "212 MB of 533 MB · 1.8 MB/s · about 3 min left", for a download on a slow connection. */
 function transferLine(metrics: NonNullable<Job["metrics"]>): string {
   const parts = [`${bytes(metrics.bytes || 0)} of ${bytes(metrics.total_bytes)}`];

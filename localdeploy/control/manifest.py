@@ -284,7 +284,7 @@ class ManifestRecreateRequest(BaseModel):
 
 @router.post("/system/manifest/recreate")
 def manifest_recreate(req: ManifestRecreateRequest):
-    from fastapi.responses import StreamingResponse
+    from ..streaming import ClosingStreamingResponse as StreamingResponse  # ends the pull when the browser leaves
 
     def sse(event: Dict[str, Any]) -> str:
         return f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
@@ -314,8 +314,9 @@ def manifest_recreate(req: ManifestRecreateRequest):
                 return
             yield sse({"event": "pull_start", "model": model_id})
             try:
-                for progress in _ollama.pull_stream(model_id):
-                    yield sse({"event": "pull_progress", **progress})
+                with _ollama.pulling(model_id) as pulling:  # leaving the loop ends Ollama's pull
+                    for progress in pulling:
+                        yield sse({"event": "pull_progress", **progress})
             except Exception as exc:
                 yield sse({"event": "error", "error": f"Pull failed: {exc}"})
                 yield "data: [DONE]\n\n"

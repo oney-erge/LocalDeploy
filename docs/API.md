@@ -42,6 +42,7 @@ Everything the web UI's pages use.
 | `POST` | `/hub/browse/download` |  |
 | `GET` | `/hub/browse/files` |  |
 | `POST` | `/hub/browse/inspect` |  |
+| `POST` | `/hub/budget` | The memory LocalDeploy leaves free for the desktop and other programs (``hub.budget`` in config.json). A smaller reserve lets bigger models start; the scheduler admits every start against what is left. |
 | `GET` | `/hub/clients` |  |
 | `POST` | `/hub/clients/test` |  |
 | `POST` | `/hub/clients/{client_id}/configure` |  |

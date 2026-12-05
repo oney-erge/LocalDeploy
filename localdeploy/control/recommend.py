@@ -11,7 +11,7 @@ import json
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from fastapi import APIRouter
-from fastapi.responses import StreamingResponse
+from ..streaming import ClosingStreamingResponse as StreamingResponse  # ends the work when the browser leaves
 from pydantic import BaseModel, Field
 
 from ._config import refuse_example, write_config_atomic

@@ -235,3 +235,14 @@ def test_repo_files_lists_models_not_their_helper_files(monkeypatch):
     listing = browse.repo_files("unsloth/Qwen3.8-27B-GGUF")
     assert [q["name"] for q in listing["quants"]] == ["Qwen3.8-27B-Q4_0"]  # the MTP head is not a quant to run
     assert [p["path"] for p in listing["projectors"]] == ["mmproj-F16.gguf"]
+
+
+def test_preferring_speed_picks_the_faster_model_not_the_largest():
+    # Both run fully on the GPU; past 60 tok/s every model used to score the same speed, so quality chose the 22.6 GB one.
+    big = {"card": {"rank": {"chat": 1}, "params_b": 35}, "placement": {"placement": "gpu"}, "measured_tps": 64.0,
+           "predicted_tps": None, "installed": False}
+    small = {"card": {"rank": {"chat": 6}, "params_b": 0.6}, "placement": {"placement": "gpu"}, "measured_tps": 343.0,
+             "predicted_tps": None, "installed": False}
+    score = recommender._score  # noqa: SLF001
+    assert score(small, "chat", "speed") > score(big, "chat", "speed")
+    assert score(big, "chat", "balanced") > score(small, "chat", "balanced"), "balanced still prefers quality once fast enough"

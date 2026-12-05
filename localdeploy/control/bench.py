@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Request
-from fastapi.responses import StreamingResponse
+from ..streaming import ClosingStreamingResponse as StreamingResponse  # ends the work when the browser leaves
 from pydantic import BaseModel, Field
 
 router = APIRouter()

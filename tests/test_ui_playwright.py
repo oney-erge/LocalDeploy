@@ -527,7 +527,7 @@ def test_settings_engines_token_and_theme(ui):
     engines.get_by_role("link", name="Strata setup guide").wait_for()
     engines.get_by_role("listitem").filter(has_text="Your own OpenAI-compatible server").get_by_text("built in").wait_for()
     page.get_by_label("Token").fill("secret-for-this-test")
-    page.get_by_role("button", name="Save").click()
+    page.get_by_role("button", name="Save", exact=True).click()  # the token's; the memory card has "Save reserve"
     assert page.evaluate("localStorage.getItem('localdeploy_token')") == "secret-for-this-test"
     page.evaluate("localStorage.removeItem('localdeploy_token')")
     page.get_by_role("button", name="Dark theme").click()
@@ -656,8 +656,28 @@ def test_token_prompt_works_without_browser_storage(browser, live_server, monkey
         prompt = page.get_by_role("dialog", name="API token")
         prompt.get_by_label("Token").fill("letmein")
         prompt.get_by_role("button", name="Save").click()
-        page.get_by_test_id("names").wait_for()
+        page.get_by_label("New name").wait_for()  # the Names card loaded with the token (its list is empty when run alone)
         assert not prompt.is_visible()
     finally:
         ui.errors = [error for error in ui.errors if "401" not in error]
         ui.close()
+
+
+def test_settings_changes_the_memory_reserve(ui):
+    saved = []
+    budget = {"vram_total_mb": 0, "vram_free_mb": 0, "vram_used_mb": 0, "ram_total_mb": 64000, "ram_available_mb": 40000,
+              "vram_reserve_mb": 1536, "ram_reserve_mb": 8192}
+
+    def answer(route):
+        saved.append(route.request.post_data_json)
+        route.fulfill(status=200, content_type="application/json", body=json.dumps({"success": True, "budget": budget}))
+
+    page = ui.open("settings")
+    page.route("**/hub/budget", answer)
+    page.get_by_label("Keep free in RAM (GB)").fill("8")
+    page.get_by_role("button", name="Save reserve").click()
+    page.get_by_text("Saved. Models start against the new reserve.").wait_for()
+    assert saved and saved[0]["ram_reserve_mb"] == 8192
+    page.get_by_role("button", name="Use defaults").click()
+    page.wait_for_timeout(300)
+    assert saved[-1] == {"reset": True}

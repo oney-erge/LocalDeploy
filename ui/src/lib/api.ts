@@ -330,6 +330,7 @@ export type CatalogCard = {
   name: string;
   description?: string;
   params_b?: number | null;
+  params_min_b?: number | null;  // the smallest size of a family listed in several (Ollama library)
   active_params_b?: number | null;
   context?: number | null;
   capabilities?: string[];

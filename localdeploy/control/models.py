@@ -30,7 +30,7 @@ from urllib.parse import unquote, urlsplit
 
 import requests
 from fastapi import APIRouter
-from fastapi.responses import StreamingResponse
+from ..streaming import ClosingStreamingResponse as StreamingResponse  # ends the work when the browser leaves
 from pydantic import BaseModel
 
 from ..backends import llamacpp_managed
@@ -541,8 +541,9 @@ def models_pull(req: PullRequest):
             start["note"] = fit.get("message") or fit.get("headline") or "Could not verify VRAM fit for this model before pulling."
         yield _sse(start)
         try:
-            for event in _ollama.pull_stream(model_id):
-                yield _sse(event)
+            with _ollama.pulling(model_id) as pulling:  # leaving the loop ends Ollama's pull
+                for event in pulling:
+                    yield _sse(event)
             # Pull succeeded: keep config.json in sync by ensuring a profile exists
             # for this model. Best-effort - never turn a good pull into a failure.
             profile_name, created, _err = ensure_profile_for_model(model_id)

@@ -31,6 +31,22 @@ def search(query: str, limit: int = 20) -> List[Dict[str, Any]]:
             for m in resp.json()]
 
 
+def size_fit(size_bytes: int, machine: Optional[Dict[str, Any]] = None) -> str:
+    """A quick guess from the file size alone, before any header is read: fits (all on the GPU), hybrid (part of it in
+    RAM), cpu (no GPU, but it fits in RAM) or too big. Check fit reads the header for the exact figure."""
+    machine = machine or estimator.budget()
+    vram = (machine.get("vram_total_mb") or 0) - machine["vram_reserve_mb"]
+    ram = (machine.get("ram_total_mb") or 0) - machine["ram_reserve_mb"]
+    size_mb = size_bytes / 1048576
+    if machine.get("unified_memory"):  # Apple Silicon: the GPU uses the RAM
+        return "fits" if size_mb * 1.1 + 1024 <= ram else "too big"
+    if vram > 0:
+        if size_mb * 1.1 + 1024 <= vram:
+            return "fits"
+        return "hybrid" if size_mb <= vram + ram else "too big"
+    return "cpu" if size_mb * 1.2 <= ram else "too big"
+
+
 def repo_files(repo: str) -> Dict[str, Any]:
     """GGUF files of a repo grouped into quants (split parts together), each with a size-based fit badge."""
     _check_online()
@@ -55,18 +71,9 @@ def repo_files(repo: str) -> Dict[str, Any]:
         group["files"].append(entry)
         group["size"] += entry["size"]
     machine = estimator.budget()
-    vram = (machine.get("vram_total_mb") or 0) - machine["vram_reserve_mb"]
-    ram = (machine.get("ram_total_mb") or 0) - machine["ram_reserve_mb"]
     out = []
     for group in sorted(groups.values(), key=lambda g: g["size"]):
-        size_mb = group["size"] / 1048576
-        if vram and size_mb * 1.1 + 1024 <= vram:
-            badge = "fits"
-        elif vram and size_mb <= vram + ram:
-            badge = "hybrid"
-        else:
-            badge = "too big" if vram else "unknown"
-        group.update({"files": sorted(group["files"], key=lambda e: e["path"]), "fit": badge,
+        group.update({"files": sorted(group["files"], key=lambda e: e["path"]), "fit": size_fit(group["size"], machine),
                       "local": all((paths.models_dir() / repo / e["path"]).exists() for e in group["files"])})
         out.append(group)
     return {"repo": repo, "quants": out, "projectors": projectors}
