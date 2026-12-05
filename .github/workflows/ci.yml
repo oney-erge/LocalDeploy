@@ -217,6 +217,8 @@ jobs:
               assert response.headers["content-type"].startswith(expected), (asset, response.headers["content-type"])
           PY
           python -c "from localdeploy.utils import app_home; from pathlib import Path; h = app_home(); assert h == Path.home() / '.localdeploy', f'installed app_home should default to ~/.localdeploy, got {h}'; print('app home:', h)"
+          # Data files the code reads at run time (a missing curated.json made Discover's recommendations a 500).
+          python -c "from localdeploy.hub.catalog import curated; from localdeploy.strata import catalog; assert curated.entries(), 'no curated models'; assert catalog._HERE.joinpath('catalog.json').is_file(); print(len(curated.entries()), 'curated models')"
 
   docker-build:
     name: Docker build + boot smoke test

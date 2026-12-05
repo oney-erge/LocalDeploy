@@ -36,7 +36,7 @@ These images come from the real UI, captured by the browser tests (`tests/test_u
 
 ## Demo
 
-The README uses [docs/assets/demo.gif](assets/demo.gif), an animated tour of the product.
+The README uses [docs/assets/hero.webp](assets/hero.webp), a 12-second animation recorded with `scripts/journey.py --story demo --record` on an RTX 5090 with real models; it links to the 1-minute tour.
 
 ## Regenerate the files
 

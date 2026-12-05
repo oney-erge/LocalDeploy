@@ -1297,7 +1297,13 @@ def normalize_structured_content(content: str) -> str:
     return content
 
 
-app = FastAPI(title="LocalDeploy", version=localdeploy.__version__)
+# FastAPI 0.165 instruments every request with OpenTelemetry by default. LocalDeploy has no telemetry, and with
+# opentelemetry-api 1.46 that instrumentation raised a TypeError on every request of a fresh install.
+app = FastAPI(
+    title="LocalDeploy",
+    version=localdeploy.__version__,
+    telemetry={"tracing": False, "metrics": False, "logs": False, "operation_spans": False},
+)
 
 
 def _host_is_loopback(host: str) -> bool:

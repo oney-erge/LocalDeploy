@@ -246,14 +246,17 @@ class LlamaCppEngine(Engine):
         if not exe:
             return {"installed": False, "notes": "Not installed. LocalDeploy can install the official build for this machine "
                                                 "(CUDA, Vulkan, Metal or CPU)."}
+        managed = exe.parent.parent == _builds_root()
+        # An installed release is named by its tag (b12997), the name on GitHub; --version prints another scheme.
         version = exe.parent.name
-        try:
-            out = system.run([exe, "--version"], timeout=20)
-            match = re.search(r"version:\s*(\S+)", (out.stdout or "") + (out.stderr or ""))
-            version = match.group(1) if match else version
-        except Exception:  # noqa: BLE001
-            pass
-        return {"installed": True, "path": str(exe), "version": version, "managed": exe.parent.parent == _builds_root()}
+        if not managed:
+            try:
+                out = system.run([exe, "--version"], timeout=20)
+                match = re.search(r"version:\s*(\S+)", (out.stdout or "") + (out.stderr or ""))
+                version = match.group(1) if match else version
+            except Exception:  # noqa: BLE001
+                pass
+        return {"installed": True, "path": str(exe), "version": version, "managed": managed}
 
     def install(self, job: Any, options: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """Install the official build for this machine. ``options.backend`` (cuda, vulkan or cpu) overrides the choice."""
@@ -321,6 +324,7 @@ class LlamaCppEngine(Engine):
             shutil.rmtree(replaced, ignore_errors=True)
         _HELP_CACHE.clear()
         job.log(f"installed llama.cpp {tag} ({label}) at {target}")
+        job.update(phase="installed", message=f"Installed llama.cpp {tag} ({label} build)")
         result = {"installed": True, "version": tag, "build": label, "path": str(target / _EXE),
                   "assets": [a["name"] for a in assets]}
         problem = self._check_runs(target / _EXE)

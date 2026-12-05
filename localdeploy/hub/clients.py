@@ -224,7 +224,7 @@ def status() -> List[Dict[str, Any]]:
         ("opencode-project", "OpenCode (LocalDeploy folder)", paths.APP_DIR / "opencode.json", (paths.APP_DIR / "opencode.json").is_file()),
         ("continue", "Continue", _continue_path(), _continue_path().parent.exists()),
     ):
-        entry: Dict[str, Any] = {"id": client_id, "title": title, "installed": installed, "config_path": str(path)}
+        entry: Dict[str, Any] = {"id": client_id, "title": title, "installed": installed, "config_path": paths.shown(path)}
         if Path(path).is_file() and path.suffix in (".json", ".jsonc"):
             try:
                 data = clientfiles.read(Path(path))
@@ -236,8 +236,8 @@ def status() -> List[Dict[str, Any]]:
                 entry["error"] = str(exc)
         out.append(entry)
     claude = claude_binary()
-    out.append({"id": "claude-code", "title": "Claude Code", "installed": bool(claude), "binary": str(claude) if claude else None,
-                "launcher": str(paths.APP_DIR / "scripts" / "claude-local.ps1"),
+    out.append({"id": "claude-code", "title": "Claude Code", "installed": bool(claude), "binary": paths.shown(claude) if claude else None,
+                "launcher": paths.shown(paths.APP_DIR / "scripts" / "claude-local.ps1"),
                 "notes": "Run scripts/claude-local.ps1 to start Claude Code against local/coder; your normal Claude Code setup is unchanged."})
     out.append({"id": "other", "title": "Other OpenAI- or Ollama-compatible apps", "installed": None,
                 "notes": f"OpenAI-compatible: base URL {gateway_url()}/v1 and any API key"

@@ -47,7 +47,7 @@ function DeleteDialog({ item, onClose }: { item: LibraryItem; onClose: () => voi
         <div className="flex flex-col gap-3 text-sm">
           <ErrorNote error={preview.error || remove.error} />
           {p && <p>This frees {bytes(p.frees_bytes)} on disk.</p>}
-          {p?.warning && <Note>{p.warning}</Note>}
+          {p?.warning && p.warning !== p.blocked && <Note>{p.warning}</Note>}
           {p?.blocked && <ErrorNote error={p.blocked} />}
           <div className="flex justify-end gap-2">
             <Button variant="ghost" onClick={onClose}>

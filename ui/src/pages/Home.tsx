@@ -85,18 +85,18 @@ function Onboarding({ engines }: { engines: Engine[] }) {
           <Wrench className="mt-0.5 h-5 w-5 shrink-0 text-accent" aria-hidden />
           <div className="flex-1 text-sm">
             <p className="font-medium">2. An engine</p>
-            {llama?.installed || ollama?.installed ? (
-              <p className="text-muted">
-                {[llama?.installed && `llama.cpp ${llama.version || ""}`, ollama?.installed && "Ollama"].filter(Boolean).join(" and ")} installed.
-              </p>
+            {/* Each engine on its own line: Ollama alone cannot run the GGUF files most of Discover offers. */}
+            {llama?.installed ? (
+              <p className="text-muted">llama.cpp {llama.version || ""} installed.</p>
             ) : (
               <div className="flex flex-wrap items-center gap-2">
-                <p className="text-muted">No engine yet. LocalDeploy installs the official llama.cpp build for this machine (CUDA, Vulkan, Metal or CPU).</p>
+                <p className="text-muted">llama.cpp runs GGUF models from Hugging Face. LocalDeploy installs the official build for this machine (CUDA, Vulkan, Metal or CPU); Get &amp; run also installs it when a model needs it.</p>
                 <Button busy={install.isPending} onClick={() => install.mutate("llamacpp")}>
                   Install llama.cpp
                 </Button>
               </div>
             )}
+            {ollama?.installed && <p className="text-muted">Ollama installed: its models run too.</p>}
             <ErrorNote error={install.error} />
             {installJob && <JobView jobId={installJob} compact />}
           </div>
@@ -113,7 +113,7 @@ function Onboarding({ engines }: { engines: Engine[] }) {
   );
 }
 
-function Running({ running, budget }: { running: Resident[]; budget?: Budget }) {
+function Running({ running, budget, names }: { running: Resident[]; budget?: Budget; names: Record<string, string> }) {
   const queryClient = useQueryClient();
   const stop = useMutation({
     mutationFn: (id: string) => api.post<{ success: boolean; error?: string }>(`/hub/deployments/${encodeURIComponent(id)}/stop`).then(ok),
@@ -145,7 +145,10 @@ function Running({ running, budget }: { running: Resident[]; budget?: Budget }) 
             <div key={r.dep_id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line px-3 py-2">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-medium">{r.dep_id}</span>
+                  {/* The name a client asked for (local/chat) reads better than the deployment id it points at. */}
+                  <span className="font-medium" data-deployment={r.dep_id}>
+                    {Object.keys(names).filter((n) => names[n] === r.dep_id).join(", ") || r.dep_id}
+                  </span>
                   <Badge>{r.engine}</Badge>
                   {r.busy && <Badge tone="accent">answering</Badge>}
                   {r.pinned && <Badge>pinned</Badge>}
@@ -226,13 +229,17 @@ function Monitor() {
   const requests = (monitor.data?.requests || []).slice(-6).reverse();
   return (
     <Card>
-      <CardTitle title="Monitor" hint="Memory and load over the last minutes, sampled every 5 seconds while LocalDeploy runs." />
+      <CardTitle title="Monitor" hint="Memory and load over the last minutes, sampled every 5 seconds while this page is open." />
       {(monitor.data?.alerts || []).map((a) => (
         <Note key={a.text} className="mb-2">
           {a.text}
         </Note>
       ))}
       <div className="h-48" aria-label="Memory and load over time">
+        {samples.length < 3 ? (
+          // Two points draw a misleading straight line (the first CPU reading is often the startup's 100%).
+          <p className="flex h-full items-center justify-center text-sm text-muted">Collecting samples, one every 5 seconds…</p>
+        ) : (
         <ResponsiveContainer width="100%" height="100%">
           <AreaChart data={samples} margin={{ left: -20, right: 8, top: 8 }}>
             <CartesianGrid strokeDasharray="3 3" stroke="var(--color-line)" />
@@ -245,6 +252,7 @@ function Monitor() {
             <Area type="monotone" dataKey="CPU" stroke="#8a63d2" fill="none" isAnimationActive={false} />
           </AreaChart>
         </ResponsiveContainer>
+        )}
       </div>
       {requests.length > 0 && (
         <div className="mt-3 overflow-x-auto">
@@ -278,7 +286,7 @@ function Monitor() {
 export default function HomePage() {
   const running = useQuery({
     queryKey: ["running"],
-    queryFn: () => api.get<{ running: Resident[]; budget: Budget }>("/hub/running"),
+    queryFn: () => api.get<{ running: Resident[]; budget: Budget; names?: Record<string, string> }>("/hub/running"),
     refetchInterval: 5000,
   });
   const engines = useQuery({ queryKey: ["engines"], queryFn: () => api.get<{ engines: Engine[] }>("/hub/engines") });
@@ -294,7 +302,7 @@ export default function HomePage() {
             <Onboarding engines={engines.data.engines} />
           </div>
         )}
-        <Running running={running.data?.running || []} budget={running.data?.budget} />
+        <Running running={running.data?.running || []} budget={running.data?.budget} names={running.data?.names || {}} />
         {!firstRun && (
           <Card>
             <CardTitle title="Pick the best model for me" hint="Ranks the curated list, the models on this disk and popular ones for a use case, then gets, runs and checks the top pick." />

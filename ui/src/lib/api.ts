@@ -26,9 +26,11 @@ export function authHeaders(): Record<string, string> {
 
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  code?: string;
+  constructor(message: string, status: number, code?: string) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -144,13 +146,15 @@ export async function* streamChat(
   if (!response.ok || !response.body) {
     const text = await response.text();
     let message = `HTTP ${response.status}`;
+    let code: string | undefined;
     try {
       const parsed = JSON.parse(text);
       message = parsed?.error?.message || parsed?.error || message;
+      code = parsed?.error?.code;
     } catch {
       if (text) message = text.slice(0, 300);
     }
-    throw new ApiError(message, response.status);
+    throw new ApiError(message, response.status, code);
   }
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -288,7 +292,8 @@ export type Variant = {
   engine: string;
   quant?: string;
   size_bytes?: number | null;
-  fit?: { verdict?: string; headline?: string } | null;
+  // An estimate, or (Hugging Face listings) a guess from the file size: "fits", "hybrid", "too big", "unknown".
+  fit?: { verdict?: string; headline?: string } | string | null;
 };
 
 export type CatalogCard = {

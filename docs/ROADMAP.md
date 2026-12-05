@@ -40,7 +40,8 @@ All five Sonnet packages are done. What is left needs the new UI (Opus, W2) or h
 | --- | --- | --- |
 | W0 Website videos | The card loops play with reduced motion on, pause off screen, and have a remembered pause button; checked in Chromium with reduced motion (oney-erge.github.io PR #51) | Merging the site PR |
 | W2 React UI | Every page in the table below, built from `ui/` and committed in `localdeploy/web/`; the old UI is gone. `tests/test_ui_playwright.py` covers each page's flows against the real gateway with no console errors, and regenerates the screenshots. ModelScope, URL import and CPU/GPU placement moved over from the old UI | |
-| W3 Videos | | Recording needs real models on the GPU |
+| W3 Launch | Recorded on the RTX 5090 with real models (`scripts/journey.py --story demo --record`), cut with Remotion: a 41 s Product Hunt video, a 59 s tour, the website card loop (399 KB) and poster, the README animation (0.86 MB), seven gallery images, a thumbnail and a social preview. README rewritten. Website: oney-erge.github.io PR #53 | Upload the Product Hunt video to YouTube; the 0.8.0 release to PyPI (owner); merging the PRs |
+| W8 New-user testing | `scripts/journey.py` and the New-user journey workflow on five install paths, plus the RTX 5090 (passes there end to end). Over twenty problems found and fixed; see CHANGELOG | Green on every CI path |
 
 Found by the clean-machine tests and CI, and fixed: `start.sh` was not executable in git; a fresh install named a default model that was not installed; with no GPU the recommender suggested a dense 27B for chat; a missing system library (`libgomp1`) was reported as a missing model file; on a Mac every model was refused for lack of VRAM (unified memory) and a 6 GB RAM reserve left a 7 GB machine nothing; Windows served the UI's JavaScript with the registry's MIME type; a GitHub rate limit crashed the llama.cpp installer; main's `start.sh` could not start on a Mac (bash 3.2); `OFFLINE=true` still let the llama.cpp installer reach GitHub; installing another build of an installed llama.cpp release changed nothing.
 
@@ -169,19 +170,35 @@ Also first-run onboarding (hardware scan → install missing engines → "Pick t
 
 **Done when:** every flow in the table above is covered by a Playwright test against the real gateway, there are no console errors, and the old UI is gone.
 
-### W3. Videos, README and website (Opus, after W2)
+### W3. Launch: videos, README, website, Product Hunt (Opus, after W2)
 
-- **Tooling:**
-  - Playwright records the real React UI on this PC, driving real models. The same split as YBM: recording is separate from timing.
-  - **Remotion** composes the cut: title and end cards, captions, zoom-ins, measured numbers. It is free for individuals and ships its own ffmpeg.
-  - No usernames, local paths, tokens or email appear in any frame: record with a demo data folder.
-- **Deliverables:**
-  1. A 20–30 s silent loop for the website card: `public/media/localdeploy-demo.mp4` (under 1 MB like the other cards) and `localdeploy-poster.webp`.
-     Story: hardware detected → recommended → Get & run → chat streaming with tok/s → several models running → Kilo/Claude Code connected.
-  2. A 60–90 s tour with captions (about 6–7 MB like the other tours) for the README and the LocalDeploy project page, with VideoObject data (the site's `check:seo` validates it).
-  3. An animated WebP or GIF at the top of the README (GitHub autoplays those, not MP4) linking to the tour.
-- **Website:** new clips and poster, the card text updated to the new capabilities, and the tour on the project page. Through the site's PR workflow.
-- **Done when:** the README and oneyerge.com show the new videos, playing on their own, including with reduced motion (W0).
+One recording pipeline makes every video, so a UI change means re-running a command, not re-editing a cut.
+
+- **Recording:** `scripts/journey.py` drives the real UI in Chromium through a real new-user journey (the same script W8 runs as a test). With `--record` it slows to a readable pace, shows the pointer and saves frames plus a timeline of each step.
+  - It records on this PC with real models on the RTX 5090, from a demo data folder: no usernames, local paths, tokens or email in any frame.
+  - The final takes need the GPU and about 12 GB of RAM for an hour, so they wait for a window when Strata can be stopped.
+- **Composition:** Remotion (free for individuals) cuts the recordings into the videos below: title and end cards, captions, zoom-ins, the measured numbers. It renders locally; nothing is uploaded.
+- **The videos:**
+
+  | Video | Where | Length and format | Story |
+  | --- | --- | --- | --- |
+  | Card loop | oneyerge.com project card | 20–25 s, silent, MP4 under 1 MB, poster WebP | Recommended for this machine → Get & run → chat streaming with tok/s → names in a client |
+  | README hero | top of README.md | 12–15 s animated WebP under 5 MB (GitHub plays WebP and GIF, not MP4); links to the tour | The same story, tighter |
+  | Tour | project page on oneyerge.com, linked from the README | 60–75 s, captions, about 6 MB, VideoObject data | Install → onboarding → Discover → Get & run → chat and compare → monitor → stop → clients |
+  | Product Hunt | the launch's video slot (a YouTube link) | 40–50 s, 16:9 1080p, burned-in captions, works with sound off | Below |
+
+- **Product Hunt video.** Product Hunt's own guide asks for a bold hook, the problem, a quick specific demo, one tip and a call to action; launch write-ups agree on under a minute and captions on. Adapted:
+  1. 0–3 s, hook: "Which local model actually runs well on your PC?"
+  2. 3–7 s, the problem: Q4 or Q8? 8B or 27B? Ollama or llama.cpp? Will it fit?
+  3. 7–20 s, demo: recommendations for this machine with fit badges → Get & run → download, deploy, speed check done.
+  4. 20–30 s: chat streaming with measured tok/s; two models side by side.
+  5. 30–38 s: names such as `local/coder` in Kilo, Continue or Claude Code with one click; several models in VRAM and RAM.
+  6. 38–45 s, call to action: `pip install localdeploy`, free and open source (MIT), no telemetry, the GitHub URL.
+- **Product Hunt kit** (kept outside the repository): name, tagline (60 characters), description (500), maker comment, three launch tags, five gallery images at 1270×760, a 240×240 thumbnail, a 1280×640 social preview for the repository, and a launch-day checklist.
+- **README:** shorter and sharper. One line on what it is, the hero animation, three ways to install (pip, launcher, Docker), what it does in six bullets, one table of ways in, links. Detail moves to `docs/`.
+- **Website:** the new card loop and poster, card text for the new capabilities, the tour on the project page. Through the site's PR workflow, on top of W0.
+- **Before launch (owner decisions):** PyPI has 0.7.0 from 2026-11-20, before the hub and the new UI, so `pip install localdeploy` would install the old app. A 0.8.0 release and PyPI upload need the owner's go. Merging #113, this package's PR and the site PRs too.
+- **Done when:** the README and oneyerge.com show the new videos, playing on their own, including with reduced motion (W0); the Product Hunt kit is complete and every file in it is checked at its final size.
 
 ### W4. Engines and runtime (Sonnet)
 
@@ -263,6 +280,37 @@ Also first-run onboarding (hardware scan → install missing engines → "Pick t
   - CPU-only.
   - Multi-GPU is out of scope until someone has one.
 
+### W8. New-user testing, end to end (Opus)
+
+The question: a person who has never seen LocalDeploy installs it, finds a model, runs it, watches it and removes it. Where does that go wrong?
+
+- **How:** `scripts/journey.py` opens the UI in Chromium, the way a person would, against a fresh install. Nothing is stubbed: real downloads, real search, a real engine and model.
+  - For each step it records the time, a screenshot, console errors and failed requests, then writes a report. A step fails on an error, not on a slow network.
+  - The model is small (SmolLM2 135M on llama.cpp; an Ollama tag in Docker), so a CPU runner finishes in minutes.
+- **Paths, each on a clean machine:**
+
+  | Install path | Where |
+  | --- | --- |
+  | `run.bat` on a fresh copy | GitHub's Windows runner, then this PC (CUDA) |
+  | `run.sh` | `ubuntu:24.04` container, CPU |
+  | `run.command` | GitHub's macOS runner, Metal |
+  | `docker compose up` | GitHub's Ubuntu runner, Ollama inside the container |
+  | `pip install` of the built wheel | GitHub's Ubuntu runner |
+
+- **The journey:**
+  1. Install: time from a clean checkout until the UI answers; is the launcher's output clear?
+  2. First open: the welcome card appears; the hardware line is right; no console errors.
+  3. Engine: install llama.cpp from the welcome card; the progress is readable.
+  4. Browse: recommendations load for each use case; a search across every source; a source filter; a model's variants with fit badges; Check fit.
+  5. Get & run a small model from Discover; the job log says what happened.
+  6. Chat: a streamed answer with tok/s.
+  7. Monitor: the model under Running now with its memory; samples in the chart; the request in the list.
+  8. Stop and remove: stop it on Home; delete the deployment on Run; delete the file in the Library; the disk space comes back.
+  9. Restart: stop and start LocalDeploy; deployments and names survive.
+  - Error paths: offline mode, the port already in use, no GPU, LocalDeploy stopped while the UI is open.
+- **Then:** read every screenshot as a new user would, list the friction, fix it, run again. The journey stays in CI as a job, so it keeps the fixes.
+- **Done when:** every path passes twice in a row; the friction list is fixed or written down with the reason it stays; the report is in the PR.
+
 ## Order
 
 | Step | Opus | Sonnet |
@@ -271,6 +319,7 @@ Also first-run onboarding (hardware scan → install missing engines → "Pick t
 | 2 | W2 Discover, Chat (assistant-ui), Benchmark pages | W1 get-and-run + download queue; W5 quickcheck; W4 ik_llama.cpp, Ollama API facade, CLI |
 | 3 | W2 Playwright suite, old UI removed | W6 redundancy refactors behind tests, profile migration |
 | 4 | W3 videos, README hero, website PR | W6 docs rewrite; W7 CI and clean-machine installs |
+| 5 | W8 new-user journey and fixes; W3 Product Hunt kit | |
 
 Each step ends with a PR the owner merges.
 

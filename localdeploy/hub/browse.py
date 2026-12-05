@@ -47,6 +47,8 @@ def repo_files(repo: str) -> Dict[str, Any]:
         if "mmproj" in f["path"].lower():
             projectors.append(entry)
             continue
+        if f["path"].rsplit("/", 1)[-1].lower().startswith("mtp-"):
+            continue  # a speculative-decoding head (unsloth's mtp-*.gguf), not a model anyone should Get & run
         key = gguf.SPLIT_RE.sub("", f["path"])
         group = groups.setdefault(key, {"name": key.rsplit("/", 1)[-1].replace(".gguf", ""), "files": [], "size": 0,
                                         "quant": gguf.quant_from_name(f["path"])})

@@ -29,6 +29,7 @@ def _warm_caches() -> None:
             try:
                 downloads.ensure_worker()  # resume downloads a restart interrupted
                 scheduler.residents()
+                library.items()  # the model stores, which Discover's recommendations read
             except Exception:  # noqa: BLE001 - only a cache warm-up
                 pass
 
@@ -284,7 +285,7 @@ def group_stop(name: str) -> Dict[str, Any]:
 
 @router.get("/running")
 def running_list() -> Dict[str, Any]:
-    return {"success": True, "running": scheduler.residents(), "budget": estimator.budget()}
+    return {"success": True, "running": scheduler.residents(), "budget": estimator.budget(), "names": config.names()}
 
 
 @router.post("/reap")

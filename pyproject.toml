@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "localdeploy"
 dynamic = ["version", "dependencies"]
-description = "Find the local AI models that fit your hardware, test them on your own questions, and connect the winner to your apps through OpenAI-compatible, native, and decision APIs."
+description = "Find the local AI models that fit your machine, run them in one click, and connect them to your tools through OpenAI, Anthropic and Ollama-compatible APIs."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -75,7 +75,8 @@ dependencies = { file = ["requirements.txt"] }
 include = ["localdeploy*"]
 
 [tool.setuptools.package-data]
-localdeploy = ["web/*", "web/assets/*"]
+# Data the code reads at run time: the web UI build, the curated model list, the Strata catalog.
+localdeploy = ["web/*", "web/assets/*", "hub/catalog/*.json", "strata/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

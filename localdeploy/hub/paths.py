@@ -8,6 +8,14 @@ from pathlib import Path
 APP_DIR = Path(__file__).resolve().parent.parent.parent
 
 
+def shown(path: object) -> str:
+    """A path to show in the UI: the home folder as ~, so a screen share or screenshot does not show the user name."""
+    text, home = str(path), str(Path.home())
+    if text.lower().startswith(home.lower()) and text[len(home):len(home) + 1] in ("", "/", "\\"):
+        return "~" + text[len(home):]
+    return text
+
+
 def data_dir() -> Path:
     configured = os.getenv("LOCALDEPLOY_DATA_DIR")
     if configured:

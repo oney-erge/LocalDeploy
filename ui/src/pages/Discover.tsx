@@ -72,7 +72,9 @@ export function GetAndRun({ variant, useCase, onClose }: { variant: { ref: strin
 function FitBadge({ estimate }: { estimate?: { verdict?: string; headline?: string } | null }) {
   if (!estimate?.verdict) return null;
   const tone = verdictTone(estimate.verdict);
-  const word = tone === "good" ? "fits" : tone === "warn" ? "tight" : tone === "bad" ? "won't fit" : estimate.verdict;
+  const v = estimate.verdict.toLowerCase();
+  // "slow" means it runs entirely on the CPU: on a machine without a GPU that is every model, not a tight fit.
+  const word = ["slow", "cpu"].includes(v) ? "on CPU" : tone === "good" ? "fits" : tone === "warn" ? "tight" : tone === "bad" ? "won't fit" : estimate.verdict;
   return (
     <Badge tone={tone === "muted" ? "muted" : tone} title={estimate.headline}>
       {word}
@@ -80,8 +82,22 @@ function FitBadge({ estimate }: { estimate?: { verdict?: string; headline?: stri
   );
 }
 
+// An Ollama tag ("135m", "8b-instruct-q8_0") says more than its quant, which is often just "default".
+function variantLabel(variant: Variant): string {
+  const quant = variant.quant && variant.quant !== "default" ? variant.quant : "";
+  if (variant.engine !== "ollama") return quant || variant.ref.split("/").pop() || variant.ref;
+  const tag = variant.ref.split(":")[1] || variant.ref;
+  return quant && !tag.toLowerCase().includes(quant.toLowerCase()) ? `${tag} · ${quant}` : tag;
+}
+
+// Hugging Face listings carry a quick guess from the file size alone ("fits", "hybrid", "too big"); Check fit
+// reads the model's header for the exact figure.
+const SIZE_GUESS: Record<string, string> = { fits: "fits", hybrid: "partial", "too big": "wont_fit" };
+
 function VariantRow({ variant, useCase, onGet }: { variant: Variant; useCase: string; onGet: (v: Variant) => void }) {
-  const [estimate, setEstimate] = useState<Estimate | null>(variant.fit ? (variant.fit as Estimate) : null);
+  const known = variant.fit && typeof variant.fit === "object" && variant.fit.verdict ? (variant.fit as Estimate) : null;
+  const guess = typeof variant.fit === "string" ? SIZE_GUESS[variant.fit] : undefined;
+  const [estimate, setEstimate] = useState<Estimate | null>(known);
   const check = useMutation({
     mutationFn: () =>
       api.get<{ success: boolean; error?: string; estimate: Estimate }>(`/hub/discover-estimate?ref=${encodeURIComponent(variant.ref)}&use_case=${useCase}`).then(ok),
@@ -89,7 +105,9 @@ function VariantRow({ variant, useCase, onGet }: { variant: Variant; useCase: st
   });
   return (
     <tr className="border-t border-line align-top">
-      <td className="py-2 font-mono text-xs">{variant.quant || variant.ref.split("/").pop()}</td>
+      <td className="py-2 font-mono text-xs" title={variant.ref}>
+        {variantLabel(variant)}
+      </td>
       <td className="py-2">{variant.engine}</td>
       <td className="py-2">{bytes(variant.size_bytes)}</td>
       <td className="py-2">
@@ -99,9 +117,12 @@ function VariantRow({ variant, useCase, onGet }: { variant: Variant; useCase: st
             <span className="text-xs text-muted">{estimate.headline || `${gb(estimate.vram_mb)} VRAM + ${gb(estimate.ram_mb)} RAM`}</span>
           </div>
         ) : (
-          <Button size="sm" variant="ghost" busy={check.isPending} onClick={() => check.mutate()} title="Reads only the model file's header">
-            <Gauge className="h-3.5 w-3.5" aria-hidden /> Check fit
-          </Button>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {guess && <FitBadge estimate={{ verdict: guess, headline: "From the file size. Check fit reads the model's header for the exact figure." }} />}
+            <Button size="sm" variant="ghost" busy={check.isPending} onClick={() => check.mutate()} title="Reads only the model file's header">
+              <Gauge className="h-3.5 w-3.5" aria-hidden /> Check fit
+            </Button>
+          </div>
         )}
         {check.error && <span className="text-xs text-bad">{(check.error as Error).message}</span>}
       </td>
@@ -117,7 +138,11 @@ function VariantRow({ variant, useCase, onGet }: { variant: Variant; useCase: st
 function ModelDetail({ card, useCase, onClose }: { card: CatalogCard; useCase: string; onClose: () => void }) {
   const detail = useQuery({
     queryKey: ["discover-detail", card.source, card.key],
-    queryFn: () => api.get<CatalogCard & { success?: boolean; error?: string }>(`/hub/discover/${card.source}/${card.key.split("/").map(encodeURIComponent).join("/")}`).then(ok),
+    queryFn: () =>
+      api
+        .get<{ success: boolean; error?: string; model: CatalogCard }>(`/hub/discover/${card.source}/${card.key.split("/").map(encodeURIComponent).join("/")}`)
+        .then(ok)
+        .then((data) => data.model),
   });
   const [chosen, setChosen] = useState<Variant | null>(null);
   const model = detail.data || card;
@@ -239,6 +264,7 @@ export default function DiscoverPage() {
   const [useCase, setUseCase] = useState("coding");
   const [shelf, setShelf] = useState("coding");
   const [open, setOpen] = useState<CatalogCard | null>(null);
+  const [showAll, setShowAll] = useState(false);
   const search = useQuery({
     queryKey: ["discover", submitted, source, useCase],
     enabled: submitted !== null,
@@ -250,6 +276,10 @@ export default function DiscoverPage() {
         .then(ok),
   });
   const results = search.data?.results || [];
+  // Every source answers a broad query: show a first screenful, with counts that narrow it to one source.
+  const FIRST = 12;
+  const bySource = results.reduce<Record<string, number>>((acc, card) => ({ ...acc, [card.source]: (acc[card.source] || 0) + 1 }), {});
+  const shown = showAll ? results : results.slice(0, FIRST);
   return (
     <>
       <PageHeader title="Discover" hint="Models worth trying on this machine, and a search across Hugging Face, the Ollama library, LM Studio's picks, ModelScope, Strata, llmfit and LocalDeploy's curated list." />
@@ -267,13 +297,14 @@ export default function DiscoverPage() {
           onSubmit={(event) => {
             event.preventDefault();
             setSubmitted(query.trim());
+            setShowAll(false);
           }}
         >
           <Field label="Model" className="min-w-64 flex-1">
             <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="qwen3, gemma, embedding, …" aria-label="Search models" />
           </Field>
           <Field label="Source">
-            <Select value={source} onChange={(e) => setSource(e.target.value)}>
+            <Select value={source} onChange={(e) => setSource(e.target.value)} aria-label="Source">
               {SOURCES.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.label}
@@ -282,7 +313,7 @@ export default function DiscoverPage() {
             </Select>
           </Field>
           <Field label="Use">
-            <Select value={useCase} onChange={(e) => setUseCase(e.target.value)}>
+            <Select value={useCase} onChange={(e) => setUseCase(e.target.value)} aria-label="Use">
               {USE_CASES.map((u) => (
                 <option key={u.id} value={u.id}>
                   {u.label}
@@ -302,8 +333,28 @@ export default function DiscoverPage() {
           </p>
         ))}
         {submitted !== null && !search.isFetching && results.length === 0 && !search.error && <Empty>Nothing found.</Empty>}
+        {!source && Object.keys(bySource).length > 1 && (
+          <div className="mb-3 flex flex-wrap items-center gap-1.5 text-sm text-muted" data-testid="result-sources">
+            <span className="mr-1">
+              {results.length} results from {Object.keys(bySource).length} sources. Only:
+            </span>
+            {Object.entries(bySource).map(([id, n]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => {
+                  setSource(id);
+                  setShowAll(false);
+                }}
+                className="rounded-full border border-line px-2 py-0.5 text-xs hover:border-accent hover:text-fg"
+              >
+                {SOURCES.find((s) => s.id === id)?.label || id} {n}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3" data-testid="results">
-          {results.map((card) => (
+          {shown.map((card) => (
             <button
               key={card.id}
               type="button"
@@ -328,6 +379,13 @@ export default function DiscoverPage() {
             </button>
           ))}
         </div>
+        {results.length > shown.length && (
+          <div className="mt-3 flex justify-center">
+            <Button variant="ghost" onClick={() => setShowAll(true)}>
+              Show all {results.length}
+            </Button>
+          </div>
+        )}
       </Card>
       {open && <ModelDetail card={open} useCase={useCase} onClose={() => setOpen(null)} />}
     </>

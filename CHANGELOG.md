@@ -4,6 +4,32 @@ All notable changes to this project should be documented here.
 
 ## Unreleased
 
+### A new user's first session, tested end to end (roadmap W8)
+
+- **`scripts/journey.py`** opens the UI in Chromium against a fresh install and does what a new user does, with
+  nothing stubbed: install llama.cpp, browse recommendations, search, check a model's fit, Get & run, chat, watch it
+  on Home, stop it, delete the deployment and the file. The **New-user journey** workflow runs it after `run.sh`
+  (ubuntu:24.04), `run.bat` (Windows), `run.command` (macOS), `run.sh docker` and `pip install` of the wheel, and
+  uploads each step's screenshot and a video. On an RTX 5090 the whole journey takes about two minutes.
+- **Fixed, found by it:** a fresh install failed every request (FastAPI 0.165's OpenTelemetry with
+  opentelemetry-api 1.46; the instrumentation is now off); `pip install` shipped no curated model list, so
+  recommendations were a 500; opening a search result showed an empty dialog; Get & run of a GGUF failed when only
+  Ollama was installed (it now installs llama.cpp); Hugging Face listings offered speculative-decoding heads
+  (`mtp-*.gguf`) and four rows named Q4_0; every fit badge on a machine without a GPU said "tight"; the Library kept
+  a stopped model marked "loaded" and refused to delete it.
+- **Smoother first run:** no setup errors before the first model; the engine is named by its release (b13000);
+  recommendations answer from the last library scan (0.3 s instead of 7 s) while a new one runs behind; searches show
+  twelve results with a count per source; Home lists models by their names (local/chat), records chats through a
+  name in the monitor, and waits for three samples before drawing a chart; side by side waits for memory instead of
+  failing; Clients shows config paths from `~`; memory refusals give exact figures and say what to change.
+
+### Launch media (roadmap W3)
+
+- The README leads with what LocalDeploy does, three ways to install, and an animation recorded on an RTX 5090 with
+  real models (`docs/assets/hero.webp`, replacing the old UI's `demo.gif`), linked to a 1-minute tour.
+- `scripts/journey.py --story demo --record` films the demo for the videos: a visible pointer, typing at reading
+  pace, every painted frame and a timeline of the scenes.
+
 ### A new web UI (roadmap W2)
 
 - **React UI** at `/ui/` (source in `ui/`: Vite, TypeScript, Tailwind, Radix, assistant-ui, TanStack Query, Recharts),

@@ -148,7 +148,8 @@ def ui(browser, live_server):
 CARD = {"id": "curated:qwen3.5-9b", "source": "curated", "key": "qwen3.5-9b", "name": "Qwen3.5 9B", "description": "A strong small all-rounder.",
         "params_b": 9.0, "capabilities": ["tools", "vision"], "use_cases": ["chat", "coding"], "downloads": 120000, "formats": ["gguf"],
         "engines": ["ollama", "llamacpp"], "variants": [], "needs": {"verdict": "fits", "headline": "7.3 GB VRAM at 32K context"}}
-DETAIL = {**CARD, "success": True, "variants": [
+# The route answers {"success": true, "model": {...}}, as localdeploy/control/hub.py:discover_detail does.
+DETAIL_MODEL = {**CARD, "variants": [
     {"ref": "qwen3.5:9b", "engine": "ollama", "quant": "Q4_K_M", "size_bytes": 6_600_000_000, "fit": {"verdict": "fits", "headline": "7.3 GB VRAM + 0.5 GB RAM"}},
     {"ref": "hf:unsloth/Qwen3.5-9B-GGUF/Qwen3.5-9B-Q8_0.gguf", "engine": "llamacpp", "quant": "Q8_0", "size_bytes": 9_800_000_000},
 ]}
@@ -186,7 +187,7 @@ def test_home_shows_memory_doctor_and_picks_the_best_model(ui):
 def test_discover_searches_opens_a_model_and_gets_and_runs_it(ui):
     ui.fake_json("**/hub/recommend*", {"success": True, "picks": [PICK], "considered": 5})
     ui.fake_json("**/hub/discover?*", {"success": True, "results": [CARD], "errors": {}, "sources": ["curated"]})
-    ui.fake_json("**/hub/discover/curated/**", DETAIL)
+    ui.fake_json("**/hub/discover/curated/**", {"success": True, "model": DETAIL_MODEL})
     ui.fake_json("**/hub/discover-estimate*", {"success": True, "estimate": {"verdict": "fits", "headline": "10.9 GB VRAM + 0.5 GB RAM"}})
     ui.fake_job("**/hub/get-and-run", "job-get", {"deployment": "llamacpp-qwen3-5-9b-q8-0", "names": ["local/chat"]}, label="Get & run")
     page = ui.open("discover")

@@ -7,6 +7,8 @@ LocalDeploy's guardrails still apply: prompt-size limit, output clamp, API token
 from __future__ import annotations
 
 import json
+import re
+import time
 from typing import Any, Callable, Dict, Iterator, Optional
 
 import requests
@@ -31,21 +33,29 @@ def _text_size(value: Any) -> int:
     return 0
 
 
+_TAIL = 8192  # the end of an answer, where engines put usage and timings
+
+
 def _relay(upstream: requests.Response, stream: bool, extra_headers: Optional[Dict[str, str]] = None,
-           done: Optional[Callable[[bool], None]] = None) -> Response:
+           done: Optional[Callable[[bool], None]] = None, tail_to: Optional[Callable[[bytes], None]] = None) -> Response:
     """Pass an engine's answer through unchanged: server-sent events as they arrive, or the body as it is.
 
     ``done(uncertain)`` is called once the answer has been passed on (for a stream, when it ends); ``uncertain``
-    says the engine's connection was lost first, so it may still be generating."""
+    says the engine's connection was lost first, so it may still be generating. ``tail_to`` gets the answer's last
+    bytes just before."""
     finish = done or (lambda _uncertain: None)
+    keep = tail_to or (lambda _tail: None)
     headers = dict(extra_headers or {})
     content_type = upstream.headers.get("content-type", "application/json")
     if stream and upstream.ok:
         def chunks() -> Iterator[bytes]:
             uncertain = False
+            last = bytearray()
             try:
                 for chunk in upstream.iter_content(chunk_size=None):
                     if chunk:
+                        last += chunk
+                        del last[:-_TAIL]
                         yield chunk
             except requests.RequestException as exc:  # a dropped engine ends the stream cleanly, not with a 500
                 uncertain = True
@@ -53,6 +63,7 @@ def _relay(upstream: requests.Response, stream: bool, extra_headers: Optional[Di
                 yield f"data: {json.dumps(error)}\n\ndata: [DONE]\n\n".encode()
             finally:
                 upstream.close()
+                keep(bytes(last))
                 finish(uncertain)
 
         headers.update({"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
@@ -63,6 +74,7 @@ def _relay(upstream: requests.Response, stream: bool, extra_headers: Optional[Di
         uncertain = False
     finally:
         upstream.close()
+        keep(payload[-_TAIL:] if not uncertain else b"")
         finish(uncertain)
     return Response(content=payload, status_code=upstream.status_code, media_type=content_type.split(";")[0], headers=headers)
 
@@ -176,7 +188,31 @@ def forward(dep_id: str, api: str, body: Dict[str, Any]) -> Response:
     except Exception as exc:
         scheduler.release(dep_id, scheduler.lost_answer(exc))
         raise
-    return _relay(upstream, stream, extra, done=lambda uncertain: scheduler.release(dep_id, uncertain))
+    started = time.monotonic()
+    tail = {"bytes": b""}
+
+    def finished(uncertain: bool) -> None:
+        scheduler.release(dep_id, uncertain)
+        _record(dep, str(requested or dep_id), api, upstream.ok and not uncertain, time.monotonic() - started, tail["bytes"])
+
+    return _relay(upstream, stream, extra, done=finished, tail_to=lambda data: tail.__setitem__("bytes", data))
+
+
+def _record(dep: Dict[str, Any], name: str, api: str, ok: bool, elapsed: float, tail: bytes) -> None:
+    """Put a request through a name in the Monitor's request log (numbers only, like every other request there)."""
+    try:
+        from ..control import monitor
+
+        text = tail.decode("utf-8", "ignore")
+        tokens = re.findall(r'"(?:completion_tokens|output_tokens|predicted_n)"\s*:\s*(\d+)', text)
+        speed = re.findall(r'"predicted_per_second"\s*:\s*([\d.]+)', text)
+        out_tokens = int(tokens[-1]) if tokens else None
+        tps = float(speed[-1]) if speed else (out_tokens / elapsed if out_tokens and elapsed > 0 else None)
+        monitor.record_request(profile=name, model=str(dep.get("model") or ""), backend=dep.get("engine"), kind=api, success=ok,
+                               elapsed_seconds=elapsed, metrics={"eval_count": out_tokens, "tokens_per_second": tps},
+                               context_limit=dep.get("context"))
+    except Exception:  # noqa: BLE001 - the log must never break an answer
+        pass
 
 
 def models_list() -> list:
