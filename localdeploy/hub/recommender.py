@@ -147,8 +147,10 @@ def predict_tps(info: Dict[str, Any], placed: Dict[str, Any], hw: Dict[str, Any]
     # Bandwidth bounds the weights' share; a fixed per-token cost (kernel launches, sampling, attention) bounds the
     # rest, which matters for small and mixture-of-experts models.
     tps = 1.0 / (seconds / EFFICIENCY + PER_TOKEN_OVERHEAD_S)
-    # MTP drafting was measured with the whole model on the GPU; elsewhere its gain is unknown, so none is assumed.
-    if engine == "llamacpp" and info.get("mtp_layers") and placement == "gpu":
+    # MTP drafting was measured on a dense model (Qwen3.8 27B) with all of it on the GPU; elsewhere its gain is unknown,
+    # so none is assumed. A mixture of experts reads other experts for every drafted token: applying the dense gain
+    # predicted 530 tok/s for Qwen3.6 35B-A3B and made it the "Speed" pick.
+    if engine == "llamacpp" and info.get("mtp_layers") and placement == "gpu" and not experts:
         tps *= MTP_SPEEDUP
     return round(tps, 1)
 
@@ -195,6 +197,31 @@ def _measured_tps(ref: str, card: Dict[str, Any], hw: Dict[str, Any]) -> tuple[O
     return None, None
 
 
+def _projector_mb(ref: str, online: bool) -> int:
+    """GPU memory of the vision projector llama.cpp loads with a chat model from Hugging Face, counted as the estimator
+    counts it once the files are on disk (its size plus 256 MB). Get & run downloads the repo's first projector."""
+    if not ref.startswith("hf:"):
+        return 0
+    from . import paths
+
+    local = paths.models_dir() / ref[3:]
+    try:
+        if local.exists():
+            siblings = [p for p in local.parent.glob("*.gguf") if "mmproj" in p.name.lower()]
+            return int(siblings[0].stat().st_size / estimator.MB) + 256 if len(siblings) == 1 else 0
+        if not online:
+            return 0
+        from .catalog.huggingface import _api
+
+        repo = "/".join(ref[3:].split("/")[:2])
+        tree = cached(f"hf-tree:{repo}", 6 * 3600, lambda: _api(f"models/{repo}/tree/main", recursive="true"))
+        sizes = [int((f.get("lfs") or {}).get("size") or f.get("size") or 0) for f in tree
+                 if f.get("type") == "file" and f.get("path", "").lower().endswith(".gguf") and "mmproj" in f["path"].lower()]
+        return int(sizes[0] / estimator.MB) + 256 if sizes else 0
+    except Exception:  # noqa: BLE001 - an estimate without the projector beats no pick
+        return 0
+
+
 def _evaluate(card: Dict[str, Any], variant: Dict[str, Any], use_case: str, hw: Dict[str, Any], installed: Dict[str, str],
               exact: bool) -> Optional[Dict[str, Any]]:
     engine = variant["engine"]
@@ -232,8 +259,14 @@ def _evaluate(card: Dict[str, Any], variant: Dict[str, Any], use_case: str, hw: 
             if not variant.get("size_bytes"):
                 return None
             info = _approx_info(int(variant["size_bytes"]), float(card.get("params_b") or 7), card.get("active_params_b"), ctx)
-        placed = estimator.place(info, ctx, "q8_0", vram_budget if hw["vram_mb"] else 0,
+        # A llama.cpp chat model from Hugging Face comes with its vision projector, which loads on the GPU too.
+        projector_mb = (_projector_mb(ref, exact) if hw["vram_mb"] and engine == "llamacpp"
+                        and use_case not in ("embed", "rerank", "decision") else 0)
+        placed = estimator.place(info, ctx, "q8_0", max(0, vram_budget - projector_mb) if hw["vram_mb"] else 0,
                                  gpu_runtime=bool(hw["vram_mb"]) and not hw.get("unified_memory"))
+        if projector_mb:
+            placed["vram_mb"] = (placed.get("vram_mb") or 0) + projector_mb
+            placed["projector_mb"] = projector_mb
         uses_ram = placed["ram_mb"] + ((placed.get("vram_mb") or 0) if hw.get("unified_memory") else 0)
         if uses_ram > ram_budget:
             return None

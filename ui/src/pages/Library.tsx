@@ -25,6 +25,36 @@ function runRef(item: LibraryItem): string | null {
   return item.store === "ollama" ? `ollama:${item.name}` : item.path;
 }
 
+/** A model's name, badges and file: the same in the table and in the narrow-screen list. */
+function ItemName({ item }: { item: LibraryItem }) {
+  return (
+    <>
+      <p className="font-medium wrap-anywhere">
+        {item.name} {item.loaded && <Badge tone="good">loaded</Badge>} {item.vision && <Badge tone="accent">vision</Badge>}
+      </p>
+      <p className="truncate text-xs text-muted" title={item.path}>
+        {item.format} · {item.path}
+      </p>
+      {(item.shares_files_with || []).length > 0 && <p className="text-xs text-muted">Shares its weights with {(item.shares_files_with || []).join(", ")}</p>}
+    </>
+  );
+}
+
+function ItemActions({ item, onRun, onDelete }: { item: LibraryItem; onRun: (item: LibraryItem) => void; onDelete: (item: LibraryItem) => void }) {
+  return (
+    <>
+      {runRef(item) && (
+        <Button size="sm" variant="ghost" onClick={() => onRun(item)} title="Run on llama.cpp">
+          <Play className="h-3.5 w-3.5" aria-hidden /> Run
+        </Button>
+      )}
+      <Button size="sm" variant="ghost" onClick={() => onDelete(item)} aria-label={`Delete ${item.name}`}>
+        <Trash2 className="h-3.5 w-3.5" aria-hidden />
+      </Button>
+    </>
+  );
+}
+
 function DeleteDialog({ item, onClose }: { item: LibraryItem; onClose: () => void }) {
   const queryClient = useQueryClient();
   const preview = useQuery({
@@ -376,7 +406,24 @@ export default function LibraryPage() {
         ) : items.length === 0 ? (
           <Empty>No models match.</Empty>
         ) : (
-          <div className="overflow-x-auto">
+          <>
+          {/* Phones and narrow windows: one model per block. The table's six columns only fit from lg up. */}
+          <ul className="flex flex-col lg:hidden" data-testid="library-list">
+            {items.map((item) => (
+              <li key={item.id} className="min-w-0 border-t border-line py-2 text-sm">
+                <ItemName item={item} />
+                <p className="mt-1 text-xs text-muted">
+                  {item.store} · {bytes(item.size_bytes)}
+                  {item.frees_bytes !== undefined && item.frees_bytes !== item.size_bytes && ` (frees ${bytes(item.frees_bytes)})`} · used by{" "}
+                  {(item.used_by || []).length ? item.used_by.join(", ") : "nothing"} · {ago(item.modified)}
+                </p>
+                <div className="mt-1 flex gap-1">
+                  <ItemActions item={item} onRun={setRunning} onDelete={setDeleting} />
+                </div>
+              </li>
+            ))}
+          </ul>
+          <div className="hidden overflow-x-auto lg:block">
             <table className="w-full text-sm" data-testid="library-table">
               <caption className="sr-only">Models on disk</caption>
               <thead className="text-left text-xs text-muted">
@@ -397,13 +444,7 @@ export default function LibraryPage() {
                 {items.map((item) => (
                   <tr key={item.id} className="border-t border-line align-top">
                     <td className="max-w-md py-2">
-                      <p className="font-medium">
-                        {item.name} {item.loaded && <Badge tone="good">loaded</Badge>} {item.vision && <Badge tone="accent">vision</Badge>}
-                      </p>
-                      <p className="truncate text-xs text-muted" title={item.path}>
-                        {item.format} · {item.path}
-                      </p>
-                      {(item.shares_files_with || []).length > 0 && <p className="text-xs text-muted">Shares its weights with {(item.shares_files_with || []).join(", ")}</p>}
+                      <ItemName item={item} />
                     </td>
                     <td className="py-2">{item.store}</td>
                     <td className="py-2 whitespace-nowrap">
@@ -413,20 +454,14 @@ export default function LibraryPage() {
                     <td className="py-2 text-xs">{(item.used_by || []).length ? item.used_by.join(", ") : <span className="text-muted">nothing</span>}</td>
                     <td className="py-2 text-xs text-muted whitespace-nowrap">{ago(item.modified)}</td>
                     <td className="py-2 text-right whitespace-nowrap">
-                      {runRef(item) && (
-                        <Button size="sm" variant="ghost" onClick={() => setRunning(item)} title="Run on llama.cpp">
-                          <Play className="h-3.5 w-3.5" aria-hidden /> Run
-                        </Button>
-                      )}
-                      <Button size="sm" variant="ghost" onClick={() => setDeleting(item)} aria-label={`Delete ${item.name}`}>
-                        <Trash2 className="h-3.5 w-3.5" aria-hidden />
-                      </Button>
+                      <ItemActions item={item} onRun={setRunning} onDelete={setDeleting} />
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+          </>
         )}
       </Card>
       <div className="grid gap-5 lg:grid-cols-2">
