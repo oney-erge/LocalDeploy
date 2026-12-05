@@ -343,8 +343,8 @@ async def client_test(req: ClientRequest) -> Dict[str, Any]:
     dep_id = proxy.target(req.default)
     if not dep_id:
         return {"success": False, "error": "This model name is no longer available."}
-    response = proxy.forward(dep_id, "chat", {"model": req.default, "messages": [{"role": "user", "content": "Say hello."}],
-                                                "max_tokens": 32, "stream": True})
+    response = proxy.forward(dep_id, "chat", {"model": req.default, "messages": [{"role": "user", "content": "Reply with a short greeting. /no_think"}],
+                                                "max_tokens": 256, "stream": True})
     if response.status_code >= 400:
         try:
             data = json.loads(response.body)
