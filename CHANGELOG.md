@@ -2,6 +2,51 @@
 
 All notable changes to this project should be documented here.
 
+## 0.8.1
+
+### MCP for agents
+
+- **LocalDeploy serves MCP tools at `/mcp`** (streamable HTTP), so an agent connects with one URL and nothing to
+  install: `claude mcp add --transport http localdeploy http://127.0.0.1:8000/mcp`. The Clients page shows the address
+  and the command. `localdeploy-mcp` serves the same tools over stdio for clients that launch a command.
+- Eight read-only tools: `status`, `list_models`, `running_models`, `hardware`, `library`, `search_models`,
+  `recommend_models` and `check_fit`. `list_models` and `library` answer in a short form by default (`detail=true` for
+  every field). With `LOCALDEPLOY_MCP_ALLOW_CHANGES=true`, `get_and_run`, `start_model`, `stop_model` and `job_status`
+  let an agent download, start and stop models; they are off by default.
+- `/mcp` follows `API_TOKEN` like every route, answers only requests addressed to this machine (or the bound
+  `API_HOST`), and refuses browser pages from other origins. `ENABLE_MCP=false` removes it. The `mcp` package is now a
+  dependency; `pip install "localdeploy[mcp]"` still works.
+
+### Clients and first run
+
+- **Start a quick chat:** the first-run screen can get and run a small starter model (SmolLM2 135M) to try the setup.
+- Client setup selects an available Claude Code model and writes OpenCode v2 configuration when OpenCode 2 is
+  installed: it adds LocalDeploy to an existing `enabled_providers` list, removes a stale `apiKey` once `API_TOKEN` is
+  off, and repoints a `small_model` that names a removed model. The macOS and Linux Claude Code launcher falls back to
+  the binary bundled with the VS Code extension.
+- **Test connection** streams a short reply from the chosen name. It no longer freezes the gateway while the model
+  loads, gives reasoning models room to answer and accepts a reply that is only reasoning, names the model it tested,
+  and clears an old result when another model is picked.
+
+### API fixes
+
+- `/vision` no longer blocks every other request while a model answers.
+- **Responses API through names:** parallel function calls form one assistant turn; streaming reports token usage
+  (`input_tokens` was 0); the model is named as `/v1/chat/completions` names it; a reasoning model that runs out of
+  tokens before answering gets the API's `incomplete` result (`max_output_tokens`) instead of an error; empty and
+  malformed engine answers are reported instead of crashing. Hub names work with the Responses API, including
+  streaming and tool calls.
+- Recommendations distinguish an installed Ollama binary from a running Ollama service.
+- Fixed an import race that made CI's offline self-test fail now and then: a thread that imported the app while it
+  was loading could receive an empty module.
+
+### Repository
+
+- Removed leftovers: a committed copy of the generated Claude Code launcher, the old `start.bat` / `start.command`
+  launchers (use `run.bat` / `run.command`), the old social card and its script, and a comparison of 0.6.3 with llmfit
+  (now one of LocalDeploy's own catalog sources). The lifecycle notes moved into docs/ARCHITECTURE.md.
+- The README shows the new animation and links the launch video.
+
 ## 0.8.0
 
 ### Launch fixes
