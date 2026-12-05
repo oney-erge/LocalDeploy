@@ -1160,6 +1160,8 @@ def call_chat(
 ) -> Dict[str, Any]:
     suffix = str(profile_cfg.get("prompt_suffix") or "")
     prompt = test.prompt + (("\n\n" + suffix) if suffix else "")
+    if str(profile_cfg.get("backend") or "") == "hub":
+        return _call_hub_name(base_url, profile_name, prompt, test, timeout)
     payload = {
         "profile": profile_name,
         "prompt": prompt,
@@ -1197,6 +1199,34 @@ def call_chat(
     if profile_cfg.get("strip_thinking_tags") and isinstance(data.get("response"), str):
         data["response"] = strip_thinking_tags(data["response"])
     return data
+
+
+def _call_hub_name(base_url: str, name: str, prompt: str, test: TestCase, timeout: int) -> Dict[str, Any]:
+    """A model name from Get & run (local/chat), asked through the OpenAI-compatible API the way apps ask it: thinking
+    off and temperature 0, as the hub's quick check asks the same tests."""
+    body = {"model": name, "messages": [{"role": "user", "content": prompt}], "max_tokens": test.max_output_tokens,
+            "temperature": 0, "stream": False, "chat_template_kwargs": {"enable_thinking": False}}
+    started = time.perf_counter()
+    try:
+        response = requests.post(f"{base_url}/v1/chat/completions", json=body, headers=api_auth_headers(), timeout=timeout + 10)
+    except requests.Timeout:
+        return {"success": False, "error": f"client-side timeout after {timeout}s", "elapsed_seconds": float(timeout)}
+    except requests.ConnectionError:
+        return {"success": False, "error": f"could not reach {base_url}", "elapsed_seconds": 0.0}
+    elapsed = time.perf_counter() - started
+    try:
+        data = response.json()
+    except ValueError:
+        return {"success": False, "error": f"HTTP {response.status_code}: {response.text[:200]}", "elapsed_seconds": elapsed}
+    if response.status_code >= 400 or not isinstance(data, dict) or data.get("error"):
+        error = data.get("error") if isinstance(data, dict) else None
+        message = error.get("message") if isinstance(error, dict) else error
+        return {"success": False, "error": str(message or f"HTTP {response.status_code}"), "elapsed_seconds": elapsed}
+    choice = (data.get("choices") or [{}])[0] or {}
+    text = strip_thinking_tags(str((choice.get("message") or {}).get("content") or ""))
+    tokens = (data.get("usage") or {}).get("completion_tokens")
+    return {"success": True, "response": text, "elapsed_seconds": elapsed,
+            "metrics": {"tokens_per_second": round(tokens / elapsed, 2) if tokens and elapsed > 0 else None}}
 
 
 def _is_oom(error: Optional[str]) -> bool:
@@ -1437,7 +1467,10 @@ def iter_run(
         avg_acc = round(statistics.mean([t.accuracy for t in prof]), 3) if prof else 0.0
         successful_rates = [t.approx_tokens_per_second for t in prof if t.success and t.approx_tokens_per_second is not None]
         successful_latencies = [t.elapsed_seconds for t in prof if t.success]
-        summary = {"tests": len(prof), "passed": passed, "avg_accuracy": avg_acc}
+        summary = {"tests": len(prof), "passed": passed, "avg_accuracy": avg_acc,
+                   # the leaderboard's Speed and Time per test
+                   "avg_latency_seconds": round(statistics.mean(successful_latencies), 3) if successful_latencies else None,
+                   "mean_tokens_per_second": round(statistics.mean(successful_rates), 2) if successful_rates else None}
         if repetitions > 1 or provenance is not None:
             latency_stats = _stats_block(successful_latencies, digits=3)
             tps_stats = _stats_block(successful_rates, digits=2)

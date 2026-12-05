@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import html
 import json
+import platform
 import re
+import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -52,6 +54,19 @@ def parse_search(page: str) -> List[Dict[str, Any]]:
                     "downloads": int(pulls.group(1).replace(",", "")) if pulls else 0,
                     "updated": updated.group(1) if updated else None})
     return out
+
+
+# Tags built for Ollama's MLX runtime (Apple Silicon). Elsewhere Ollama refuses them: "this model requires MLX support,
+# but the MLX runtime is not available" (measured on Windows for qwen3.5's -mlx, -mlx-bf16, -nvfp4 and -mxfp8 tags).
+_MLX_PARTS = {"mlx", "nvfp4", "mxfp8", "mxfp4"}
+
+
+def needs_mlx(tag: str) -> bool:
+    return bool(_MLX_PARTS & set(tag.split(":", 1)[-1].lower().split("-")))
+
+
+def mlx_available() -> bool:
+    return sys.platform == "darwin" and platform.machine() == "arm64"
 
 
 def parse_tags(page: str, name: str) -> List[Dict[str, Any]]:
@@ -104,7 +119,10 @@ def detail(name: str) -> Dict[str, Any]:
     base = found or card("ollama", name, name, formats=["ollama", "gguf"], engines=["ollama", "llamacpp"], url=f"{SITE}/library/{name}")
     tags = cached(f"ollama-tags:{name}", 6 * 3600, lambda: parse_tags(_get(f"{SITE}/library/{name}/tags"), name))
     variants = []
+    runnable = mlx_available()
     for tag in tags:
+        if needs_mlx(tag["tag"]) and not runnable:
+            continue  # Ollama cannot run it on this machine: offering Get & run would only fail
         quant = re.search(r"(q\d_[a-z0-9_]+|fp16|bf16|q\d)", tag["tag"].split(":", 1)[1])
         variants.append({"ref": tag["tag"], "engine": "ollama", "quant": quant.group(1).upper() if quant else "default",
                          "size_bytes": tag.get("size_bytes"), "context": tag.get("context"),

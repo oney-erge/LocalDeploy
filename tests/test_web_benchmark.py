@@ -260,4 +260,36 @@ def test_run_rejects_invalid_question_set() -> None:
 def test_run_requires_known_profile() -> None:
     out = client.post("/benchmark/run", json={"profiles": ["no_such_profile"]}).json()
     assert out["success"] is False
-    assert "profiles" in out["error"].lower()
+    assert "profile" in out["error"].lower()
+
+
+def test_a_get_and_run_name_is_benchmarked_through_the_openai_api(monkeypatch) -> None:
+    """A new user has names from Get & run (local/chat) and no profiles: the suites test those."""
+    import json as jsonlib
+
+    from localdeploy.control import bench as bench_routes
+
+    monkeypatch.setattr(bench_routes, "hub_chat_names", lambda: {"local/chat": {"backend": "hub", "model_id": "local/chat"}})
+    sent = []
+
+    class Answer:
+        status_code = 200
+
+        @staticmethod
+        def json():
+            return {"choices": [{"message": {"content": "<think>hm</think>{\"ok\": true}"}}], "usage": {"completion_tokens": 20}}
+
+    def post(url, json=None, headers=None, timeout=None):
+        sent.append((url, json))
+        return Answer()
+
+    monkeypatch.setattr(benchmark.requests, "post", post)
+    example = client.get("/benchmark/example").json()
+    text = client.post("/benchmark/run", json={"profiles": ["local/chat"], "questions": example}).text
+    events = [jsonlib.loads(line[5:]) for line in text.splitlines() if line.startswith("data:") and "[DONE]" not in line]
+    assert sent and all(url.endswith("/v1/chat/completions") and body["model"] == "local/chat" for url, body in sent)
+    assert sent[0][1]["chat_template_kwargs"] == {"enable_thinking": False} and sent[0][1]["temperature"] == 0
+    results = [e for e in events if e["event"] == "test_result"]
+    assert results and all(r["success"] and r["approx_tokens_per_second"] for r in results)
+    summary = next(e for e in events if e["event"] == "profile_end")["summary"]
+    assert summary["avg_latency_seconds"] is not None and summary["mean_tokens_per_second"] > 0, "the leaderboard's Speed and Time"

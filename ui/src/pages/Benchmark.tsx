@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip as ChartTooltip, XAxis, YAxis } from "recharts";
+import { Link } from "react-router";
 import { Play, Square, Trash2 } from "lucide-react";
 import { api, ok, postEventStream, type DeploymentsResponse, type Job } from "../lib/api";
 import { ago, tps } from "../lib/format";
@@ -15,8 +16,8 @@ type TestResult = {
   category: string;
   accuracy: number;
   passed?: boolean;
-  latency_seconds?: number;
-  tokens_per_second?: number | null;
+  elapsed_seconds?: number;  // what /benchmark/run sends for each test
+  approx_tokens_per_second?: number | null;
   error?: string | null;
 };
 
@@ -29,6 +30,8 @@ function Suites() {
   const packs = useQuery({ queryKey: ["packs"], queryFn: () => api.get<{ packs: Pack[] }>("/benchmark/packs") });
   const profiles = useQuery({ queryKey: ["profiles"], queryFn: () => api.get<{ profiles: Record<string, { enabled?: boolean; backend?: string }> }>("/profiles") });
   const history = useQuery({ queryKey: ["bench-history"], queryFn: () => api.get<{ runs: SavedRun[] }>("/benchmark/history") });
+  // Names from Get & run (local/chat) are models too; a new user has those and no profiles.
+  const models = useQuery({ queryKey: ["models"], queryFn: () => api.get<{ data: Array<{ id: string; localdeploy?: { kind?: string } }> }>("/v1/models") });
   const [pack, setPack] = useState("");
   const [selected, setSelected] = useState<string[]>([]);
   const [repetitions, setRepetitions] = useState(1);
@@ -38,7 +41,9 @@ function Suites() {
   const [error, setError] = useState<unknown>(null);
   const [controller, setController] = useState<AbortController | null>(null);
   useEffect(() => () => controller?.abort(), [controller]);
-  const enabled = Object.entries(profiles.data?.profiles || {}).filter(([, p]) => p.enabled && p.backend !== "decision").map(([name]) => name);
+  const profileNames = Object.entries(profiles.data?.profiles || {}).filter(([, p]) => p.enabled && p.backend !== "decision").map(([name]) => name);
+  const chatNames = (models.data?.data || []).filter((m) => m.localdeploy?.kind === "chat" && !(m.id in (profiles.data?.profiles || {}))).map((m) => m.id);
+  const enabled = [...profileNames, ...chatNames];
   const removeRun = useMutation({
     mutationFn: (id: string) => api.post<{ success: boolean; error?: string }>("/benchmark/history/delete", { id }).then(ok),
     onSettled: () => queryClient.invalidateQueries({ queryKey: ["bench-history"] }),
@@ -125,7 +130,10 @@ function Suites() {
           )}
         </div>
         <fieldset className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm">
-          <legend className="mb-1 font-medium">Models (none ticked: every enabled profile)</legend>
+          <legend className="mb-1 font-medium">Models (none ticked: all of them)</legend>
+          {enabled.length === 0 && !models.isPending && !profiles.isPending && (
+            <p className="text-muted">No models yet. <Link className="text-accent underline" to="/discover">Get one on Discover</Link> first.</p>
+          )}
           {enabled.map((name) => (
             <label key={name} className="inline-flex items-center gap-1.5">
               <input type="checkbox" checked={selected.includes(name)} onChange={(e) => setSelected(e.target.checked ? [...selected, name] : selected.filter((s) => s !== name))} />
@@ -202,7 +210,7 @@ function Suites() {
                       {r.name} <span className="text-xs text-muted">{r.category}</span>
                     </td>
                     <td>{r.error ? <Badge tone="bad" title={r.error}>error</Badge> : <Badge tone={r.accuracy >= 0.8 ? "good" : r.accuracy >= 0.4 ? "warn" : "bad"}>{Math.round(r.accuracy * 100)}%</Badge>}</td>
-                    <td>{r.latency_seconds ? `${r.latency_seconds.toFixed(1)} s` : "–"}</td>
+                    <td>{r.elapsed_seconds ? `${r.elapsed_seconds.toFixed(1)} s` : "–"}</td>
                   </tr>
                 ))}
               </tbody>
@@ -247,6 +255,12 @@ function Suites() {
   );
 }
 
+/** "local/chat (llamacpp-smollm2-…)": the names people chose first; the deployment id alone means little to them. */
+function deploymentLabel(data: DeploymentsResponse | undefined, id: string): string {
+  const names = Object.entries(data?.names || {}).filter(([, target]) => target === id).map(([name]) => name);
+  return names.length ? `${names.join(", ")} (${id})` : id;
+}
+
 function DeploymentPicker({ value, onChange, label, kind = "chat" }: { value: string; onChange: (v: string) => void; label: string; kind?: string }) {
   const deps = useQuery({ queryKey: ["deployments"], queryFn: () => api.get<DeploymentsResponse>("/hub/deployments") });
   return (
@@ -257,7 +271,7 @@ function DeploymentPicker({ value, onChange, label, kind = "chat" }: { value: st
           .filter((d) => d.enabled !== false && (kind === "any" || d.kind === kind))
           .map((d) => (
             <option key={d.id} value={d.id}>
-              {d.id}
+              {deploymentLabel(deps.data, d.id)}
             </option>
           ))}
       </Select>
@@ -357,7 +371,7 @@ function Compare() {
           .map((d) => (
             <label key={d.id} className="inline-flex items-center gap-1.5">
               <input type="checkbox" checked={chosen.includes(d.id)} onChange={(e) => setChosen(e.target.checked ? [...chosen, d.id] : chosen.filter((c) => c !== d.id))} />
-              {d.id}
+              {deploymentLabel(deps.data, d.id)}
             </label>
           ))}
       </fieldset>
@@ -382,7 +396,7 @@ function Compare() {
                 <th className="py-1 font-medium">Prompt</th>
                 {result.summary.map((s) => (
                   <th key={s.deployment} className="font-medium">
-                    {s.deployment}
+                    {deploymentLabel(deps.data, s.deployment)}
                     <span className="block font-normal">
                       {s.score !== null ? `${Math.round(s.score * 100)}% · ` : ""}
                       {s.avg_seconds} s each

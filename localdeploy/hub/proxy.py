@@ -37,6 +37,15 @@ def _text_size(value: Any) -> int:
 _TAIL = 8192  # the end of an answer, where engines put usage and timings
 
 
+def _thinking_off_for_ollama(body: Dict[str, Any]) -> None:
+    """Ollama's OpenAI API ignores llama.cpp's switch (chat_template_kwargs.enable_thinking) and keeps thinking; its own
+    is reasoning_effort "none". Only "off" is translated: asking a model that cannot think to think makes Ollama refuse."""
+    kwargs = body.get("chat_template_kwargs")
+    asked_off = isinstance(kwargs, dict) and kwargs.get("enable_thinking") is False
+    if asked_off and not body.get("reasoning_effort") and not body.get("reasoning"):
+        body["reasoning_effort"] = "none"
+
+
 def _relay(upstream: requests.Response, stream: bool, extra_headers: Optional[Dict[str, str]] = None,
            done: Optional[Callable[[bool], None]] = None, tail_to: Optional[Callable[[bytes], None]] = None) -> Response:
     """Pass an engine's answer through unchanged: server-sent events as they arrive, or the body as it is.
@@ -168,6 +177,8 @@ def forward(dep_id: str, api: str, body: Dict[str, Any]) -> Response:
             defaults = {**reasoning_fields(profile), **defaults}
         for key, value in defaults.items():
             upstream_body.setdefault(key, value)  # a client's own choice always wins
+        if dep["engine"] == "ollama" and api in ("chat", "responses"):
+            _thinking_off_for_ollama(upstream_body)
         clamped = None
         cap = int(limits["max_output_tokens"])
         for key in ("max_tokens", "max_completion_tokens"):

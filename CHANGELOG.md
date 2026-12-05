@@ -71,6 +71,19 @@ All notable changes to this project should be documented here.
   ends; downloads show how far they are ("212 MB of 533 MB · 1.8 MB/s · about 3 min left"); Get & run counts the
   vision projector it downloads with a chat model; a page left open across an update reloads once instead of failing to
   load, and a page error offers Reload.
+- **Benchmark tests the models from Get & run:** the graded suites only knew config profiles, so a new user's Run
+  ended with "No profiles selected". Model names (local/chat) are listed and tested through the OpenAI-compatible API.
+  Speed and Time per test showed "–" on every run: the page read fields the server never sent. Quick check and Compare
+  show the names, not only deployment ids.
+- **Thinking off reaches Ollama models:** Ollama ignores llama.cpp's switch (`chat_template_kwargs`), so the quick check
+  scored an Ollama model 0% (its answers went into reasoning) and a router's reasoning signal could not turn thinking
+  off. The hub now adds Ollama's own `reasoning_effort: "none"`.
+- **Ollama downloads:** one progress bar for the whole model, with speed and time left, instead of one per layer
+  named by its digest. Tags that need Apple's MLX runtime (`-mlx`, `-nvfp4`, `-mxfp8`) are offered only on Apple
+  Silicon: elsewhere Ollama refuses them.
+- Deleting a deployment asks in the app's own dialog and says that its names go too.
+- **Install docs:** decision models from Discover need nothing extra; `requirements-decision.txt` (PyTorch, about
+  4.5 GB) is only for the older d1 and Laya adapters.
 
 ## 0.8.1
 
