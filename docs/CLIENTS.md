@@ -47,7 +47,7 @@ The same time server can be configured in [Claude Code](https://code.claude.com/
 
 ### Inspect LocalDeploy from an MCP client
 
-Install the optional server with `python -m pip install 'localdeploy[mcp]'`. Start LocalDeploy, then configure your MCP client to launch `localdeploy-mcp` over stdio. For OpenCode v2:
+From a LocalDeploy source checkout, install the optional server with `python -m pip install -e '.[mcp]'`. Start LocalDeploy, then configure your MCP client to launch `localdeploy-mcp` over stdio. For OpenCode v2:
 
 ```json
 {"mcp":{"servers":{"localdeploy":{"type":"local","command":["localdeploy-mcp"]}}}}
