@@ -1,7 +1,7 @@
 import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { HashRouter, NavLink, Navigate, Route, Routes, useLocation } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Activity, BarChart3, Compass, HardDrive, Home, Moon, Play, Plug, Settings as SettingsIcon, Signpost, Sun, MessageSquare } from "lucide-react";
+import { Activity, BarChart3, Compass, HardDrive, Home, Moon, Play, Plug, Settings as SettingsIcon, Signpost, Split, Sun, MessageSquare } from "lucide-react";
 import { api, jobDone, ok, onUnauthorized, setToken, type Job } from "./lib/api";
 import { cn } from "./lib/format";
 import { Button, Dialog, Field, Input, Spinner, TooltipProvider } from "./components/ui";
@@ -14,6 +14,7 @@ const LibraryPage = lazy(() => import("./pages/Library"));
 const RunPage = lazy(() => import("./pages/Run"));
 const ChatPage = lazy(() => import("./pages/Chat"));
 const DecidePage = lazy(() => import("./pages/Decide"));
+const RoutingPage = lazy(() => import("./pages/Routing"));
 const BenchmarkPage = lazy(() => import("./pages/Benchmark"));
 const ClientsPage = lazy(() => import("./pages/Clients"));
 const SettingsPage = lazy(() => import("./pages/Settings"));
@@ -25,6 +26,7 @@ const NAV = [
   { to: "/run", label: "Run", icon: Play },
   { to: "/chat", label: "Chat", icon: MessageSquare },
   { to: "/decide", label: "Decide", icon: Signpost },
+  { to: "/routing", label: "Routing", icon: Split },
   { to: "/benchmark", label: "Benchmark", icon: BarChart3 },
   { to: "/clients", label: "Clients", icon: Plug },
   { to: "/settings", label: "Settings", icon: SettingsIcon },
@@ -214,6 +216,7 @@ function Shell() {
             <Route path="/run" element={<RunPage />} />
             <Route path="/chat" element={<ChatPage />} />
             <Route path="/decide" element={<DecidePage />} />
+            <Route path="/routing" element={<RoutingPage />} />
             <Route path="/benchmark" element={<BenchmarkPage />} />
             <Route path="/clients" element={<ClientsPage />} />
             <Route path="/settings" element={<SettingsPage />} />

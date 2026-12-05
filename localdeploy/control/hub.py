@@ -408,6 +408,86 @@ async def client_test(req: ClientRequest) -> Dict[str, Any]:
     return {"success": True, "model": req.default, "answer": answer, "reasoning_only": not answer}
 
 
+# --- routers (local/auto) -------------------------------------------------------------------------------------------
+
+class RouterRequest(BaseModel):
+    name: str
+    spec: Optional[Dict[str, Any]] = None
+    replace: bool = False
+
+
+class RouterTestRequest(BaseModel):
+    name: Optional[str] = None
+    spec: Optional[Dict[str, Any]] = None  # an unsaved definition, tried before saving
+    messages: List[str]
+
+
+class RouterEvaluateRequest(BaseModel):
+    name: Optional[str] = None  # a router: its decision model and question
+    decision: Optional[str] = None  # or a decision name with an explicit question and options
+    question: Optional[str] = None
+    options: Optional[Dict[str, str]] = None
+    items: List[Dict[str, str]]  # [{text, label}]
+
+
+@router.get("/routers")
+def routers_list() -> Dict[str, Any]:
+    from ..hub import routing
+
+    found = routing.routers()
+    return {"success": True, "routers": {name: {**spec, "stats": routing.stats(name)} for name, spec in found.items()},
+            "suggestion": routing.suggest() if not found else None}
+
+
+@router.post("/routers")
+def routers_save(req: RouterRequest) -> Dict[str, Any]:
+    from ..hub import routing
+
+    return _safe(lambda: {"router": routing.save(req.name, req.spec or {}, replace=req.replace)})
+
+
+@router.post("/routers/delete")
+def routers_delete(req: RouterRequest) -> Dict[str, Any]:
+    from ..hub import routing
+
+    return _safe(lambda: routing.delete(req.name) or {"deleted": req.name})
+
+
+def _router_spec(name: Optional[str], spec: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    from ..hub import routing
+
+    if spec is not None:  # an unsaved definition: checked the same way as a saved one
+        return routing.validate(name or "local/router-test", spec)
+    found = routing.routers().get(name or "")
+    if not found:
+        raise ValueError(f"No router named {name}.")
+    return found
+
+
+@router.post("/routers/test")
+def routers_test(req: RouterTestRequest) -> Dict[str, Any]:
+    from ..hub import routing
+
+    return _safe(lambda: {"results": routing.test(_router_spec(req.name, req.spec), [m for m in req.messages if m.strip()])})
+
+
+@router.post("/routers/evaluate")
+def routers_evaluate(req: RouterEvaluateRequest) -> Dict[str, Any]:
+    from ..hub import routing
+
+    def work(job: Any) -> Dict[str, Any]:
+        if req.name:
+            spec = _router_spec(req.name, None)
+            decision, question = spec["decision"], spec["question"]
+            options = {o: r["description"] for o, r in spec["routes"].items()}
+        else:
+            decision, question, options = req.decision or "", req.question or "", req.options or {}
+        job.update(phase="evaluate", message=f"Asking {decision} about {len(req.items)} labeled messages")
+        return routing.evaluate(decision, question, options, req.items)
+
+    return _job("evaluate", f"Evaluate {req.name or req.decision}", work, req.name or req.decision)
+
+
 @router.post("/clients/{client_id}/configure")
 def client_configure(client_id: str, req: ClientRequest) -> Dict[str, Any]:
     return _safe(lambda: clients.configure(client_id, set_default=req.default))

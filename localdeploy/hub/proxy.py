@@ -229,4 +229,10 @@ def models_list() -> list:
         out.append({"id": name, "object": "model", "created": 0, "owned_by": "localdeploy",
                     "localdeploy": {"deployment": dep_id, "engine": dep.get("engine"), "kind": dep.get("kind", "chat"),
                                     "model": dep.get("model"), "loaded": dep_id in running, "context": dep.get("context")}})
+    from .routing import routers
+
+    for name, spec in sorted(routers().items()):  # local/auto: clients call it like any chat model
+        targets = sorted({r["target"] for r in spec["routes"].values()} | {spec["fallback"]} | ({spec["images"]} if spec.get("images") else set()))
+        out.append({"id": name, "object": "model", "created": 0, "owned_by": "localdeploy",
+                    "localdeploy": {"kind": "router", "decision": spec["decision"], "targets": targets, "fallback": spec["fallback"]}})
     return out

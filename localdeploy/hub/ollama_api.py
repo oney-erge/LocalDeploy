@@ -57,6 +57,23 @@ def _target(model: Optional[str]) -> Tuple[Optional[str], Optional[Dict[str, Any
     return dep_id, config.get_deployment(dep_id)
 
 
+async def _routed_target(model: Optional[str], body: Dict[str, Any], generate: bool = False) -> Tuple[Optional[str], Optional[Dict[str, Any]]]:
+    """Like _target, but a router (local/auto) first chooses the name from the request. Routing asks a decision model,
+    which blocks, so it runs off the event loop."""
+    from . import routing
+
+    if not routing.is_router(model):
+        return _target(model)
+    from starlette.concurrency import run_in_threadpool
+
+    view = body
+    if generate:  # /api/generate has a prompt, not messages: the router reads it as a one-message conversation
+        view = {"system": body.get("system"), "messages": [{"role": "user", "content": body.get("prompt") or "",
+                                                              "images": body.get("images")}]}
+    routed = await run_in_threadpool(routing.route, str(model), "ollama", view)
+    return routed["dep_id"], config.get_deployment(routed["dep_id"])
+
+
 def _ollama_passthrough(path: str, body: Dict[str, Any], stream: bool) -> Response:
     upstream = requests.post(f"{_ollama.base_url()}{path}", json=body, stream=stream, timeout=(5, 7200))
     if stream and upstream.ok:
@@ -264,6 +281,11 @@ def tags() -> Dict[str, Any]:
         models.append({"name": name, "model": name, "modified_at": _now(), "size": size, "digest": dep_id,
                        "details": {"format": dep["engine"], "family": dep["engine"], "parameter_size": "", "quantization_level": "",
                                    "context_length": caps.get("context")}})
+    from .routing import routers
+
+    for name in sorted(routers()):  # local/auto: Ollama-only apps pick it like any model
+        models.append({"name": name, "model": name, "modified_at": _now(), "size": 0, "digest": f"router:{name}",
+                       "details": {"format": "router", "family": "router", "parameter_size": "", "quantization_level": ""}})
     installed, _err = _ollama.list_installed()
     for item in installed:
         models.append({"name": item["name"], "model": item["name"], "modified_at": item.get("modified_at"),
@@ -313,8 +335,13 @@ async def show(request: Request) -> Response:
 
 @router.post("/chat")
 async def chat(request: Request) -> Response:
+    from .routing import RoutingError
+
     body = await request.json()
-    dep_id, dep = _target(body.get("model"))
+    try:
+        dep_id, dep = await _routed_target(body.get("model"), body)
+    except RoutingError as exc:
+        return _error(503, str(exc))
     stream = bool(body.get("stream", True))
     if not dep:
         return _ollama_passthrough("/api/chat", body, stream)
@@ -336,8 +363,13 @@ async def chat(request: Request) -> Response:
 
 @router.post("/generate")
 async def generate(request: Request) -> Response:
+    from .routing import RoutingError
+
     body = await request.json()
-    dep_id, dep = _target(body.get("model"))
+    try:
+        dep_id, dep = await _routed_target(body.get("model"), body, generate=True)
+    except RoutingError as exc:
+        return _error(503, str(exc))
     stream = bool(body.get("stream", True))
     if not dep:
         return _ollama_passthrough("/api/generate", body, stream)

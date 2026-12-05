@@ -68,7 +68,6 @@ def test_a_cpu_decision_deployment_runs_on_the_cpu_only_with_its_thread_share(tm
 
 @pytest.fixture()
 def with_router(hub_config):  # noqa: F811
-    hub_config.kinds = ("chat", "embed", "rerank", "decision")
     config.upsert_deployment("router", {"engine": "fake", "model": "r.gguf", "kind": "decision", "size_gb": 1,
                                         "settings": decisions.deployment_settings("cpu", threads=4)})
     config.set_name("local/router", "router")

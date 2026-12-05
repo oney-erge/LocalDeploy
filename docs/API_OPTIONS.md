@@ -133,6 +133,9 @@ curl http://127.0.0.1:8000/v1/systemone -H "Content-Type: application/json" -d '
                          "criteria": {"code": "programming help", "chat": "small talk"}}}}'
 ```
 
+A **router** such as `local/auto` uses a decision model to pick the model for each chat request; see
+[Model hub](HUB.md#routers).
+
 Decision profiles (`"backend": "decision"`) are off by default. Set `"enabled": true` on one in `config.json`; a model
 with its own license also needs `"license_accepted": true` once you have read it (LiquidAI d1 uses the LFM Open
 License v1.0). Models load on first use, which the response reports as `load_ms`, and stay loaded. The examples in

@@ -427,6 +427,33 @@ def test_decide_asks_a_decision_model_and_shows_each_probability(ui):
     ui.shot("decide")
 
 
+def test_routing_builds_local_auto_from_the_suggestion_and_tests_it(ui):
+    ui.fake_json("**/v1/models", {"object": "list", "data": [
+        {"id": "local/coder", "object": "model", "localdeploy": {"kind": "chat"}},
+        {"id": "local/fast", "object": "model", "localdeploy": {"kind": "chat"}},
+        {"id": "local/router", "object": "model", "localdeploy": {"kind": "decision"}}]}, method="GET")
+    suggestion = {"name": "local/auto", "decision": "local/router", "question": "Which assistant should answer this message?", "threshold": 0.8,
+                  "fallback": "local/coder", "images": None, "sticky": True,
+                  "routes": {"chat": {"description": "small talk", "target": "local/fast"}, "code": {"description": "programming", "target": "local/coder"}}}
+    ui.fake_json("**/hub/routers", {"success": True, "routers": {}, "suggestion": suggestion}, method="GET")
+    ui.fake_json("**/hub/routers/test", {"success": True, "results": [
+        {"text": "hi, how are you?", "option": "chat", "confidence": 0.97, "target": "local/fast", "fallback": False, "decision_ms": 310},
+        {"text": "my build fails", "option": "code", "confidence": 0.62, "target": "local/coder", "fallback": True, "decision_ms": 290}]})
+    saved = []
+    page = ui.open("routing")
+    page.route("**/hub/routers", lambda route: (saved.append(route.request.post_data_json), route.fulfill(
+        status=200, content_type="application/json", body='{"success": true}')) if route.request.method == "POST" else route.fallback())
+    page.get_by_role("button", name="Create local/auto").click()
+    assert page.get_by_label("Route 1 model").input_value() == "local/fast"
+    page.get_by_role("button", name="Test", exact=True).click()
+    table = page.get_by_test_id("router-test")
+    table.get_by_text("(fallback)").wait_for()
+    page.get_by_role("button", name="Create", exact=True).click()
+    page.wait_for_timeout(300)
+    assert saved and saved[0]["name"] == "local/auto" and saved[0]["spec"]["routes"]["code"]["target"] == "local/coder"
+    ui.shot("routing")
+
+
 def test_settings_engines_token_and_theme(ui):
     page = ui.open("settings")
     engines = page.get_by_test_id("engines")
