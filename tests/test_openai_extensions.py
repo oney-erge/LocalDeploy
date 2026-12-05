@@ -48,6 +48,89 @@ def test_hub_responses_stream_reports_empty_answer(monkeypatch):
     assert "model returned no answer" in response.text
 
 
+def test_hub_responses_puts_parallel_function_calls_in_one_assistant_turn(monkeypatch):
+    from fastapi.responses import JSONResponse
+    from localdeploy.hub import proxy
+
+    monkeypatch.setattr(api_server, "_hub_target", lambda name: "deployment")
+    captured = []
+
+    def forward(dep_id, kind, body):
+        captured.append(body)
+        return JSONResponse({"choices": [{"message": {"content": "Done"}}]})
+
+    monkeypatch.setattr(proxy, "forward", forward)
+    items = [
+        {"role": "user", "content": "Look up both"},
+        {"type": "function_call", "call_id": "call_a", "name": "lookup", "arguments": '{"id":1}'},
+        {"type": "function_call", "call_id": "call_b", "name": "lookup", "arguments": '{"id":2}'},
+        {"type": "function_call_output", "call_id": "call_a", "output": "one"},
+        {"type": "function_call_output", "call_id": "call_b", "output": "two"},
+    ]
+    assert client.post("/v1/responses", json={"model": "local/chat", "input": items}).status_code == 200
+    messages = captured[0]["messages"]
+    assert [m["role"] for m in messages] == ["user", "assistant", "tool", "tool"]
+    assert [c["id"] for c in messages[1]["tool_calls"]] == ["call_a", "call_b"]
+
+
+def test_hub_responses_stream_asks_for_usage_and_names_the_profile(monkeypatch):
+    from fastapi.responses import StreamingResponse
+    from localdeploy.hub import proxy
+
+    monkeypatch.setattr(api_server, "_hub_target", lambda name: "deployment" if name == "local/chat" else None)
+    captured = []
+    chunks = [{"choices": [{"delta": {"content": "Hi"}}]}, {"choices": [], "usage": {"prompt_tokens": 7, "completion_tokens": 1}}]
+
+    def forward(dep_id, kind, body):
+        captured.append(body)
+        return StreamingResponse(iter(["".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n"]))
+
+    monkeypatch.setattr(proxy, "forward", forward)
+    response = client.post("/v1/responses", json={"model": "gpt-4o", "profile": "local/chat", "input": "Hi", "stream": True})
+    assert captured[0]["stream_options"] == {"include_usage": True}
+    assert captured[0]["model"] == "local/chat"
+    completed = [line for line in response.text.splitlines() if line.startswith("data:") and "response.completed" in line]
+    assert json.loads(completed[0][5:])["response"]["usage"]["input_tokens"] == 7
+
+
+def test_hub_responses_reports_incomplete_when_the_token_limit_ends_the_reasoning(monkeypatch):
+    from fastapi.responses import JSONResponse, StreamingResponse
+    from localdeploy.hub import proxy
+
+    monkeypatch.setattr(api_server, "_hub_target", lambda name: "deployment")
+    reasoning = {"choices": [{"delta": {"reasoning_content": "Thinking"}, "finish_reason": "length"}]}
+
+    def forward(dep_id, kind, body):
+        if body["stream"]:
+            return StreamingResponse(iter([f"data: {json.dumps(reasoning)}\n\ndata: [DONE]\n\n"]))
+        return JSONResponse({"choices": [{"message": {"content": "", "reasoning_content": "Thinking"}, "finish_reason": "length"}]})
+
+    monkeypatch.setattr(proxy, "forward", forward)
+    body = {"model": "local/think", "input": "Hi"}
+    result = client.post("/v1/responses", json=body)
+    assert result.status_code == 200
+    assert result.json()["status"] == "incomplete" and result.json()["incomplete_details"] == {"reason": "max_output_tokens"}
+    streamed = client.post("/v1/responses", json={**body, "stream": True}).text
+    assert "event: response.incomplete" in streamed and "response.failed" not in streamed
+
+
+def test_vision_route_runs_the_model_call_off_the_event_loop(monkeypatch):
+    import asyncio
+
+    loops = []
+
+    def run_local_request(kind, payload):
+        try:  # a worker thread has no running loop; the event loop's thread would
+            loops.append(asyncio.get_running_loop())
+        except RuntimeError:
+            pass
+        return _success(response="A cat")
+
+    monkeypatch.setattr(api_server, "run_local_request", run_local_request)
+    response = client.post("/vision", json={"prompt": "What is this?", "images_base64": ["aGk="]})
+    assert response.status_code == 200 and response.json()["response"] == "A cat" and loops == []
+
+
 def _success(**overrides):
     value = {
         "success": True,

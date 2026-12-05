@@ -52,6 +52,7 @@ dev = [
   "twine>=5.0",
   "playwright>=1.40",
   "pillow>=10.0",
+  "mcp>=1.29,<2",  # so CI runs the optional MCP server's test instead of skipping it
 ]
 
 [project.scripts]

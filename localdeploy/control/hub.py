@@ -332,8 +332,18 @@ class ClientRequest(BaseModel):
     default: Optional[str] = None
 
 
+def _error_text(value: Any, fallback: str = "The model request failed.") -> str:
+    """The message in an engine's error value, whatever shape it came in (object, string or something else)."""
+    error = value.get("error") if isinstance(value, dict) else None
+    if isinstance(error, dict):
+        return str(error.get("message") or error)
+    return str(error) if error else fallback
+
+
 @router.post("/clients/test")
 async def client_test(req: ClientRequest) -> Dict[str, Any]:
+    from starlette.concurrency import run_in_threadpool
+
     from ..hub import proxy
     import codecs
     import json
@@ -343,18 +353,20 @@ async def client_test(req: ClientRequest) -> Dict[str, Any]:
     dep_id = proxy.target(req.default)
     if not dep_id:
         return {"success": False, "error": "This model name is no longer available."}
-    response = proxy.forward(dep_id, "chat", {"model": req.default, "messages": [{"role": "user", "content": "Reply with a short greeting. /no_think"}],
-                                                "max_tokens": 256, "stream": True})
+    # forward() blocks while it starts the model and waits for the engine's first bytes: keep it off the event loop.
+    response = await run_in_threadpool(proxy.forward, dep_id, "chat", {
+        "model": req.default, "messages": [{"role": "user", "content": "Reply with a short greeting. /no_think"}],
+        "max_tokens": 256, "stream": True})
     if response.status_code >= 400:
         try:
             data = json.loads(response.body)
         except (TypeError, ValueError):
             return {"success": False, "error": "The model request failed."}
-        error = data.get("error") or "The model request failed."
-        return {"success": False, "error": str(error.get("message") or error) if isinstance(error, dict) else str(error)}
+        return {"success": False, "error": _error_text(data)}
     decoder = codecs.getincrementaldecoder("utf-8")()
     buffer = ""
     parts = []
+    reasoned = False  # a model that ignores /no_think can spend the whole test budget reasoning: it still answered
     complete = False
     try:
         async for chunk in response.body_iterator:
@@ -370,20 +382,23 @@ async def client_test(req: ClientRequest) -> Dict[str, Any]:
                         parsed = json.loads(data)
                     except ValueError:
                         return {"success": False, "error": "The model returned an invalid stream."}
+                    if not isinstance(parsed, dict):
+                        return {"success": False, "error": "The model returned an invalid stream."}
                     if parsed.get("error"):
-                        error = parsed["error"]
-                        return {"success": False, "error": str(error.get("message") or error) if isinstance(error, dict) else str(error)}
+                        return {"success": False, "error": _error_text(parsed)}
                     for choice in parsed.get("choices") or []:
-                        parts.append((choice.get("delta") or {}).get("content") or "")
+                        delta = (choice.get("delta") if isinstance(choice, dict) else None) or {}
+                        parts.append(delta.get("content") or "")
+                        reasoned = reasoned or bool(delta.get("reasoning_content") or delta.get("reasoning"))
     finally:
         if hasattr(response.body_iterator, "aclose"):
             await response.body_iterator.aclose()
     answer = "".join(parts)
     if not complete:
         return {"success": False, "error": "The model stream ended early."}
-    if not answer:
+    if not answer and not reasoned:
         return {"success": False, "error": "The model returned no text. Try another model."}
-    return {"success": True, "model": req.default, "answer": answer}
+    return {"success": True, "model": req.default, "answer": answer, "reasoning_only": not answer}
 
 
 @router.post("/clients/{client_id}/configure")

@@ -1743,10 +1743,15 @@ def _responses_chat_request(request: OpenAIResponseRequest) -> OpenAIChatComplet
             if not isinstance(item, dict):
                 continue
             if item.get("type") == "function_call":
-                messages.append({"role": "assistant", "content": None, "tool_calls": [{
-                    "id": item.get("call_id") or item.get("id"), "type": "function",
-                    "function": {"name": item.get("name"), "arguments": item.get("arguments") or "{}"},
-                }]})
+                call = {"id": item.get("call_id") or item.get("id"), "type": "function",
+                        "function": {"name": item.get("name"), "arguments": item.get("arguments") or "{}"}}
+                previous = messages[-1] if messages else None
+                # Parallel calls belong to one assistant turn: chat templates that alternate roles, or that pair
+                # tool results with the turn before them, reject or drop consecutive assistant messages.
+                if previous and previous.get("role") == "assistant" and previous.get("tool_calls"):
+                    previous["tool_calls"].append(call)
+                else:
+                    messages.append({"role": "assistant", "content": None, "tool_calls": [call]})
                 continue
             role = str(item.get("role") or "user")
             content = item.get("content")
@@ -2054,26 +2059,42 @@ def _responses_hub(request: OpenAIResponseRequest, chat_request: OpenAIChatCompl
     from localdeploy.hub.proxy import forward
 
     body = chat_request.model_dump(exclude_none=True)
+    body["model"] = request.profile or request.model  # as /v1/chat/completions names it (errors, request log)
     body["stream"] = request.stream
+    if request.stream:
+        # Engines report token usage on a stream only when asked, and Responses clients track context with it.
+        body.setdefault("stream_options", {"include_usage": True})
     upstream = forward(dep_id, "chat", body)
     if upstream.status_code >= 400:
         return upstream
     response_id = f"resp_localdeploy_{int(time.time() * 1000)}"
+    no_answer = "The model returned no answer. Try increasing the output token limit or disabling reasoning."
 
     def result_for(message: Dict[str, Any], usage: Dict[str, Any]) -> Dict[str, Any]:
         return _responses_payload(request, {"response": message.get("content") or "", "tool_calls": message.get("tool_calls") or [],
                                            "metrics": usage}, response_id=response_id)
 
+    def incomplete(usage: Dict[str, Any]) -> Dict[str, Any]:
+        """The output token limit ran out before any visible answer (a reasoning model): the Responses API's own
+        'incomplete' result, so the client can raise the limit, rather than an error."""
+        return {**result_for({}, usage), "status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"}}
+
     if not request.stream:
         try:
             data = json.loads(upstream.body)
         except (TypeError, ValueError):
+            data = None
+        if not isinstance(data, dict):
             return JSONResponse(status_code=502, content={"error": {"message": "The model returned invalid JSON.", "type": "localdeploy_error"}})
-        choices = data.get("choices") or []
-        message = choices[0].get("message") or {} if choices else {}
+        choices = data.get("choices") if isinstance(data.get("choices"), list) else []
+        first = choices[0] if choices and isinstance(choices[0], dict) else {}
+        message = first.get("message") if isinstance(first.get("message"), dict) else {}
+        usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
         if not str(message.get("content") or "").strip() and not message.get("tool_calls"):
-            return JSONResponse(status_code=502, content={"error": {"message": "The model returned no answer. Try increasing the output token limit or disabling reasoning.", "type": "localdeploy_error"}})
-        return JSONResponse(content=result_for(message, data.get("usage") or {}))
+            if first.get("finish_reason") == "length":
+                return JSONResponse(content=incomplete(usage))
+            return JSONResponse(status_code=502, content={"error": {"message": no_answer, "type": "localdeploy_error"}})
+        return JSONResponse(content=result_for(message, usage))
 
     async def events():
         started = {"id": response_id, "object": "response", "status": "in_progress", "model": request.model, "output": []}
@@ -2087,6 +2108,7 @@ def _responses_hub(request: OpenAIResponseRequest, chat_request: OpenAIChatCompl
         message_id = f"msg_{int(time.time() * 1000)}"
         message_started = False
         completed = False
+        finish_reason = None
         try:
             async for chunk in upstream.body_iterator:
                 buffer += decoder.decode(chunk) if isinstance(chunk, bytes) else chunk
@@ -2100,11 +2122,17 @@ def _responses_hub(request: OpenAIResponseRequest, chat_request: OpenAIChatCompl
                     if not data:
                         continue
                     parsed = json.loads(data)
+                    if not isinstance(parsed, dict):
+                        raise RuntimeError("The model returned an invalid stream.")
                     if parsed.get("error"):
                         error = parsed["error"]
                         raise RuntimeError(str(error.get("message") or error) if isinstance(error, dict) else str(error))
-                    usage.update(parsed.get("usage") or {})
+                    if isinstance(parsed.get("usage"), dict):
+                        usage.update(parsed["usage"])
                     for choice in parsed.get("choices") or []:
+                        if not isinstance(choice, dict):
+                            continue
+                        finish_reason = choice.get("finish_reason") or finish_reason
                         delta = choice.get("delta") or {}
                         piece = delta.get("content") or ""
                         if piece:
@@ -2119,7 +2147,10 @@ def _responses_hub(request: OpenAIResponseRequest, chat_request: OpenAIChatCompl
             if not completed:
                 raise RuntimeError("The model response ended before completion.")
             if not "".join(text_parts).strip() and not tool_state:
-                raise RuntimeError("The model returned no answer. Try increasing the output token limit or disabling reasoning.")
+                if finish_reason == "length":
+                    yield _responses_sse("response.incomplete", {"response": incomplete(usage)})
+                    return
+                raise RuntimeError(no_answer)
             result = result_for({"content": "".join(text_parts), "tool_calls": [tool_state[i] for i in sorted(tool_state)]}, usage)
             for index, item in enumerate(result["output"]):
                 if item["type"] == "message":
@@ -2197,7 +2228,10 @@ async def vision(request: Request) -> Dict[str, Any]:
     except Exception as exc:
         return make_error_response(error=f"Invalid vision request body: {exc}")
 
-    return run_local_request("vision", data)
+    from starlette.concurrency import run_in_threadpool
+
+    # The model call blocks until the answer is complete: off the event loop, so other requests keep flowing.
+    return await run_in_threadpool(run_local_request, "vision", data)
 
 
 @app.post("/benchmark", response_model=LocalLLMResponse)

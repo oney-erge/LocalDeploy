@@ -233,13 +233,27 @@ def _merge_opencode_style(path: Path, set_default: Optional[str], standard_only:
                                    "capabilities": {"tools": entry["tool_call"], "input": entry["modalities"]["input"],
                                                     "output": entry["modalities"]["output"]}}
         entries = {**{key: value for key, value in (existing.get("models") or {}).items() if "/" not in key}, **entries}
+        settings = {**(existing.get("settings") or {}), **old_provider["options"]}
+        if "apiKey" not in old_provider["options"]:
+            settings.pop("apiKey", None)  # API_TOKEN was turned off: a stale {file:...} key would fail to resolve
         providers[PROVIDER] = {**existing, "name": "LocalDeploy", "package": "@opencode/ai/providers/openai-compatible",
-                               "settings": {**(existing.get("settings") or {}), **old_provider["options"]}, "models": entries}
+                               "settings": settings, "models": entries}
         data["providers"] = providers
+        enabled = data.get("enabled_providers")
+        if isinstance(enabled, list) and PROVIDER not in enabled:
+            data["enabled_providers"] = enabled + [PROVIDER]
         if set_default:
             data["model"] = f"{PROVIDER}/{set_default}"
+        # v2 picks its own small model, so none is added; one this provider set earlier must not name a removed model.
+        small = data.get("small_model")
+        if isinstance(small, str) and small.startswith(f"{PROVIDER}/") and small[len(PROVIDER) + 1:] not in entries:
+            current = data.get("model")
+            if isinstance(current, str) and current.startswith(f"{PROVIDER}/") and current[len(PROVIDER) + 1:] in entries:
+                data["small_model"] = current
+            else:
+                data.pop("small_model", None)
         saved = clientfiles.save(path, before, data)
-        return {"ok": True, **saved, "models": sorted(entries), "default": data.get("model")}
+        return {"ok": True, **saved, "models": sorted(entries), "default": data.get("model"), "small_model": data.get("small_model")}
     providers = dict(data.get("provider") or {})
     providers[PROVIDER] = _provider(providers.get(PROVIDER), standard_only)
     data["provider"] = providers
@@ -397,7 +411,13 @@ def write_claude_launcher(model: str = "local/coder", small_model: str = "local/
             'export ANTHROPIC_DEFAULT_HAIKU_MODEL="${LOCALDEPLOY_CLAUDE_SMALL_MODEL:-$default_small_model}"\n'
             'export ANTHROPIC_DEFAULT_OPUS_MODEL="$ANTHROPIC_MODEL" ANTHROPIC_DEFAULT_SONNET_MODEL="$ANTHROPIC_MODEL"\n'
             f'export CLAUDE_CODE_MAX_CONTEXT_TOKENS="${{CLAUDE_CODE_MAX_CONTEXT_TOKENS:-{context}}}"\n'
-            'export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1\nexec claude "$@"\n', encoding="utf-8")
+            'export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1\n'
+            'if command -v claude >/dev/null 2>&1; then exec claude "$@"; fi\n'
+            '# Claude Code installed only through the VS Code extension: use the binary it bundles (newest first).\n'
+            'for bin in $(ls -t "$HOME"/.vscode*/extensions/anthropic.claude-code-*/resources/native-binary/claude 2>/dev/null); do\n'
+            '  exec "$bin" "$@"\n'
+            'done\n'
+            'echo "Claude Code is not installed." >&2\nexit 1\n', encoding="utf-8")
         script.chmod(0o700)
         return {"path": str(script), "model": model, "small_model": small_model, "context": context,
                 "command": shlex.quote(str(script))}

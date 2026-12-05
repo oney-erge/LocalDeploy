@@ -106,9 +106,11 @@ function Snippets({ names }: { names: string[] }) {
 export default function ClientsPage() {
   const clients = useQuery({ queryKey: ["clients"], queryFn: () => api.get<ClientsResponse>("/hub/clients") });
   const [testName, setTestName] = useState("");
-  const test = useMutation({ mutationFn: (name: string) => api.post<{ success: boolean; error?: string; answer: string }>("/hub/clients/test", { default: name }).then(ok) });
+  const test = useMutation({ mutationFn: (name: string) => api.post<{ success: boolean; error?: string; model: string; answer: string; reasoning_only?: boolean }>("/hub/clients/test", { default: name }).then(ok) });
   const gateway = import.meta.env.DEV ? clients.data?.gateway || window.location.origin : window.location.origin;
   const names = clients.data?.names || [];
+  // A name removed since it was picked falls back to the first one, so the test never targets a missing model.
+  const testTarget = names.includes(testName) ? testName : names[0] || "";
   const endpoints = [
     { label: "OpenAI", url: `${gateway}/v1`, hint: "Kilo Code, OpenCode, Continue, most SDKs and chat apps" },
     { label: "Anthropic", url: gateway, hint: "Claude Code and other Messages API clients (/v1/messages)" },
@@ -132,9 +134,11 @@ export default function ClientsPage() {
           ))}
         </ul>
         {names.length > 0 && <div className="mt-4 flex flex-wrap items-end gap-2">
-          <Field label="Test a model"><Select value={testName || names[0]} onChange={(e) => setTestName(e.target.value)}>{names.map((name) => <option key={name} value={name}>{name}</option>)}</Select></Field>
-          <Button busy={test.isPending} onClick={() => test.mutate(testName || names[0])}>Test connection</Button>
-          {test.data && <span className="text-sm text-good">Gateway connected · model found · streaming reply: {test.data.answer}</span>}
+          <Field label="Test a model"><Select value={testTarget} onChange={(e) => { setTestName(e.target.value); test.reset(); }}>{names.map((name) => <option key={name} value={name}>{name}</option>)}</Select></Field>
+          <Button busy={test.isPending} onClick={() => test.mutate(testTarget)}>Test connection</Button>
+          {test.data && <span className="text-sm text-good">{test.data.model}: gateway connected · model found · {test.data.reasoning_only
+            ? "the model is replying (it spent the short test on reasoning)"
+            : `streaming reply: ${test.data.answer}`}</span>}
           <ErrorNote error={test.error} />
         </div>}
       </Card>
