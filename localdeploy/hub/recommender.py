@@ -11,6 +11,7 @@ from __future__ import annotations
 import math
 import re
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Optional
 
 from . import estimator, gguf, state, system
@@ -156,7 +157,7 @@ def _installed_refs() -> Dict[str, str]:
     from . import library
 
     out = {}
-    for item in library.items():
+    for item in library.items(usage=False):  # what is on disk; what is loaded does not matter here
         if item["store"] == "strata" and item.get("strata_id"):
             from ..strata import catalog as strata_catalog
 
@@ -246,7 +247,13 @@ def _evaluate(card: Dict[str, Any], variant: Dict[str, Any], use_case: str, hw: 
             "exact": bool(info and exact and "file_bytes" in info)}
 
 
-def _score(c: Dict[str, Any], use_case: str, prefer: str, speed_scale: float = 60) -> float:
+# Speed counts in full from this many tok/s. 60 is "fast enough to read along": past it, Balanced and Quality choose by
+# quality. Speed keeps counting up to 300, or every model past 60 tok/s would tie and the largest would win (a 22.6 GB
+# model at 64 tok/s came first for "Chat, Speed" when a 0.5 GB one answered at 343).
+SPEED_SCALE = {"balanced": 60.0, "quality": 60.0, "speed": 300.0}
+
+
+def _score(c: Dict[str, Any], use_case: str, prefer: str, speed_scale: Optional[float] = None) -> float:
     card = c["card"]
     rank = (card.get("rank") or {}).get(use_case)
     quality = 1.0 / (1 + 0.15 * (rank - 1)) if rank else 0.55 + 0.04 * math.log1p(card.get("params_b") or 1)
@@ -254,7 +261,7 @@ def _score(c: Dict[str, Any], use_case: str, prefer: str, speed_scale: float = 6
     if use_case in ("embed", "rerank") and c["placement"]["placement"] == "cpu":
         fit = 0.95  # small models run well on the CPU
     speed = c["measured_tps"] or c["predicted_tps"] or 40
-    speed_factor = min(1.0, speed / speed_scale)
+    speed_factor = min(1.0, speed / (speed_scale or SPEED_SCALE[prefer]))
     weights = {"quality": (0.75, 0.25), "speed": (0.35, 0.65), "balanced": (0.6, 0.4)}[prefer]
     bonus = 0.05 if c["installed"] else 0.0
     return round((weights[0] * quality + weights[1] * speed_factor) * fit + bonus, 4)
@@ -341,13 +348,16 @@ def recommend(use_case: str = "coding", prefer: str = "balanced", limit: int = 3
             from .catalog import ollama_library
 
             seen = {v["ref"].replace("ollama:", "").split(":")[0] for c in cards for v in c["variants"]}
-            for c in ollama_library.search("", limit=40):
-                if use_case in c["use_cases"] and c["key"] not in seen and (c.get("downloads") or 0) >= MIN_ONLINE_DOWNLOADS:
-                    detail = ollama_library.detail(c["key"])
-                    detail["variants"] = [v for v in detail["variants"] if v.get("size_bytes") and v["quant"] == "default"
-                                          and not v["ref"].endswith(("-cloud", ":latest")) and "mlx" not in v["ref"]]
-                    if detail["variants"]:
-                        cards.append(detail)
+            wanted = [c for c in ollama_library.search("", limit=40)
+                      if use_case in c["use_cases"] and c["key"] not in seen and (c.get("downloads") or 0) >= MIN_ONLINE_DOWNLOADS]
+            # Each model's tag page is a request of its own: fetch them side by side (a first run has none cached).
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                details = list(pool.map(lambda c: ollama_library.detail(c["key"], found=c), wanted))
+            for detail in details:
+                detail["variants"] = [v for v in detail["variants"] if v.get("size_bytes") and v["quant"] == "default"
+                                      and not v["ref"].endswith(("-cloud", ":latest")) and "mlx" not in v["ref"]]
+                if detail["variants"]:
+                    cards.append(detail)
         except Exception:  # noqa: BLE001 - the curated list still answers offline
             pass
     evaluated: List[Dict[str, Any]] = []
@@ -361,11 +371,11 @@ def recommend(use_case: str = "coding", prefer: str = "balanced", limit: int = 3
         if options:
             evaluated.append(min(options, key=lambda r: _order(r, use_case, prefer)))
     evaluated.sort(key=lambda r: _order(r, use_case, prefer))
-    top = []
-    for r in evaluated[: limit + 3]:
-        exact = _evaluate(r["card"], r["variant"], use_case, hw, installed, exact=online)
-        if exact:
-            top.append(exact)
+    # The exact check reads each candidate's GGUF header over HTTP the first time: read them side by side.
+    candidates = evaluated[: limit + 3]
+    with ThreadPoolExecutor(max_workers=max(1, len(candidates))) as pool:
+        exacts = list(pool.map(lambda r: _evaluate(r["card"], r["variant"], use_case, hw, installed, exact=online), candidates))
+    top = [e for e in exacts if e]
     top.sort(key=lambda r: _order(r, use_case, prefer))
     picks = []
     for i, r in enumerate(top[:limit], 1):

@@ -15,14 +15,21 @@ if (params.get("token")) {
 }
 
 // After an update, a page left open still asks for the old build's page files, which are gone: reload once to get
-// the new build instead of showing "Failed to fetch dynamically imported module". Once per minute, so a missing file
-// that a reload does not bring back ends on the error page, not in a loop.
-window.addEventListener("vite:preloadError", (event) => {
-  const last = Number(sessionStorage.getItem("localdeploy-reloaded-at") || 0);
-  if (Date.now() - last < 60_000) return;
-  sessionStorage.setItem("localdeploy-reloaded-at", String(Date.now()));
-  event.preventDefault();
-  window.location.reload();
+// the new build. Only when LocalDeploy answers: if it was stopped, a reload ends on the browser's own error page, and
+// the page's error says to start it again instead. Once per minute, so a file a reload does not bring back cannot loop.
+window.addEventListener("vite:preloadError", () => {
+  fetch("/health", { cache: "no-store" })
+    .then((response) => {
+      if (!response.ok) return;
+      try {
+        if (Date.now() - Number(sessionStorage.getItem("localdeploy-reloaded-at") || 0) < 60_000) return;
+        sessionStorage.setItem("localdeploy-reloaded-at", String(Date.now()));
+      } catch {
+        return;  // storage blocked: no loop guard, so no automatic reload
+      }
+      window.location.reload();
+    })
+    .catch(() => undefined);
 });
 
 const queryClient = new QueryClient({

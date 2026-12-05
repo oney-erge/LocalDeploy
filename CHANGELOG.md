@@ -84,6 +84,25 @@ All notable changes to this project should be documented here.
 - Deleting a deployment asks in the app's own dialog and says that its names go too.
 - **Install docs:** decision models from Discover need nothing extra; `requirements-decision.txt` (PyTorch, about
   4.5 GB) is only for the older d1 and Laya adapters.
+- **Pick the best model is fast and says what it is doing:** a first pick took about 20 to 30 s behind a bare spinner,
+  and 7 s once cached. It no longer asks every engine what is loaded (Strata's CLI took seconds per call), skips
+  decoding tokenizer vocabularies in GGUF headers (12 s of it), and reads library pages and model headers side by
+  side: about 8 s the first time and under a second after. The spinner says what it reads and counts the seconds.
+- **"Speed" picks fast models:** speed counted in full from 60 tok/s, so every model past it tied and the largest won
+  ("Chat, Speed" offered a 17.7 GB model, or a 22.6 GB one at 64 tok/s). Speed now counts up to 300 tok/s; it picks
+  Qwen3.5 2B on an RTX 5090. Balanced and Quality are unchanged.
+- **Memory reserve in Settings:** what LocalDeploy keeps free on the GPU and in RAM is set on the Memory budget card,
+  with Use defaults (`POST /hub/budget`; it was `config.json` only).
+- **Cancel stops the download:** cancelling Get & run left the download running to the end in the background, and an
+  Ollama pull's connection stayed open, so Ollama kept downloading a cancelled model. The download is now paused (Get &
+  run again resumes it) and the pull ends at once; streamed answers from the control API stop their work when the
+  browser leaves.
+- **Discover:** a family on the Ollama library shows its size range (0.8B-122B for qwen3.5, not 122B) and counts as a
+  fast helper when it has a small member; Ollama sizes get the same quick fit guess from their size as Hugging Face
+  files; on a machine without a GPU the guess says "on CPU" instead of "unknown".
+- When Ollama is not running, a status check gave up after 2 s (Windows retries the connection); it now does after
+  half a second. The connection indicator notices a stopped LocalDeploy within 5 s, and a page that cannot load
+  because LocalDeploy stopped or was updated says so in plain words.
 
 ## 0.8.1
 

@@ -168,13 +168,16 @@ def _references(dep: Dict[str, Any], item: Dict[str, Any]) -> bool:
     return False
 
 
-def items(refresh: bool = False) -> List[Dict[str, Any]]:
+def items(refresh: bool = False, usage: bool = True) -> List[Dict[str, Any]]:
+    """Every model on this machine. ``usage`` False skips asking each engine what it has loaded (Strata's CLI takes
+    seconds per call): for callers that only need what is on disk, such as the recommendations."""
     cached, age = _CACHE["items"], time.time() - _CACHE["at"]
     if not refresh and cached is not None and age < STALE_SECONDS:
         if age >= CACHE_SECONDS and _RESCANNING.acquire(blocking=False):
             threading.Thread(target=_rescan_in_background, name="localdeploy-library-scan", daemon=True).start()
         # What uses each model and what is loaded change with every start and stop: never answer those from the cache.
-        _attach_usage(cached)
+        if usage:
+            _attach_usage(cached)
         return cached
     return _scan()
 

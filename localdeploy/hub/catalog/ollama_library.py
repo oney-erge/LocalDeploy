@@ -51,6 +51,7 @@ def parse_search(page: str) -> List[Dict[str, Any]]:
         out.append({"name": name, "description": html.unescape(re.sub(r"\s+", " ", desc.group(1)).strip()) if desc else "",
                     "capabilities": [c.strip() for c in caps], "sizes": [s.strip() for s in sizes],
                     "params_b": max(params) if params else None,
+                    "params_min_b": min(params) if len(params) > 1 else None,  # qwen3.5 comes in 0.8B to 122B
                     "downloads": int(pulls.group(1).replace(",", "")) if pulls else 0,
                     "updated": updated.group(1) if updated else None})
     return out
@@ -89,8 +90,10 @@ def parse_tags(page: str, name: str) -> List[Dict[str, Any]]:
 
 def _to_card(item: Dict[str, Any]) -> Dict[str, Any]:
     return card("ollama", item["name"], item["name"], description=item.get("description", ""),
-                params_b=item.get("params_b"), capabilities=item.get("capabilities") or [],
-                use_cases=use_cases_for(item.get("capabilities") or [], item["name"] + " " + item.get("description", ""), item.get("params_b")),
+                params_b=item.get("params_b"), params_min_b=item.get("params_min_b"), capabilities=item.get("capabilities") or [],
+                # its smallest size decides "fast": a family with a 0.8B member is a fast helper, whatever its largest
+                use_cases=use_cases_for(item.get("capabilities") or [], item["name"] + " " + item.get("description", ""),
+                                        item.get("params_min_b") or item.get("params_b")),
                 downloads=item.get("downloads") or 0, updated=item.get("updated"), formats=["ollama", "gguf"],
                 engines=["ollama", "llamacpp"], url=f"{SITE}/library/{item['name']}",
                 variants=[{"ref": f"{item['name']}:{s}", "engine": "ollama", "label": s} for s in item.get("sizes") or []])
@@ -113,11 +116,17 @@ def search(query: str = "", limit: int = 30) -> List[Dict[str, Any]]:
     return [_to_card(i) for i in items[:limit]]
 
 
-def detail(name: str) -> Dict[str, Any]:
+def detail(name: str, found: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """A model's tags as variants. ``found``: its search card when the caller has it (saves fetching the search page)."""
     name = name.split(":", 1)[0]
-    found = next((c for c in search(name, limit=50) if c["key"] == name), None)
+    if found is None or found.get("key") != name:
+        found = next((c for c in search(name, limit=50) if c["key"] == name), None)
     base = found or card("ollama", name, name, formats=["ollama", "gguf"], engines=["ollama", "llamacpp"], url=f"{SITE}/library/{name}")
     tags = cached(f"ollama-tags:{name}", 6 * 3600, lambda: parse_tags(_get(f"{SITE}/library/{name}/tags"), name))
+    from ..browse import size_fit
+    from .. import estimator
+
+    machine = estimator.budget()
     variants = []
     runnable = mlx_available()
     for tag in tags:
@@ -126,7 +135,9 @@ def detail(name: str) -> Dict[str, Any]:
         quant = re.search(r"(q\d_[a-z0-9_]+|fp16|bf16|q\d)", tag["tag"].split(":", 1)[1])
         variants.append({"ref": tag["tag"], "engine": "ollama", "quant": quant.group(1).upper() if quant else "default",
                          "size_bytes": tag.get("size_bytes"), "context": tag.get("context"),
-                         "vision": "image" in (tag.get("inputs") or [])})
+                         "vision": "image" in (tag.get("inputs") or []),
+                         # the same quick guess from the size that Hugging Face listings get
+                         "fit": size_fit(int(tag["size_bytes"]), machine) if tag.get("size_bytes") else None})
     base["variants"] = variants
     if variants and not base.get("context"):
         base["context"] = max(v.get("context") or 0 for v in variants) or None

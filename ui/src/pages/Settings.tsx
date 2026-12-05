@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, KeyRound, RefreshCw } from "lucide-react";
 import { api, getToken, ok, setToken, type Budget, type Engine, type HubEvent } from "../lib/api";
-import { ago, cn, gb } from "../lib/format";
+import { ago, cn } from "../lib/format";
 import { Badge, Button, Card, CardTitle, Field, Input, Select, Switch } from "../components/ui";
 import { Empty, ErrorNote, JobView, MemoryBars, Note, PageHeader } from "../components/common";
 
@@ -222,6 +222,55 @@ function ExternalServers() {
   );
 }
 
+const toGb = (mb?: number | null) => ((mb || 0) / 1024).toFixed(1);
+
+/** The reserve LocalDeploy leaves free for the desktop and other programs (hub.budget). */
+function BudgetForm({ budget }: { budget: Budget }) {
+  const queryClient = useQueryClient();
+  const [vram, setVram] = useState(toGb(budget.vram_reserve_mb));
+  const [ram, setRam] = useState(toGb(budget.ram_reserve_mb));
+  const save = useMutation({
+    mutationFn: (body: Record<string, unknown>) => api.post<{ success: boolean; error?: string; budget: Budget }>("/hub/budget", body).then(ok),
+    onSuccess: (data) => {
+      setVram(toGb(data.budget.vram_reserve_mb));
+      setRam(toGb(data.budget.ram_reserve_mb));
+      queryClient.invalidateQueries();  // memory bars, fit badges and recommendations all read the budget
+    },
+  });
+  const hasGpu = !!budget.vram_total_mb && !budget.unified_memory;
+  return (
+    <form
+      className="mt-3 flex flex-col gap-2"
+      aria-label="Memory reserve"
+      onSubmit={(event) => {
+        event.preventDefault();
+        save.mutate({ ...(hasGpu ? { vram_reserve_mb: Math.round(Number(vram) * 1024) } : {}), ram_reserve_mb: Math.round(Number(ram) * 1024) });
+      }}
+    >
+      <p className="text-xs text-muted">
+        Memory LocalDeploy leaves free for the desktop, games and other programs. Less lets bigger models start; too little and the rest of
+        the machine can stutter.
+      </p>
+      <div className="flex flex-wrap items-end gap-2">
+        {hasGpu && (
+          <Field label="Keep free on the GPU (GB)">
+            <Input type="number" min={0} step={0.5} value={vram} onChange={(e) => { setVram(e.target.value); save.reset(); }} className="w-32" />
+          </Field>
+        )}
+        <Field label="Keep free in RAM (GB)">
+          <Input type="number" min={0} step={0.5} value={ram} onChange={(e) => { setRam(e.target.value); save.reset(); }} className="w-32" />
+        </Field>
+        <Button type="submit" variant="primary" busy={save.isPending && !save.variables?.reset}>Save reserve</Button>
+        <Button type="button" variant="ghost" busy={save.isPending && !!save.variables?.reset} onClick={() => save.mutate({ reset: true })}>
+          Use defaults
+        </Button>
+      </div>
+      {save.isSuccess && <p role="status" className="text-sm text-good">Saved. Models start against the new reserve.</p>}
+      <ErrorNote error={save.error} />
+    </form>
+  );
+}
+
 export default function SettingsPage() {
   const running = useQuery({ queryKey: ["running"], queryFn: () => api.get<{ budget: Budget }>("/hub/running") });
   const budget = running.data?.budget;
@@ -236,12 +285,7 @@ export default function SettingsPage() {
             hint="The scheduler starts a model only when it fits within this budget: everything the machine has, minus a reserve for the desktop and other programs."
           />
           <MemoryBars budget={budget} />
-          {budget && (
-            <p className="mt-3 text-xs text-muted">
-              Reserves: {gb(budget.vram_reserve_mb)} of VRAM and {gb(budget.ram_reserve_mb)} of RAM. Change them in <code>config.json</code> under <code>hub.budget</code> (
-              <code>vram_reserve_mb</code>, <code>ram_reserve_mb</code>).
-            </p>
-          )}
+          {budget && <BudgetForm budget={budget} />}
         </Card>
         <OllamaSettingsCard />
         <TokenCard />

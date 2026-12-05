@@ -313,6 +313,39 @@ def running_list() -> Dict[str, Any]:
     return {"success": True, "running": scheduler.residents(), "budget": estimator.budget(), "names": config.names()}
 
 
+class BudgetRequest(BaseModel):
+    vram_reserve_mb: Optional[int] = None
+    ram_reserve_mb: Optional[int] = None
+    reset: bool = False  # back to the defaults: 1.5 GB of VRAM, and 6 GB of RAM or a quarter of it
+
+
+@router.post("/budget")
+def budget_set(req: BudgetRequest) -> Dict[str, Any]:
+    """The memory LocalDeploy leaves free for the desktop and other programs (``hub.budget`` in config.json). A smaller
+    reserve lets bigger models start; the scheduler admits every start against what is left."""
+    def work() -> Dict[str, Any]:
+        machine = estimator.budget()
+        for value, total, label in ((req.vram_reserve_mb, machine.get("vram_total_mb"), "VRAM"),
+                                    (req.ram_reserve_mb, machine.get("ram_total_mb"), "RAM")):
+            if value is not None and (value < 0 or (total and value >= int(total))):
+                raise ValueError(f"The {label} reserve must be at least 0 and less than the {int(total or 0) / 1024:.1f} GB "
+                                 f"this machine has.")
+
+        def mutate(hub: Dict[str, Any], _config: Dict[str, Any]) -> None:
+            budget = hub.setdefault("budget", {})
+            for key in ("vram_reserve_mb", "ram_reserve_mb"):
+                value = getattr(req, key)
+                if req.reset:
+                    budget.pop(key, None)
+                elif value is not None:
+                    budget[key] = int(value)
+
+        config.save_hub(mutate, reason="memory budget")
+        return {"budget": estimator.budget()}
+
+    return _safe(work)
+
+
 @router.post("/reap")
 def reap() -> Dict[str, Any]:
     return {"success": True, "stopped": scheduler.reap_idle()}

@@ -5,7 +5,7 @@ import { ExternalLink, Gauge, Search } from "lucide-react";
 import { api, ok, type CatalogCard, type Estimate, type Pick, type Variant } from "../lib/api";
 import { bytes, count, gb, params, seconds, tps, USE_CASES, verdictTone } from "../lib/format";
 import { Badge, Button, Card, CardTitle, Dialog, Field, Input, Select, Spinner, Tabs } from "../components/ui";
-import { Empty, ErrorNote, PageHeader } from "../components/common";
+import { Empty, ErrorNote, PageHeader, Working } from "../components/common";
 import { GetAndRun } from "../components/GetAndRun";
 
 const SOURCES = [
@@ -40,9 +40,9 @@ function variantLabel(variant: Variant): string {
   return quant && !tag.toLowerCase().includes(quant.toLowerCase()) ? `${tag} · ${quant}` : tag;
 }
 
-// Hugging Face listings carry a quick guess from the file size alone ("fits", "hybrid", "too big"); Check fit
-// reads the model's header for the exact figure.
-const SIZE_GUESS: Record<string, string> = { fits: "fits", hybrid: "partial", "too big": "wont_fit" };
+// Hugging Face and Ollama listings carry a quick guess from the file size alone ("fits", "hybrid", "cpu", "too big");
+// Check fit reads the model's header for the exact figure.
+const SIZE_GUESS: Record<string, string> = { fits: "fits", hybrid: "partial", cpu: "cpu", "too big": "wont_fit" };
 
 function VariantRow({ variant, useCase, onGet }: { variant: Variant; useCase: string; onGet: (v: Variant) => void }) {
   const known = variant.fit && typeof variant.fit === "object" && variant.fit.verdict ? (variant.fit as Estimate) : null;
@@ -98,10 +98,10 @@ function ModelDetail({ card, useCase, onClose }: { card: CatalogCard; useCase: s
   const model = detail.data || card;
   const variants = detail.data?.variants || card.variants || [];
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()} wide title={model.name} description={model.description || `${model.source} · ${params(model.params_b, model.active_params_b)}`}>
+    <Dialog open onOpenChange={(open) => !open && onClose()} wide title={model.name} description={model.description || `${model.source} · ${params(model.params_b, model.active_params_b, model.params_min_b)}`}>
       <div className="mb-3 flex flex-wrap gap-2">
         <Badge>{model.source}</Badge>
-        {model.params_b ? <Badge>{params(model.params_b, model.active_params_b)}</Badge> : null}
+        {model.params_b ? <Badge>{params(model.params_b, model.active_params_b, model.params_min_b)}</Badge> : null}
         {model.context ? <Badge>{Math.round(model.context / 1024)}K context</Badge> : null}
         {(model.capabilities || []).map((c) => (
           <Badge key={c} tone="accent">
@@ -171,7 +171,7 @@ function Shelf({ useCase }: { useCase: string }) {
         </Select>
       </div>
       {recs.isLoading ? (
-        <Spinner label="Ranking models for this machine (reads model headers for the top candidates)…" />
+        <Working label="Ranking models for this machine…" detail="Reads the Ollama library and the top candidates' model headers online. The first time takes up to half a minute; after that it is quick." />
       ) : (
         <>
           <ErrorNote error={recs.error} />
@@ -323,7 +323,7 @@ export default function DiscoverPage() {
               </div>
               {card.description && <span className="line-clamp-2 text-sm text-muted">{card.description}</span>}
               <span className="flex flex-wrap gap-1">
-                {card.params_b ? <Badge>{params(card.params_b, card.active_params_b)}</Badge> : null}
+                {card.params_b ? <Badge>{params(card.params_b, card.active_params_b, card.params_min_b)}</Badge> : null}
                 {(card.capabilities || []).slice(0, 3).map((c) => (
                   <Badge key={c} tone="accent">
                     {c}

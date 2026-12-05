@@ -6,7 +6,7 @@ import { CheckCircle2, Cpu, Sparkles, Square, Wrench } from "lucide-react";
 import { api, ok, type Budget, type DoctorIssue, type Engine, type Pick, type Resident } from "../lib/api";
 import { ago, gb, USE_CASES } from "../lib/format";
 import { Badge, Button, Card, CardTitle, Dialog, Field, Select, Spinner } from "../components/ui";
-import { Empty, ErrorNote, JobView, MemoryBars, Note, PageHeader } from "../components/common";
+import { Empty, ErrorNote, JobView, MemoryBars, Note, PageHeader, Working } from "../components/common";
 import { GetAndRun } from "../components/GetAndRun";
 
 type Hardware = {
@@ -65,7 +65,9 @@ function Recommendation({ useCase, prefer, onClose }: PickRequest & { onClose: (
   const pick = recommendation.data?.picks[0];
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()} title={pick?.model.name || "Recommended model"} description={pick?.reason}>
-      {recommendation.isPending ? <Spinner label="Finding a model for this machine…" /> : recommendation.isError ? (
+      {recommendation.isPending ? (
+        <Working label="Finding a model for this machine…" detail="Reads the Ollama library and the top candidates' model headers online. The first time takes up to half a minute; after that it is quick." />
+      ) : recommendation.isError ? (
         <>
           <ErrorNote error={recommendation.error} />
           <Button className="mt-3" busy={recommendation.isFetching} onClick={() => recommendation.refetch()}>Try again</Button>

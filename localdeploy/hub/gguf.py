@@ -101,6 +101,19 @@ class _Parser:
                 if not keep_arrays:
                     return {"array_len": count}
                 return list(struct.unpack(f"<{count}{fmt[1]}", raw))
+            if etype == 8 and not keep_arrays:
+                # A tokenizer's vocabulary and merges: hundreds of thousands of strings nobody reads. Skip them
+                # without decoding (measured: 12 s of a recommendation went into decoding vocabularies).
+                read, unpack = self.h.read, struct.unpack
+                for _ in range(count):
+                    head = read(8)
+                    if len(head) != 8:
+                        raise GGUFError("Unexpected end of GGUF header.")
+                    (length,) = unpack("<Q", head)
+                    if length > 1 << 24:
+                        raise GGUFError("Implausible string length in GGUF header.")
+                    read(length)
+                return {"array_len": count}
             items = []
             for _ in range(count):
                 item = self.value(etype, keep_arrays=False)

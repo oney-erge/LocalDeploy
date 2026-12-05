@@ -19,7 +19,7 @@ import json
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter
-from fastapi.responses import StreamingResponse
+from ..streaming import ClosingStreamingResponse as StreamingResponse  # ends the work when the browser leaves
 from pydantic import BaseModel, Field
 
 from . import _ollama
@@ -134,8 +134,9 @@ def bakeoff_run(req: BakeoffRequest):
             if not any(_matches_model_name(name, model_id) for name in installed_names):
                 yield sse({"event": "pull_start", "model": model_id})
                 try:
-                    for progress in _ollama.pull_stream(model_id):
-                        yield sse({"event": "pull_progress", "model": model_id, **progress})
+                    with _ollama.pulling(model_id) as pulling:  # leaving the loop ends Ollama's pull
+                        for progress in pulling:
+                            yield sse({"event": "pull_progress", "model": model_id, **progress})
                 except Exception as exc:
                     yield sse({"event": "candidate_failed", "model": model_id, "reason": f"pull failed: {exc}"})
                     scored.append({"profile": model_id, "avg_accuracy": 0.0, "avg_latency_s": 0.0, "passed": 0, "tests": 0, "margin_gb": None})

@@ -38,9 +38,12 @@ export function count(value?: number | null): string {
   return String(value);
 }
 
-export function params(value?: number | null, active?: number | null): string {
+export function params(value?: number | null, active?: number | null, smallest?: number | null): string {
   if (!value) return "";
-  const main = value >= 1 ? `${value.toFixed(value >= 10 ? 0 : 1)}B` : `${Math.round(value * 1000)}M`;
+  // 0.8B as the model is named; millions only below half a billion (SmolLM2 135M, 360M).
+  const size = (v: number) => (v >= 1 ? `${v.toFixed(v >= 10 ? 0 : 1)}B` : v >= 0.5 ? `${v.toFixed(1)}B` : `${Math.round(v * 1000)}M`);
+  // A family listed in several sizes (qwen3.5: 0.8B to 122B) shows the range, not only its largest member.
+  const main = smallest && smallest < value ? `${size(smallest)}–${size(value)}` : size(value);
   return active ? `${main} (${active}B active)` : main;
 }
 

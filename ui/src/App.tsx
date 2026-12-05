@@ -43,16 +43,23 @@ class PageBoundary extends Component<{ children: ReactNode; resetKey: string }, 
     if (previous.resetKey !== this.props.resetKey && this.state.error) this.setState({ error: null });
   }
   render() {
-    if (this.state.error)
+    if (this.state.error) {
+      // The page's code could not be fetched: LocalDeploy stopped, or an update replaced the files.
+      const notLoaded = /dynamically imported module|importing a module script failed|loading chunk/i.test(this.state.error.message);
       return (
         <div role="alert" className="rounded-lg border border-bad/30 bg-bad/8 p-4 text-sm text-bad">
-          <p className="font-medium">This page hit an error.</p>
-          <p className="mt-1 font-mono text-xs">{this.state.error.message}</p>
+          <p className="font-medium">{notLoaded ? "This page could not be loaded." : "This page hit an error."}</p>
+          {notLoaded ? (
+            <p className="mt-1 text-fg">LocalDeploy may have stopped or been updated. If it stopped, start it again, then reload.</p>
+          ) : (
+            <p className="mt-1 font-mono text-xs">{this.state.error.message}</p>
+          )}
           <Button size="sm" className="mt-3" onClick={() => window.location.reload()}>
             Reload page
           </Button>
         </div>
       );
+    }
     return this.props.children;
   }
 }
@@ -147,7 +154,7 @@ function Shell() {
   const health = useQuery({
     queryKey: ["health"],
     queryFn: () => api.get<{ server?: string }>("/health"),
-    refetchInterval: 15000,
+    refetchInterval: 5000,  // a local request: say "Not connected" within seconds of LocalDeploy stopping
     retry: false,
   });
   const connected = health.data?.server === "ok" && !health.isError;

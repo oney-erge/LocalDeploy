@@ -126,7 +126,13 @@ def wait(item_id: str, job: Any = None, timeout: float = 24 * 3600) -> Dict[str,
     deadline = time.time() + timeout
     while time.time() < deadline:
         if job is not None:
-            job.check_cancel()
+            try:
+                job.check_cancel()
+            except Exception:
+                # Cancel in Get & run stops the download too; it used to go on to the end in the background. Paused,
+                # not dropped: Get & run again resumes it where it stopped.
+                pause(item_id)
+                raise
         item = get(item_id) or {}
         progress = item.get("progress") or {}
         if job is not None and progress:
@@ -186,28 +192,29 @@ def _pull_ollama(job: Any, tag: str) -> Dict[str, Any]:
     expected = _expected_ollama_size(tag)
     layers: Dict[str, List[int]] = {}
     started, last, shown = time.time(), 0.0, 0.0
-    for event in _ollama.pull_stream(tag):
-        job.check_cancel()
-        if event.get("error"):
-            raise RuntimeError(f"Ollama: {event['error']}")
-        status = str(event.get("status") or "")
-        if event.get("digest") and event.get("total"):
-            layers[event["digest"]] = [int(event.get("completed") or 0), int(event["total"])]
-        now = time.time()
-        if now - last > 1:
-            last = now
-            done = sum(d for d, _ in layers.values())
-            total = max(expected, sum(t for _, t in layers.values()))
-            speed = done / max(now - started, 0.001)
-            percent = round(100 * min(done, total) / total, 1) if total else None
-            if percent is not None and expected:
-                shown = percent = max(shown, percent)  # a known total: the bar only moves forward
-            message = f"Downloading {tag} from Ollama" if status.startswith("pulling") else f"Ollama: {status}"
-            job.update(percent=percent, message=message,
-                       metrics={"bytes": done, "total_bytes": total, "speed_mb_s": round(speed / 1e6, 1),
-                                "eta_seconds": int((total - done) / speed) if speed > 0 and total > done else None})
-        if status == "success":
-            break
+    with _ollama.pulling(tag) as pulling:  # leaving the loop ends Ollama's pull
+        for event in pulling:
+            job.check_cancel()
+            if event.get("error"):
+                raise RuntimeError(f"Ollama: {event['error']}")
+            status = str(event.get("status") or "")
+            if event.get("digest") and event.get("total"):
+                layers[event["digest"]] = [int(event.get("completed") or 0), int(event["total"])]
+            now = time.time()
+            if now - last > 1:
+                last = now
+                done = sum(d for d, _ in layers.values())
+                total = max(expected, sum(t for _, t in layers.values()))
+                speed = done / max(now - started, 0.001)
+                percent = round(100 * min(done, total) / total, 1) if total else None
+                if percent is not None and expected:
+                    shown = percent = max(shown, percent)  # a known total: the bar only moves forward
+                message = f"Downloading {tag} from Ollama" if status.startswith("pulling") else f"Ollama: {status}"
+                job.update(percent=percent, message=message,
+                           metrics={"bytes": done, "total_bytes": total, "speed_mb_s": round(speed / 1e6, 1),
+                                    "eta_seconds": int((total - done) / speed) if speed > 0 and total > done else None})
+            if status == "success":
+                break
     return {"tag": tag}
 
 

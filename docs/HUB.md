@@ -35,7 +35,7 @@ Every engine implements one interface (`localdeploy/hub/engines/base.py`): detec
 
 ## Running several models
 
-The scheduler (`localdeploy/hub/scheduler.py`) admits each start against the VRAM and RAM budget. The budget is the machine's total minus a reserve: 1.5 GB of VRAM and 6 GB of RAM by default (`hub.budget`).
+The scheduler (`localdeploy/hub/scheduler.py`) admits each start against the VRAM and RAM budget. The budget is the machine's total minus a reserve: 1.5 GB of VRAM and 6 GB of RAM by default (`hub.budget`; Settings → Memory budget changes it, `POST /hub/budget`).
 
 - **Memory sources.** It counts what it started, every model loaded in Ollama (whoever loaded it), and a running Strata.
 - **Eviction.** When room is needed it stops the least recently used deployment that frees the memory that is short. Pinned deployments are never stopped. Members of a group being started are never stopped to make room for each other; the group start fails with a clear message instead.
