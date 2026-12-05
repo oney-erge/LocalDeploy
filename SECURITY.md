@@ -16,6 +16,8 @@ The web control routes can change local state. In particular, they can download 
 
 Inference backend URLs are checked by `localdeploy/utils.py::is_loopback_url`. Ollama normally uses `http://127.0.0.1:11434`; llama.cpp and other OpenAI-compatible runtimes must also use localhost, `127.0.0.1`, or `::1`.
 
+The MCP endpoint `/mcp` follows `API_TOKEN` like every other route. It answers only requests addressed to this machine's loopback names or to the bound `API_HOST`, and refuses browser pages from any other origin. Its tools read; `LOCALDEPLOY_MCP_ALLOW_CHANGES=true` adds tools that download, start and stop models. `ENABLE_MCP=false` removes the endpoint.
+
 If `API_HOST` is not a loopback address, startup prints a warning. `REQUIRE_TOKEN_ON_LAN=true` turns a tokenless non-loopback bind into a startup failure. Docker binds to `0.0.0.0` inside the container, but the provided Compose file maps the host port to `127.0.0.1` only. Changing that host mapping changes the security boundary.
 
 ## Data and outbound requests

@@ -6,7 +6,33 @@ import { api, ok, type Client } from "../lib/api";
 import { Badge, Button, Card, CardTitle, Field, Select } from "../components/ui";
 import { CodeBlock, CopyButton, ErrorNote, Note, PageHeader } from "../components/common";
 
-type ClientsResponse = { clients: Client[]; gateway: string; names: string[] };
+type ClientsResponse = { clients: Client[]; gateway: string; names: string[]; mcp?: boolean };
+
+/** Agents reach the gateway's own MCP tools with one address; nothing to install. */
+function McpCard({ gateway }: { gateway: string }) {
+  const url = `${gateway}/mcp`;
+  return (
+    <Card className="mb-5" data-testid="mcp">
+      <CardTitle title="MCP for agents" />
+      <p className="mb-3 text-sm text-muted">
+        Agents can look up your models, what fits this machine and what is running. They connect with one address. The
+        tools only read unless LocalDeploy runs with <code>LOCALDEPLOY_MCP_ALLOW_CHANGES=1</code>.
+      </p>
+      <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+        <Badge>MCP</Badge>
+        <code className="rounded bg-panel-2 px-1.5 py-0.5">{url}</code>
+        <CopyButton text={url} />
+        <span className="text-muted">Streamable HTTP, for any MCP client</span>
+      </div>
+      <p className="mb-1 text-sm">Claude Code</p>
+      <CodeBlock code={`claude mcp add --transport http localdeploy ${url}`} />
+      <p className="mt-2 text-sm text-muted">
+        With an API token, add <code>--header "X-API-Token: &lt;token&gt;"</code>. OpenCode, Continue and other clients are
+        in docs/CLIENTS.md.
+      </p>
+    </Card>
+  );
+}
 
 function ClientCard({ client, names }: { client: Client; names: string[] }) {
   const queryClient = useQueryClient();
@@ -142,6 +168,7 @@ export default function ClientsPage() {
           <ErrorNote error={test.error} />
         </div>}
       </Card>
+      {clients.data?.mcp && <McpCard gateway={gateway} />}
       <div className="mb-5 grid gap-5 md:grid-cols-2 xl:grid-cols-3">
         {(clients.data?.clients || []).filter((client) => client.id !== "other").map((client) => (
           <ClientCard key={client.id} client={client} names={names} />

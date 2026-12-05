@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, Dict, List, Optional
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
 from ..hub import (browse, clients, config, doctor, downloads, estimator, getrun, library, ollama_settings, presets, quality,
@@ -324,8 +324,10 @@ def doctor_fix(req: FixRequest) -> Dict[str, Any]:
 
 
 @router.get("/clients")
-def clients_list() -> Dict[str, Any]:
-    return {"success": True, "clients": clients.status(), "gateway": clients.gateway_url(), "names": sorted(clients.model_entries())}
+def clients_list(request: Request) -> Dict[str, Any]:
+    mcp = any(getattr(route, "path", None) == "/mcp" for route in request.app.routes)  # off with ENABLE_MCP=false
+    return {"success": True, "clients": clients.status(), "gateway": clients.gateway_url(), "names": sorted(clients.model_entries()),
+            "mcp": mcp}
 
 
 class ClientRequest(BaseModel):
@@ -353,10 +355,15 @@ async def client_test(req: ClientRequest) -> Dict[str, Any]:
     dep_id = proxy.target(req.default)
     if not dep_id:
         return {"success": False, "error": "This model name is no longer available."}
+    # A reasoning model may think before it greets, even when asked not to: give it room to reach the answer.
+    try:
+        reasoning = bool(clients._capabilities(config.get_deployment(dep_id))["reasoning"])  # noqa: SLF001
+    except Exception:  # noqa: BLE001 - an unknown deployment shape only changes the budget
+        reasoning = False
     # forward() blocks while it starts the model and waits for the engine's first bytes: keep it off the event loop.
     response = await run_in_threadpool(proxy.forward, dep_id, "chat", {
         "model": req.default, "messages": [{"role": "user", "content": "Reply with a short greeting. /no_think"}],
-        "max_tokens": 256, "stream": True})
+        "max_tokens": 1024 if reasoning else 256, "stream": True})
     if response.status_code >= 400:
         try:
             data = json.loads(response.body)

@@ -1,104 +1,171 @@
-"""Read-only MCP tools for inspecting a running local gateway over stdio.
+"""MCP tools for a LocalDeploy gateway, reached two ways:
 
-The tools only read: they never start, stop or delete a model, download files or change settings. Searches and
-fit checks are answered by the gateway, which reaches model catalogs only when it is online (OFFLINE=true keeps it
+* ``/mcp`` on the gateway itself (streamable HTTP), added by :func:`mount`: a client adds one URL, such as
+  ``http://127.0.0.1:8000/mcp``, and installs nothing.
+* ``localdeploy-mcp``: a stdio server for clients that launch a command; it reads a running gateway over loopback.
+
+The tools only read unless ``LOCALDEPLOY_MCP_ALLOW_CHANGES=1`` is set (for ``/mcp`` in the gateway's environment,
+for the stdio server in its own). Then four more can download, start and stop models: an agent cannot do that
+by default, because downloads are large and stopping a model affects every client using it. Searches and fit
+checks are answered by the gateway, which reaches model catalogs only when it is online (``OFFLINE=true`` keeps it
 local)."""
 from __future__ import annotations
 
+import logging
 import os
-from typing import Any, Dict, Optional
+from contextlib import asynccontextmanager
+from typing import Any, Callable, Dict, List, Optional
 
-import requests
-
-from .utils import is_loopback_url
+from .utils import env_bool, is_loopback_url
 
 # Reads of local state answer at once; searches and fit checks may ask remote catalogs through the gateway.
 _QUICK = 20
 _REMOTE = 90
 
 
-def _gateway() -> str:
-    base = os.getenv("LOCALDEPLOY_URL", "http://127.0.0.1:8000").rstrip("/")
-    if not is_loopback_url(base):
-        raise SystemExit("LOCALDEPLOY_URL must point to a loopback address.")
-    return base
+class Gateway:
+    """Calls a LocalDeploy gateway over loopback HTTP, or in-process through its ASGI app (for ``/mcp``)."""
 
+    def __init__(self, base_url: str, transport: Any = None, label: Optional[str] = None):
+        self.base_url = base_url
+        self.transport = transport
+        self.label = label or base_url
 
-def _get(base: str, path: str, params: Optional[Dict[str, Any]] = None, timeout: int = _QUICK) -> Dict[str, Any]:
-    """GET a gateway endpoint and return its JSON object; every failure becomes a message an agent can act on."""
-    token = os.getenv("API_TOKEN", "").strip()
-    query = {key: value for key, value in (params or {}).items() if value is not None}
-    try:
-        response = requests.get(base + path, params=query, headers={"X-API-Token": token} if token else {},
-                                timeout=timeout, allow_redirects=False)
-    except requests.ConnectionError as exc:
-        raise RuntimeError(f"LocalDeploy is not running at {base}. Start it (`localdeploy`, or run.bat / run.sh), "
-                           "then try again.") from exc
-    except requests.Timeout as exc:
-        raise RuntimeError(f"LocalDeploy at {base} did not answer within {timeout} seconds.") from exc
-    if response.status_code in (401, 403):
-        raise RuntimeError("LocalDeploy refused the request. Set API_TOKEN in this MCP server's environment to the "
-                           "gateway's token.")
-    try:
-        data = response.json()
-    except ValueError:
-        data = None
-    if response.status_code >= 400:
-        detail = data.get("detail") or data.get("error") if isinstance(data, dict) else None
-        if isinstance(detail, dict):
-            detail = detail.get("message") or detail
-        raise RuntimeError(f"LocalDeploy answered {response.status_code}{f': {detail}' if detail else ''}.")
-    if not isinstance(data, dict):
-        raise RuntimeError(f"LocalDeploy returned an unexpected answer for {path}.")
-    if data.get("success") is False:  # the control API reports refused operations in the body
-        raise RuntimeError(str(data.get("error") or "LocalDeploy could not complete the request."))
-    return data
+    async def request(self, method: str, path: str, params: Optional[Dict[str, Any]] = None,
+                      body: Optional[Dict[str, Any]] = None, timeout: int = _QUICK) -> Dict[str, Any]:
+        """Call the gateway and return its JSON object; every failure becomes a message an agent can act on."""
+        import httpx
+
+        token = os.getenv("API_TOKEN", "").strip()
+        query = {key: value for key, value in (params or {}).items() if value is not None}
+        try:
+            async with httpx.AsyncClient(base_url=self.base_url, transport=self.transport, timeout=timeout,
+                                         follow_redirects=False) as client:
+                response = await client.request(method, path, params=query, json=body,
+                                                headers={"X-API-Token": token} if token else {})
+        except httpx.ConnectError as exc:
+            raise RuntimeError(f"LocalDeploy is not running at {self.label}. Start it (`localdeploy`, or run.bat / "
+                               "run.sh), then try again.") from exc
+        except httpx.TimeoutException as exc:
+            raise RuntimeError(f"LocalDeploy at {self.label} did not answer within {timeout} seconds.") from exc
+        if response.status_code in (401, 403):
+            raise RuntimeError("LocalDeploy refused the request. Set API_TOKEN in this MCP server's environment to "
+                               "the gateway's token.")
+        try:
+            data = response.json()
+        except ValueError:
+            data = None
+        if response.status_code >= 400:
+            detail = data.get("detail") or data.get("error") if isinstance(data, dict) else None
+            if isinstance(detail, dict):
+                detail = detail.get("message") or detail
+            raise RuntimeError(f"LocalDeploy answered {response.status_code}{f': {detail}' if detail else ''}.")
+        if not isinstance(data, dict):
+            raise RuntimeError(f"LocalDeploy returned an unexpected answer for {path}.")
+        if data.get("success") is False:  # the control API reports refused operations in the body
+            raise RuntimeError(str(data.get("error") or "LocalDeploy could not complete the request."))
+        return data
 
 
 def _limit(value: int, top: int) -> int:
     return max(1, min(int(value), top))
 
 
-def main() -> None:
-    try:
-        from mcp.server.fastmcp import FastMCP
-    except ImportError as exc:
-        raise SystemExit("Install MCP support with: pip install 'localdeploy[mcp]'") from exc
+def _compact_models(data: Dict[str, Any]) -> Dict[str, Any]:
+    models: List[Dict[str, Any]] = []
+    for entry in data.get("data") or []:
+        if not isinstance(entry, dict):
+            continue
+        info = entry.get("localdeploy") if isinstance(entry.get("localdeploy"), dict) else {}
+        row = {"name": entry.get("id"), "kind": info.get("kind"), "engine": info.get("engine"), "model": info.get("model"),
+               "loaded": info.get("loaded"), "context": info.get("context")}
+        models.append({key: value for key, value in row.items() if value is not None})
+    return {"models": models}
 
-    base = _gateway()
+
+def _compact_library(data: Dict[str, Any]) -> Dict[str, Any]:
+    items: List[Dict[str, Any]] = []
+    for item in data.get("items") or []:
+        if not isinstance(item, dict) or item.get("error"):
+            continue
+        info = item.get("info") if isinstance(item.get("info"), dict) else {}
+        row = {"name": item.get("name"), "store": item.get("store"), "format": item.get("format"),
+               "size_gb": round(int(item.get("size_bytes") or 0) / 1e9, 2), "quant": info.get("quant"),
+               "params_b": info.get("params_b"), "vision": item.get("vision") or None, "runs_on": item.get("runs_on") or None,
+               "used_by": item.get("used_by") or None}
+        items.append({key: value for key, value in row.items() if value is not None})
+    return {"items": items, "summary": data.get("summary")}
+
+
+async def _deployment_for(gateway: Gateway, name: str) -> str:
+    """The deployment behind a name such as local/coder; a deployment id is taken as it is."""
+    for entry in (await gateway.request("GET", "/v1/models")).get("data") or []:
+        info = entry.get("localdeploy") if isinstance(entry, dict) and isinstance(entry.get("localdeploy"), dict) else {}
+        if entry.get("id") == name and info.get("deployment"):
+            return str(info["deployment"])
+    return name
+
+
+def build_server(gateway: Gateway, allow_changes: Optional[bool] = None) -> Any:
+    """The FastMCP server with LocalDeploy's tools, reading through ``gateway``."""
+    from mcp.server.fastmcp import FastMCP
+
+    if allow_changes is None:
+        allow_changes = env_bool("LOCALDEPLOY_MCP_ALLOW_CHANGES", False)
+    changes = ("get_and_run downloads and starts a model, start_model and stop_model run or stop one, and job_status "
+               "follows their progress; ask the user before a large download or before stopping a model others may use."
+               if allow_changes else "These tools never download, start or stop anything; tell the user to do that in LocalDeploy.")
+    from . import __version__
+
+    # FastMCP configures the root logger (a handler at INFO) when it is created; inside the gateway that would reroute
+    # and reformat every library's logs. Keep the process's logging as it was.
+    root = logging.getLogger()
+    handlers, level = list(root.handlers), root.level
     server = FastMCP("LocalDeploy", instructions=(
-        "Read-only view of the LocalDeploy gateway on this machine: the model names it serves, what is running, the "
-        "hardware, the local library, and which models fit. Use search_models or recommend_models to find a model, "
-        "check_fit to size one file, and list_models for the names an OpenAI- or Anthropic-compatible client can call. "
-        "These tools never download, start or stop anything; tell the user to do that in LocalDeploy."))
+        "LocalDeploy on this machine: the model names it serves, what is running, the hardware, the local library, and "
+        "which models fit. Use search_models or recommend_models to find a model, check_fit to size one file, and "
+        "list_models for the names an OpenAI- or Anthropic-compatible client can call. " + changes))
+    root.handlers[:] = handlers
+    root.setLevel(level)
+    server._mcp_server.version = __version__  # noqa: SLF001 - clients show the server's version, not the SDK's
 
     @server.tool()
-    def status() -> dict:
+    async def status() -> dict:
         """Check that the gateway is up, and which engines (Ollama, llama.cpp) it can reach."""
-        return _get(base, "/health")
+        return await gateway.request("GET", "/health")
 
     @server.tool()
-    def list_models() -> dict:
-        """List the model names the gateway serves, such as local/coder. Clients call these names."""
-        return _get(base, "/v1/models")
+    async def list_models(detail: bool = False) -> dict:
+        """List the model names the gateway serves, such as local/coder. Clients call these names.
+
+        Args:
+            detail: Return every field the gateway reports instead of name, kind, engine, model, loaded and context.
+        """
+        data = await gateway.request("GET", "/v1/models")
+        return data if detail else _compact_models(data)
 
     @server.tool()
-    def running_models() -> dict:
+    async def running_models() -> dict:
         """Show the models running now, the memory they hold, and the GPU and RAM budget left."""
-        return _get(base, "/hub/running")
+        return await gateway.request("GET", "/hub/running")
 
     @server.tool()
-    def hardware() -> dict:
+    async def hardware() -> dict:
         """Show the hardware the gateway detected: GPUs and their memory, RAM, CPU and disk."""
-        return _get(base, "/system/hardware")
+        return await gateway.request("GET", "/system/hardware")
 
     @server.tool()
-    def library() -> dict:
-        """List the models already on this machine (every engine) with their size on disk."""
-        return _get(base, "/hub/library")
+    async def library(detail: bool = False) -> dict:
+        """List the models already on this machine (every engine): size, quantization, and what uses each one.
+
+        Args:
+            detail: Return every field (file paths, digests, architecture details) instead of the short form.
+        """
+        data = await gateway.request("GET", "/hub/library")
+        return data if detail else _compact_library(data)
 
     @server.tool()
-    def search_models(query: str, source: Optional[str] = None, use_case: Optional[str] = None, limit: int = 10) -> dict:
+    async def search_models(query: str, source: Optional[str] = None, use_case: Optional[str] = None, limit: int = 10) -> dict:
         """Search for models across Hugging Face, the Ollama library, ModelScope, LM Studio's picks, Strata, llmfit
         and LocalDeploy's curated list.
 
@@ -108,11 +175,11 @@ def main() -> None:
             use_case: Optional filter: coding, chat, vision, long, embed, rerank or fast.
             limit: How many results (1-30).
         """
-        return _get(base, "/hub/discover", {"q": query, "source": source, "use_case": use_case,
-                                            "limit": _limit(limit, 30)}, timeout=_REMOTE)
+        return await gateway.request("GET", "/hub/discover", {"q": query, "source": source, "use_case": use_case,
+                                                              "limit": _limit(limit, 30)}, timeout=_REMOTE)
 
     @server.tool()
-    def recommend_models(use_case: str = "coding", prefer: str = "balanced", limit: int = 3) -> dict:
+    async def recommend_models(use_case: str = "coding", prefer: str = "balanced", limit: int = 3) -> dict:
         """Recommend models that fit this machine's GPU and RAM for a use case, ranked by expected quality and speed.
 
         Args:
@@ -120,11 +187,11 @@ def main() -> None:
             prefer: balanced, quality or speed.
             limit: How many recommendations (1-10).
         """
-        return _get(base, "/hub/recommend", {"use_case": use_case, "prefer": prefer, "limit": _limit(limit, 10)},
-                    timeout=_REMOTE)
+        return await gateway.request("GET", "/hub/recommend", {"use_case": use_case, "prefer": prefer,
+                                                               "limit": _limit(limit, 10)}, timeout=_REMOTE)
 
     @server.tool()
-    def check_fit(ref: str, use_case: str = "chat", context: Optional[int] = None) -> dict:
+    async def check_fit(ref: str, use_case: str = "chat", context: Optional[int] = None) -> dict:
         """Estimate whether one GGUF model file fits this machine before downloading it. Reads only the file's header.
 
         Args:
@@ -133,10 +200,130 @@ def main() -> None:
             use_case: Sets the default context length: coding, chat, vision, long, embed, rerank or fast.
             context: Context length in tokens, overriding the use case default.
         """
-        return _get(base, "/hub/discover-estimate", {"ref": ref, "use_case": use_case, "context": context},
-                    timeout=_REMOTE)
+        return await gateway.request("GET", "/hub/discover-estimate", {"ref": ref, "use_case": use_case,
+                                                                       "context": context}, timeout=_REMOTE)
 
-    server.run(transport="stdio")
+    if not allow_changes:
+        return server
+
+    @server.tool()
+    async def get_and_run(ref: str, engine: str, use_case: str = "chat", name: Optional[str] = None) -> dict:
+        """Download a model (if it is not on this machine yet), deploy it on an engine, start it, and give it a name.
+        Downloads can be many gigabytes: confirm with the user first. Returns a job; follow it with job_status.
+
+        Args:
+            ref: The model, as search_models, recommend_models or the library names it.
+            engine: llamacpp, ollama, vllm or strata.
+            use_case: coding, chat, vision, long, embed, rerank or fast; sets the context and the default name.
+            name: The name clients will call, for example local/coder. Defaults from the use case.
+        """
+        return await gateway.request("POST", "/hub/get-and-run", body={"ref": ref, "engine": engine, "use_case": use_case,
+                                                                       "name": name})
+
+    @server.tool()
+    async def start_model(name: str) -> dict:
+        """Start a deployed model now (it would otherwise start on its first request). Returns a job.
+
+        Args:
+            name: A model name such as local/coder, or a deployment id.
+        """
+        deployment = await _deployment_for(gateway, name)
+        return await gateway.request("POST", f"/hub/deployments/{deployment}/start")
+
+    @server.tool()
+    async def stop_model(name: str) -> dict:
+        """Stop a running model and free its memory. Every client using it loses it until it starts again: confirm
+        with the user first.
+
+        Args:
+            name: A model name such as local/coder, or a deployment id.
+        """
+        deployment = await _deployment_for(gateway, name)
+        return await gateway.request("POST", f"/hub/deployments/{deployment}/stop")
+
+    @server.tool()
+    async def job_status(job_id: str) -> dict:
+        """Show the progress and the last log lines of a job started by get_and_run or start_model.
+
+        Args:
+            job_id: The id in the job those tools returned.
+        """
+        return await gateway.request("GET", f"/hub/jobs/{job_id}")
+
+    return server
+
+
+class _Endpoint:
+    """MCP tools for agents (streamable HTTP): models, what fits this machine, what runs. See docs/CLIENTS.md."""
+
+    def __init__(self) -> None:
+        self.manager: Any = None
+
+    async def __call__(self, scope: Dict[str, Any], receive: Callable, send: Callable) -> None:
+        if self.manager is None:
+            body = b'{"error":{"message":"The MCP endpoint is starting or stopping.","type":"localdeploy_error"}}'
+            await send({"type": "http.response.start", "status": 503, "headers": [(b"content-type", b"application/json")]})
+            await send({"type": "http.response.body", "body": body})
+            return
+        await self.manager.handle_request(scope, receive, send)
+
+
+def mount(app: Any) -> bool:
+    """Serve the tools at ``/mcp`` on the gateway. Returns False when the MCP package is missing.
+
+    The gateway's own API_TOKEN check covers the route like every other. The tools read through the app in-process,
+    so they see exactly what the HTTP API returns. Requests must name this machine (a loopback host) or the address
+    the gateway is bound to, and a browser page may call it only from the gateway's own origin. The MCP package is
+    loaded when the gateway starts, not when it is imported, so importing the gateway stays as quick as before."""
+    import importlib.util
+
+    if importlib.util.find_spec("mcp") is None:
+        return False
+    hosts = ["127.0.0.1", "localhost", "[::1]"]
+    bound = os.getenv("API_HOST", "127.0.0.1").strip()
+    if bound and bound not in ("0.0.0.0", "::") and bound not in hosts:
+        hosts.append(f"[{bound}]" if ":" in bound else bound)
+    endpoint = _Endpoint()
+    built: Dict[str, Any] = {}
+    previous = app.router.lifespan_context
+
+    @asynccontextmanager
+    async def lifespan(asgi_app: Any):
+        import httpx
+        from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+        from mcp.server.transport_security import TransportSecuritySettings
+
+        if "server" not in built:
+            built["server"] = build_server(Gateway("http://localdeploy.internal", transport=httpx.ASGITransport(app=app),
+                                                   label="this gateway"))
+        security = TransportSecuritySettings(enable_dns_rebinding_protection=True,
+                                             allowed_hosts=[f"{host}:*" for host in hosts] + hosts,
+                                             allowed_origins=[f"http://{host}:*" for host in hosts])
+        # A session manager runs once, so each start of the app (and each test client) gets a new one.
+        manager = StreamableHTTPSessionManager(app=built["server"]._mcp_server, stateless=True,  # noqa: SLF001
+                                               json_response=True, security_settings=security)
+        async with manager.run():
+            endpoint.manager = manager
+            try:
+                async with previous(asgi_app) as state:
+                    yield state
+            finally:
+                endpoint.manager = None
+
+    app.router.lifespan_context = lifespan
+    app.add_route("/mcp", endpoint, methods=["GET", "POST", "DELETE"], include_in_schema=False)
+    return True
+
+
+def main() -> None:
+    try:
+        import mcp  # noqa: F401
+    except ImportError as exc:
+        raise SystemExit("Install MCP support with: pip install localdeploy") from exc
+    base = os.getenv("LOCALDEPLOY_URL", "http://127.0.0.1:8000").rstrip("/")
+    if not is_loopback_url(base):
+        raise SystemExit("LOCALDEPLOY_URL must point to a loopback address.")
+    build_server(Gateway(base)).run(transport="stdio")
 
 
 if __name__ == "__main__":

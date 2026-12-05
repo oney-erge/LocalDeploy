@@ -2262,6 +2262,16 @@ if enable_web_ui():
         return FileResponse(web_dir() / "favicon.png", media_type="image/png")
 
 
+# MCP tools at /mcp (streamable HTTP), so agents connect with one URL; ENABLE_MCP=false leaves them out.
+if env_bool("ENABLE_MCP", True):
+    try:
+        from localdeploy.mcp_server import mount as _mount_mcp
+    except ImportError:  # a minimal install without the mcp package keeps working without /mcp
+        _mount_mcp = None
+    if _mount_mcp is not None:
+        _mount_mcp(app)
+
+
 def serve() -> None:
     """Run the API with uvicorn (used by `python api_server.py` and the shim)."""
     import uvicorn

@@ -14,6 +14,8 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 
 TOOLS = {"status", "list_models", "running_models", "hardware", "library", "search_models", "recommend_models", "check_fit"}
+ACTIONS = {"get_and_run", "start_model", "stop_model", "job_status"}
+MCP_HEADERS = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
 
 
 @contextmanager
@@ -22,9 +24,17 @@ def _gateway(routes):
     seen = []
 
     class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            self._answer(json.loads(self.rfile.read(length) or b"null"))
+
         def do_GET(self):
+            self._answer(None)
+
+        def _answer(self, sent):
             url = urlparse(self.path)
-            seen.append({"path": url.path, "query": parse_qs(url.query), "token": self.headers.get("X-API-Token")})
+            seen.append({"method": self.command, "path": url.path, "query": parse_qs(url.query), "body": sent,
+                         "token": self.headers.get("X-API-Token")})
             body = routes.get(url.path)
             data = json.dumps(body if body is not None else {"detail": "Not Found"}).encode()
             self.send_response(200 if body is not None else 404)
@@ -47,9 +57,9 @@ def _gateway(routes):
 
 
 @contextmanager
-def _mcp(url, token=""):
+def _mcp(url, token="", allow_changes=False):
     """The MCP server over stdio, initialized; yields a call(method, params) function."""
-    env = dict(os.environ, LOCALDEPLOY_URL=url, API_TOKEN=token)
+    env = dict(os.environ, LOCALDEPLOY_URL=url, API_TOKEN=token, LOCALDEPLOY_MCP_ALLOW_CHANGES="1" if allow_changes else "0")
     process = subprocess.Popen([sys.executable, "-m", "localdeploy.mcp_server"], stdin=subprocess.PIPE,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", env=env)
     ids = iter(range(1, 1000))
@@ -116,3 +126,69 @@ def test_mcp_server_refuses_a_gateway_that_is_not_local():
     result = subprocess.run([sys.executable, "-m", "localdeploy.mcp_server"], env=env, capture_output=True, text=True,
                             timeout=30, stdin=subprocess.DEVNULL)
     assert result.returncode != 0 and "loopback" in result.stderr
+
+
+def test_mcp_action_tools_need_an_explicit_opt_in():
+    pytest.importorskip("mcp")
+    models = {"data": [{"id": "local/chat", "localdeploy": {"deployment": "dep-1"}}]}
+    routes = {"/v1/models": models, "/hub/deployments/dep-1/stop": {"success": True, "stopped": "dep-1"}}
+    with _gateway(routes) as (url, seen):
+        with _mcp(url) as call:
+            assert {tool["name"] for tool in call("tools/list", {})["tools"]} == TOOLS
+        with _mcp(url, allow_changes=True) as call:
+            assert {tool["name"] for tool in call("tools/list", {})["tools"]} == TOOLS | ACTIONS
+            result = call("tools/call", {"name": "stop_model", "arguments": {"name": "local/chat"}})
+    assert not result.get("isError") and "dep-1" in _text(result)
+    assert [(s["method"], s["path"]) for s in seen] == [("GET", "/v1/models"), ("POST", "/hub/deployments/dep-1/stop")]
+
+
+def test_mcp_short_forms_keep_what_an_agent_needs():
+    from localdeploy.mcp_server import _compact_library, _compact_models
+
+    models = _compact_models({"data": [{"id": "local/coder", "object": "model", "created": 0, "localdeploy": {
+        "deployment": "d", "engine": "ollama", "kind": "chat", "model": "qwen3:8b", "loaded": False, "context": 16384}}]})
+    assert models == {"models": [{"name": "local/coder", "kind": "chat", "engine": "ollama", "model": "qwen3:8b",
+                                  "loaded": False, "context": 16384}]}
+    library = _compact_library({"items": [{"name": "qwen3:8b", "store": "ollama", "format": "ollama", "size_bytes": 5_200_000_000,
+                                           "path": "C:/blobs/sha256-x", "digest": "sha256:x", "info": {"quant": "Q4_K_M", "params_b": 8.2},
+                                           "runs_on": ["ollama"], "used_by": ["deployment d"]},
+                                          {"name": "Could not read vLLM", "error": True}],
+                                "summary": {"total_bytes": 5_200_000_000}})
+    assert library == {"items": [{"name": "qwen3:8b", "store": "ollama", "format": "ollama", "size_gb": 5.2, "quant": "Q4_K_M",
+                                  "params_b": 8.2, "runs_on": ["ollama"], "used_by": ["deployment d"]}],
+                       "summary": {"total_bytes": 5_200_000_000}}
+
+
+def _rpc(client, method, params, headers=None):
+    return client.post("/mcp", headers={**MCP_HEADERS, **(headers or {})},
+                       json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+
+
+def test_gateway_serves_the_tools_at_mcp_for_this_machine_only():
+    pytest.importorskip("mcp")
+    from fastapi.testclient import TestClient
+
+    import api_server
+
+    with TestClient(api_server.app, base_url="http://127.0.0.1:8000") as client:
+        init = _rpc(client, "initialize", {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}})
+        assert init.status_code == 200 and init.json()["result"]["serverInfo"]["name"] == "LocalDeploy"
+        assert {tool["name"] for tool in _rpc(client, "tools/list", {}).json()["result"]["tools"]} == TOOLS
+        result = _rpc(client, "tools/call", {"name": "list_models", "arguments": {}}).json()["result"]
+        assert not result.get("isError") and '"models"' in _text(result)
+        assert _rpc(client, "tools/list", {}, {"Host": "attacker.example"}).status_code == 421  # DNS rebinding
+        assert _rpc(client, "tools/list", {}, {"Origin": "http://attacker.example"}).status_code == 403
+        assert client.get("/hub/clients").json()["mcp"] is True
+
+
+def test_gateway_mcp_endpoint_follows_the_api_token(monkeypatch):
+    pytest.importorskip("mcp")
+    from fastapi.testclient import TestClient
+
+    import api_server
+
+    monkeypatch.setenv("API_TOKEN", "secret")
+    with TestClient(api_server.app, base_url="http://127.0.0.1:8000") as client:
+        assert _rpc(client, "tools/list", {}).status_code == 401
+        allowed = _rpc(client, "tools/call", {"name": "hardware", "arguments": {}}, {"X-API-Token": "secret"})
+        assert allowed.status_code == 200 and not allowed.json()["result"].get("isError")
