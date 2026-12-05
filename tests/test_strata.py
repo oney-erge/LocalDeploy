@@ -191,7 +191,9 @@ def kilo_file(tmp_path, monkeypatch, config_file):
     monkeypatch.setattr(clients, "kilo_binary", lambda: None)
     cfg = tmp_path / "kilo.jsonc"
     monkeypatch.setenv("KILO_CONFIG_PATH", str(cfg))
-    cfg.write_text(json.dumps({"enabled_providers": ["other"], "model": "other/x", "compaction": {"threshold_percent": 65},
+    # keep/buffer are what earlier LocalDeploy versions wrote; Kilo never read them.
+    cfg.write_text(json.dumps({"enabled_providers": ["other"], "model": "other/x",
+                               "compaction": {"threshold_percent": 65, "keep": {"tokens": 24000}, "buffer": 16384},
                                "provider": {"other": {"name": "Other", "models": {"x": {}}}}}))
     return cfg, config_file("http://127.0.0.1:8080")
 
@@ -210,7 +212,10 @@ def test_kilo_registers_strata_through_its_name_without_touching_other_providers
     assert entry["limit"]["input"] == 131072 - entry["limit"]["output"]
     # Strata runs alone, so it is also the helper model: background tasks never stop it.
     assert data["model"] == data["small_model"] == f"localdeploy/{result['name']}"
-    assert data["compaction"]["threshold_percent"] == 65 and data["compaction"]["buffer"] == 16384
+    # The user's threshold stays; the keys Kilo reads are set, and the stale ones are gone.
+    assert data["compaction"] == {"threshold_percent": 65, "prune": True, "tail_turns": 1, "auto": True,
+                                  "reserved": 4096, "preserve_recent_tokens": 6000}
+    assert data["tool_output"] == {"max_lines": 500, "max_bytes": 20480}
     again = clients.register_deployment(name, "kilo", set_default=True)
     assert again["changed"] is False, "an unchanged config is not rewritten"
 

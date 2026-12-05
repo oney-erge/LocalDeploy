@@ -34,6 +34,10 @@ All notable changes to this project should be documented here.
 - **Docs:** the generated curated list is `docs/RECOMMENDED_MODELS.md`; `docs/MODELS.md` keeps the benchmark runs.
   The doc generator and checker see routes in included routers again (FastAPI 0.165 no longer copies them).
 
+### Fixed
+
+- **Kilo Code long runs:** LocalDeploy wrote `compaction.keep` and `compaction.buffer`, which Kilo never reads. Kilo then reserved 20K tokens on top of the output and kept up to 15K tokens of recent tool output after each compaction, so long runs hit "Compaction exhausted" (Kilo stops at the fourth compaction in one prompt). It now writes `reserved: 4096` and `preserve_recent_tokens: 6000`, defaults `tool_output` to 500 lines / 20 KB, and removes the stale keys.
+
 ### Discover, Get & run, and release quality
 
 - **Discover** searches Hugging Face, the Ollama library, LM Studio's picks, Strata, llmfit and a curated list at once (`GET /hub/discover`), with exact memory estimates read from the model file's header before a download.

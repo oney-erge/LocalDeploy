@@ -20,9 +20,20 @@ from typing import Any, Dict, List, Optional
 from . import clientfiles, config, paths
 
 PROVIDER = "localdeploy"
-# Kilo compacts long sessions; these keep one session going for hours inside a large window. The user's own
-# compaction keys (threshold_percent, prune, ...) are kept.
-LONG_RUNNING_COMPACTION = {"auto": True, "keep": {"tokens": 24000}, "buffer": 16384}
+# Kilo compacts long sessions, but it ends a run with "Compaction exhausted" at the fourth compaction within one
+# prompt. So each compaction has to free most of the window (Kilo 7.8 reads only the keys below):
+# - reserved: tokens kept free below limit.input. model_entries() already leaves the output out of limit.input, so a
+#   small margin is enough. Kilo's default, min(20000, output), reserved the output twice and compacted 20K early.
+# - preserve_recent_tokens: recent turns kept verbatim. Kilo's default (15K, estimated from characters) kept large
+#   tool outputs, so a compacted context could still be 70% full.
+LONG_RUNNING_COMPACTION = {"auto": True, "reserved": 4096, "preserve_recent_tokens": 6000}
+# Used only where the user has not set them. Kilo compacts at the lower of threshold_percent of the context and
+# limit.input - reserved.
+COMPACTION_DEFAULTS = {"threshold_percent": 75, "prune": True, "tail_turns": 1}
+# Longer tool output goes to a file with a preview instead of into the context (Kilo's defaults: 2000 lines, 51200 bytes).
+TOOL_OUTPUT_DEFAULTS = {"max_lines": 500, "max_bytes": 20480}
+# Keys earlier LocalDeploy versions wrote; Kilo never read them.
+STALE_COMPACTION_KEYS = ("keep", "buffer")
 
 
 def kilo_config_path() -> Path:
@@ -208,7 +219,9 @@ def _merge_opencode_style(path: Path, set_default: Optional[str], standard_only:
         data["model"] = f"{PROVIDER}/{set_default}"
         data["small_model"] = f"{PROVIDER}/{small_default or set_default}"
     if long_running:
-        data["compaction"] = {**(data.get("compaction") or {}), **LONG_RUNNING_COMPACTION}
+        compaction = {k: v for k, v in (data.get("compaction") or {}).items() if k not in STALE_COMPACTION_KEYS}
+        data["compaction"] = {**COMPACTION_DEFAULTS, **compaction, **LONG_RUNNING_COMPACTION}
+        data["tool_output"] = {**TOOL_OUTPUT_DEFAULTS, **(data.get("tool_output") or {})}
     saved = clientfiles.save(path, before, data)
     return {"ok": True, **saved, "models": sorted(providers[PROVIDER]["models"]), "default": data.get("model"),
             "small_model": data.get("small_model")}
