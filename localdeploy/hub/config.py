@@ -36,6 +36,7 @@ DEFAULTS: Dict[str, Any] = {
     "deployments": {},
     "names": {},
     "groups": {},
+    "routers": {},
 }
 _WRITE_LOCK = threading.Lock()
 KEEP_CONFIG_BACKUPS = 30

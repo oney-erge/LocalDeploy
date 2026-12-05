@@ -86,6 +86,11 @@ Everything the web UI's pages use.
 | `POST` | `/hub/quickcheck/{dep_id}` |  |
 | `POST` | `/hub/reap` |  |
 | `GET` | `/hub/recommend` |  |
+| `GET` | `/hub/routers` |  |
+| `POST` | `/hub/routers` |  |
+| `POST` | `/hub/routers/delete` |  |
+| `POST` | `/hub/routers/evaluate` |  |
+| `POST` | `/hub/routers/test` |  |
 | `GET` | `/hub/running` |  |
 | `GET` | `/hub/wizard` |  |
 | `POST` | `/hub/wizard/apply` |  |

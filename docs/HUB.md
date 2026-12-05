@@ -132,6 +132,36 @@ model gets half the physical cores (2 to 8), stays loaded, and may run next to a
 on a CPU it answered about 1.8 times faster than Q8_0 with the same accuracy. The quick check asks it one question
 and records the answer time.
 
+### Routers
+
+A router is one name, such as `local/auto`, that sends each request to the right local model. For every new user
+turn it asks a decision model one question ("which assistant should answer this message?") and forwards the request,
+unchanged, to the name mapped to the answer; when the decision model is less sure than the threshold, the request goes
+to the fallback. Messages with images go to the image target without asking. Clients call the router like any chat
+model, on every API (`/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/api/chat`, `/api/generate`), with
+streaming and tools passing through.
+
+- **Cheap by design:** a conversation stays on the model it was first sent to (sticky, keyed by its system prompt and
+  first message), so a coding session keeps its prompt cache; tool results never ask the decision model; the same text
+  is decided once.
+- **Visible:** responses carry `X-LocalDeploy-Routed-To`, `X-LocalDeploy-Route-Option`,
+  `X-LocalDeploy-Route-Confidence` and `X-LocalDeploy-Route-Reason` (decided, not sure, conversation, image, or why it
+  fell back). The Routing page counts requests per target since the gateway started; the log keeps numbers, never text.
+- **Safe:** targets must be local chat names; a target that is gone falls back; a missing fallback answers 503.
+- **Built in the UI:** the Routing page suggests `local/auto` from your names, tests a definition on sample messages
+  before saving, and evaluates the decision model on a labeled JSON file (accuracy, calibration, and how many messages
+  each threshold settles alone), as `benchmarks/decision-routing` does. On this repository's 98-message set, d3-lite
+  (Q8_0, 8 CPU threads) answered 92% right with a calibration error of 0.044, and at 90% confidence settled two thirds of
+  the messages alone at 97% accuracy.
+
+```json
+"hub": {"routers": {"local/auto": {
+  "decision": "local/router", "question": "Which assistant should answer this message?",
+  "routes": {"chat": {"description": "small talk and short questions", "target": "local/fast"},
+             "code": {"description": "programming, files, errors, terminals", "target": "local/coder"}},
+  "threshold": 0.8, "fallback": "local/coder", "images": "local/vision", "sticky": true}}}
+```
+
 ## Measuring on this machine
 
 | Check | What it does |

@@ -18,6 +18,19 @@ All notable changes to this project should be documented here.
 - **Decide** page: ask a typed question (a choice, yes or no, or a score) and see each option's probability and the
   answer time, with presets for routing, reasoning and prompt-injection checks. MCP clients get a `decide` tool.
 
+### Routers (local/auto)
+
+- **One name for all your models:** a router sends each request to the right local model, chosen by a decision model
+  from the newest user turn; when it is not sure enough, the fallback answers. Images go to the image model without
+  asking. Works on every chat API, with streaming and tools, and appears in `/v1/models`, `/api/tags` and the
+  configurations LocalDeploy writes for OpenCode, Kilo and Continue.
+- A conversation stays on its model (it keeps its prompt cache), tool results never trigger a decision, and the same
+  text is decided once. Responses say where they went (`X-LocalDeploy-Routed-To` and the option, confidence and
+  reason).
+- **Routing page:** create `local/auto` from a suggestion built from your names, test it on sample messages before
+  saving, see requests per target, and evaluate the decision model on a labeled file (accuracy, calibration, and how
+  many messages each confidence threshold settles alone).
+
 ## 0.8.1
 
 ### MCP for agents

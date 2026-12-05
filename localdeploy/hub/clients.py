@@ -179,6 +179,37 @@ def model_entries(standard_only: bool = False) -> Dict[str, Dict[str, Any]]:
             "modalities": {"input": ["text", "image"] if caps["vision"] else ["text"], "output": ["text"]},
         }
         out[name] = entry
+    if not standard_only:
+        out.update(_router_entries(out))
+    return out
+
+
+def model_entries_names() -> Dict[str, Dict[str, Any]]:
+    """The chat names' entries alone (no routers), which a router's entry is built from."""
+    entries = model_entries()
+    from .routing import routers
+
+    return {k: v for k, v in entries.items() if k not in routers()}
+
+
+def _router_entries(names: Dict[str, Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+    """Routers (local/auto) as models: any target may answer, so the window is the smallest target's, tools and
+    reasoning follow the targets, and images are accepted when the router has an image target."""
+    from .routing import routers
+
+    out = {}
+    for name, spec in sorted(routers().items()):
+        targets = [r["target"] for r in spec["routes"].values()] + [spec["fallback"]]
+        known = [names[t] for t in targets if t in names]
+        if not known:
+            continue
+        context = min(e["limit"]["context"] for e in known)
+        output = min(e["limit"]["output"] for e in known)
+        vision = bool(spec.get("images")) and spec["images"] in names
+        out[name] = {"name": f"{name} → router ({len(set(targets))} models, {context // 1024}K)", "tool_call": True,
+                     "reasoning": any(e["reasoning"] for e in known), "attachment": vision, "temperature": True,
+                     "limit": {"context": context, "input": max(context - output, context // 2), "output": output},
+                     "modalities": {"input": ["text", "image"] if vision else ["text"], "output": ["text"]}}
     return out
 
 
@@ -384,6 +415,9 @@ def write_claude_launcher(model: str = "local/coder", small_model: str = "local/
 
     target = config.resolve(model)
     context = 131072
+    router = _router_entries(model_entries_names()).get(model) if not target else None
+    if router:  # local/auto: the smallest window among the models it may send to
+        context = int(router["limit"]["context"])
     if target:
         try:
             dep = config.get_deployment(target)

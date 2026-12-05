@@ -243,7 +243,7 @@ def test_kv_cost_follows_cache_type():
 class FakeEngine(engine_base.Engine):
     name = "fake"
     title = "Fake"
-    kinds = ("chat", "embed", "rerank")
+    kinds = ("chat", "embed", "rerank", "decision")
     managed_process = True
     supports_anthropic = True
 

@@ -1552,17 +1552,55 @@ def chat(request: ChatRequest) -> Dict[str, Any]:
     return run_local_request("chat", model_dump_compat(request))
 
 
+def _hub_route(model: Any, api: str, body: Dict[str, Any]) -> Optional[Tuple[str, str, Dict[str, str]]]:
+    """(deployment id, name the request goes to, response headers) for a hub name or a router (local/auto), or None for
+    profiles and unknown names. A router reads the request to choose; routing.RoutingError means it cannot."""
+    if not enable_web_ui() or not isinstance(model, str):
+        return None
+    try:
+        from localdeploy.hub import routing
+
+        router = routing.is_router(model)
+    except Exception:  # noqa: BLE001 - a broken hub config must not break profile routing
+        return None
+    if router:
+        routed = routing.route(model, api, body)
+        return routed["dep_id"], routed["target"], routed["headers"]
+    dep_id = _hub_target(model)
+    return (dep_id, model, {}) if dep_id else None
+
+
+def _with_headers(response: Any, headers: Dict[str, str]) -> Any:
+    for key, value in headers.items():
+        response.headers[key] = value
+    return response
+
+
+def _routing_error(exc: Exception, anthropic: bool = False) -> JSONResponse:
+    if anthropic:
+        return JSONResponse(status_code=503, content={"type": "error", "error": {"type": "api_error", "message": str(exc)}})
+    return JSONResponse(status_code=503, content={"error": {"message": str(exc), "type": "localdeploy_error", "param": None,
+                                                            "code": "router_unavailable"}})
+
+
 @app.post("/v1/chat/completions", response_model=None)
 def openai_chat_completions(request: OpenAIChatCompletionRequest) -> Any:
     # Names and Strata profiles are forwarded unchanged (streaming, tools and reasoning pass through) to the
-    # engine that serves them, which is started on the first request.
-    hub_target = _hub_target(request.profile or request.model) or _profile_passthrough(request.profile or request.model)
+    # engine that serves them, which is started on the first request. A router picks the name first.
+    from localdeploy.hub.routing import RoutingError
+
+    requested = request.profile or request.model
+    body = request.model_dump(exclude_none=True)
+    try:
+        routed = _hub_route(requested, "chat", body)
+    except RoutingError as exc:
+        return _routing_error(exc)
+    hub_target = routed[0] if routed else _profile_passthrough(requested)
     if hub_target:
         from localdeploy.hub.proxy import forward
 
-        body = request.model_dump(exclude_none=True)
-        body["model"] = request.profile or request.model
-        return forward(hub_target, "chat", body)
+        body["model"] = routed[1] if routed else requested
+        return _with_headers(forward(hub_target, "chat", body), routed[2] if routed else {})
     if request.stream:
         return openai_stream_response(request)
     payload, has_images = openai_request_to_local_payload(request)
@@ -1576,11 +1614,18 @@ def openai_chat_completions(request: OpenAIChatCompletionRequest) -> Any:
 def anthropic_messages(request: Dict[str, Any]) -> Any:
     from localdeploy.anthropic_api import messages_response
 
-    hub_target = _hub_target(request.get("model")) or _profile_passthrough(request.get("model"))
+    from localdeploy.hub.routing import RoutingError
+
+    try:
+        routed = _hub_route(request.get("model"), "messages", request)
+    except RoutingError as exc:
+        return _routing_error(exc, anthropic=True)
+    hub_target = routed[0] if routed else _profile_passthrough(request.get("model"))
     if hub_target:
         from localdeploy.hub.proxy import forward
 
-        return forward(hub_target, "messages", request)
+        body = {**request, "model": routed[1]} if routed else request
+        return _with_headers(forward(hub_target, "messages", body), routed[2] if routed else {})
     return messages_response(request)
 
 
@@ -2097,12 +2142,13 @@ def _responses_stream_response(
     return StreamingResponse(emit(), media_type="text/event-stream")
 
 
-def _responses_hub(request: OpenAIResponseRequest, chat_request: OpenAIChatCompletionRequest, dep_id: str) -> Any:
+def _responses_hub(request: OpenAIResponseRequest, chat_request: OpenAIChatCompletionRequest, dep_id: str,
+                   name: Optional[str] = None) -> Any:
     """Translate Responses requests through the hub's guarded chat proxy."""
     from localdeploy.hub.proxy import forward
 
     body = chat_request.model_dump(exclude_none=True)
-    body["model"] = request.profile or request.model  # as /v1/chat/completions names it (errors, request log)
+    body["model"] = name or request.profile or request.model  # as /v1/chat/completions names it (errors, request log)
     body["stream"] = request.stream
     if request.stream:
         # Engines report token usage on a stream only when asked, and Responses clients track context with it.
@@ -2216,10 +2262,18 @@ def _responses_hub(request: OpenAIResponseRequest, chat_request: OpenAIChatCompl
 
 @app.post("/v1/responses", response_model=None)
 def openai_responses(request: OpenAIResponseRequest) -> Any:
+    from localdeploy.hub.routing import RoutingError
+
     chat_request = _responses_chat_request(request)
-    hub_target = _hub_target(request.profile or request.model) or _profile_passthrough(request.profile or request.model)
+    requested = request.profile or request.model
+    try:
+        routed = _hub_route(requested, "responses", request.model_dump(exclude_none=True))
+    except RoutingError as exc:
+        return _routing_error(exc)
+    hub_target = routed[0] if routed else _profile_passthrough(requested)
     if hub_target:
-        return _responses_hub(request, chat_request, hub_target)
+        return _with_headers(_responses_hub(request, chat_request, hub_target, routed[1] if routed else None),
+                             routed[2] if routed else {})
     if request.stream:
         return _responses_stream_response(request, chat_request)
     payload, has_images = openai_request_to_local_payload(chat_request)
