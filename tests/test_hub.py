@@ -233,6 +233,23 @@ def test_placement_prefers_gpu_then_moe_experts_to_ram_then_layers():
     assert estimator.place(dense, 32768, "q8_0", 500)["placement"] == "cpu"
 
 
+def test_small_models_fit_small_machines_without_a_gpu_runtime():
+    # SmolLM2-135M Q4_0 as its GGUF header reads. Measured with llama.cpp's CPU build: 281 MB at 4K context, 551 at 16K.
+    smol = {"tensor_bytes": 90107136, "kv_elems_per_token": 11520, "vocab_size": 49152, "embedding_length": 576, "layers": 30}
+    mac = {"unified_memory": True, "vram_total_mb": None}
+    for machine, measured in (({}, 551), (mac, 551)):
+        assert not estimator.discrete_gpu(machine)
+        placed = estimator.fold_unified(estimator.place(smol, 16384, "f16", None if machine else 0, gpu_runtime=False), machine)
+        assert measured <= placed["ram_mb"] <= measured + 300, "no CUDA context, a small process: close to what it uses"
+        assert placed["vram_mb"] == 0
+    # The case that failed CI on a 7 GB macOS runner: 1.21 GB could be freed, and the estimate asked for more.
+    assert estimator.fold_unified(estimator.place(smol, 16384, "q8_0", None, gpu_runtime=False), mac)["ram_mb"] < 1000
+    # A discrete GPU keeps the runtime's cost: measured 974 MB of GPU memory and 562 MB of RAM at 16K.
+    cuda = estimator.place(smol, 16384, "f16", 30000)
+    assert estimator.discrete_gpu({"vram_total_mb": 32000}) and cuda["vram_mb"] >= 974 and cuda["ram_mb"] == 512
+    assert estimator.place(INFO, 32768, "q8_0", 500)["ram_mb"] > estimator.place(INFO, 32768, "q8_0", 500, gpu_runtime=False)["ram_mb"]
+
+
 def test_kv_cost_follows_cache_type():
     assert estimator.kv_bytes_per_token(INFO, "f16") == pytest.approx(20480)
     assert estimator.kv_bytes_per_token(INFO, "q8_0") == pytest.approx(10240 * 34 / 32)

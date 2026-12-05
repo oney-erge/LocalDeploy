@@ -231,7 +231,8 @@ def _evaluate(card: Dict[str, Any], variant: Dict[str, Any], use_case: str, hw: 
             if not variant.get("size_bytes"):
                 return None
             info = _approx_info(int(variant["size_bytes"]), float(card.get("params_b") or 7), card.get("active_params_b"), ctx)
-        placed = estimator.place(info, ctx, "q8_0", vram_budget if hw["vram_mb"] else 0)
+        placed = estimator.place(info, ctx, "q8_0", vram_budget if hw["vram_mb"] else 0,
+                                 gpu_runtime=bool(hw["vram_mb"]) and not hw.get("unified_memory"))
         uses_ram = placed["ram_mb"] + ((placed.get("vram_mb") or 0) if hw.get("unified_memory") else 0)
         if uses_ram > ram_budget:
             return None

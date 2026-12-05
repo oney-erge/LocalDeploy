@@ -49,6 +49,13 @@ All notable changes to this project should be documented here.
 - A sleeping vLLM model keeps its weights in RAM (level 1) only when RAM can hold them, and otherwise sleeps at level
   2. An opt-in warm page cache reads recently used stopped models into the OS file cache while the gateway is idle.
 
+### Fixes
+
+- **Small models fit small machines:** the memory estimate counted a CUDA context and up to 1 GB of process memory on
+  machines without a discrete GPU, so a 135M model "needed" about 2 GB on a CPU-only machine and could be refused on
+  an 8 GB Mac. It now counts the GPU runtime only where there is one, from measurements of llama.cpp's CPU and CUDA
+  builds; estimates for NVIDIA and AMD GPUs are unchanged.
+
 ## 0.8.1
 
 ### MCP for agents

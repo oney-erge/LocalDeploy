@@ -53,7 +53,10 @@ The scheduler (`localdeploy/hub/scheduler.py`) admits each start against the VRA
 - separates mixture-of-experts weights from dense weights;
 - computes the KV cache per token from the attention layout (hybrid models have few attention layers);
 - adds the vision projector;
-- places the weights the way llama.cpp's `--fit` does: all on the GPU, otherwise experts in RAM first, otherwise whole layers in RAM.
+- places the weights the way llama.cpp's `--fit` does: all on the GPU, otherwise experts in RAM first, otherwise whole layers in RAM;
+- adds the compute buffers, and the GPU runtime only where there is one: with a discrete GPU, CUDA holds about 520 MB
+  of GPU memory and some RAM in every llama-server process, while on a CPU-only machine or a Mac a process needs little
+  besides its weights, KV cache and compute buffers (SmolLM2-135M: 281 MB of RAM measured at 4K context).
 
 ## Defaults that are on, and why
 

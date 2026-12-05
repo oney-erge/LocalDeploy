@@ -22,24 +22,43 @@ def kv_bytes_per_token(info: Dict[str, Any], kv_type: str = "f16") -> float:
     return float(info.get("kv_elems_per_token") or 0) * KV_BYTES.get(str(kv_type).lower(), 2.0)
 
 
-def overhead_mb(info: Dict[str, Any], ubatch: int = 512) -> int:
-    """CUDA context plus the compute buffer (dominated by the logits of one micro-batch)."""
-    return int(450 + (info.get("vocab_size") or 150000) * ubatch * 4 / MB + (info.get("embedding_length") or 4096) * ubatch * 24 / MB)
+# Memory llama-server needs besides weights, KV cache and compute buffers. Measured with llama.cpp b12931 (2026-12):
+# with a discrete GPU, the CUDA runtime holds about 520 MB of GPU memory and 300-450 MB of RAM in the process, whatever
+# the model; the CPU build of the same release needs almost nothing beyond the three (SmolLM2-135M: 281 MB at 4K
+# context, 551 MB at 16K, against 278 and 548 estimated). Apple's Metal backend has no such runtime either.
+GPU_RUNTIME_MB = 450
+HOST_MB = {"gpu": 512, "cpu": 1024}  # with a GPU runtime loaded: on top of the model, by where the weights are
+HOST_MB_NO_GPU_RUNTIME = 256  # CPU-only and unified-memory machines: the process, threads and a margin
 
 
-def place(info: Dict[str, Any], context: int, kv_type: str, vram_budget_mb: Optional[int]) -> Dict[str, Any]:
-    """Where the weights go for a given VRAM budget, and what that costs in VRAM and RAM."""
+def discrete_gpu(machine: Dict[str, Any]) -> bool:
+    """A GPU with its own memory, and so a GPU runtime (CUDA, ROCm) in every llama-server process."""
+    return bool(machine.get("vram_total_mb")) and not machine.get("unified_memory")
+
+
+def overhead_mb(info: Dict[str, Any], ubatch: int = 512, gpu_runtime: bool = True) -> int:
+    """The compute buffer (dominated by the logits of one micro-batch), plus the GPU runtime's context."""
+    compute = (info.get("vocab_size") or 150000) * ubatch * 4 / MB + (info.get("embedding_length") or 4096) * ubatch * 24 / MB
+    return int((GPU_RUNTIME_MB if gpu_runtime else 0) + compute)
+
+
+def place(info: Dict[str, Any], context: int, kv_type: str, vram_budget_mb: Optional[int],
+          gpu_runtime: bool = True) -> Dict[str, Any]:
+    """Where the weights go for a given VRAM budget, and what that costs in VRAM and RAM. ``gpu_runtime`` False is a
+    machine without a discrete GPU (CPU only, or Apple's unified memory): no CUDA context, and a small process."""
     weights = int(info.get("tensor_bytes") or 0)
     experts = int(info.get("expert_bytes") or 0)
     dense = weights - experts
     kv = int(kv_bytes_per_token(info, kv_type) * max(1, context))
-    extra = overhead_mb(info) * MB
+    extra = overhead_mb(info, gpu_runtime=gpu_runtime) * MB
+    host_gpu = HOST_MB["gpu"] if gpu_runtime else HOST_MB_NO_GPU_RUNTIME
+    host_cpu = (HOST_MB["cpu"] if gpu_runtime else HOST_MB_NO_GPU_RUNTIME) * MB
     full = weights + kv + extra
     result: Dict[str, Any] = {"weights_mb": weights // MB, "experts_mb": experts // MB, "kv_mb": kv // MB, "overhead_mb": extra // MB,
                               "full_gpu_vram_mb": full // MB}
     budget = None if vram_budget_mb is None else int(vram_budget_mb) * MB
     if budget is None or full <= budget:
-        return {**result, "placement": "gpu", "vram_mb": full // MB, "ram_mb": 512, "gpu_layer_share": 1.0}
+        return {**result, "placement": "gpu", "vram_mb": full // MB, "ram_mb": host_gpu, "gpu_layer_share": 1.0}
     layers = max(1, int(info.get("layers") or 1))
     if experts and dense + kv + extra <= budget:
         per_layer = experts / layers
@@ -47,15 +66,15 @@ def place(info: Dict[str, Any], context: int, kv_type: str, vram_budget_mb: Opti
         gpu_layers = max(0, min(layers, gpu_layers))
         on_gpu = int(per_layer * gpu_layers)
         return {**result, "placement": "moe-hybrid", "vram_mb": (dense + kv + extra + on_gpu) // MB,
-                "ram_mb": (experts - on_gpu) // MB + 1024, "cpu_moe_layers": layers - gpu_layers,
+                "ram_mb": (experts - on_gpu + host_cpu) // MB, "cpu_moe_layers": layers - gpu_layers,
                 "gpu_layer_share": round(gpu_layers / layers, 2)}
     per_layer = weights / layers
     room = budget - kv - extra
     gpu_layers = max(0, min(layers, int(room // per_layer))) if room > 0 else 0
     if gpu_layers == 0:
-        return {**result, "placement": "cpu", "vram_mb": extra // MB, "ram_mb": (weights + kv) // MB + 1024, "gpu_layer_share": 0.0}
+        return {**result, "placement": "cpu", "vram_mb": extra // MB, "ram_mb": (weights + kv + host_cpu) // MB, "gpu_layer_share": 0.0}
     on_gpu = int(per_layer * gpu_layers)
-    return {**result, "placement": "partial", "vram_mb": (on_gpu + kv + extra) // MB, "ram_mb": (weights - on_gpu) // MB + 1024,
+    return {**result, "placement": "partial", "vram_mb": (on_gpu + kv + extra) // MB, "ram_mb": (weights - on_gpu + host_cpu) // MB,
             "gpu_layers": gpu_layers, "gpu_layer_share": round(gpu_layers / layers, 2)}
 
 
@@ -163,7 +182,8 @@ def estimate(dep: Dict[str, Any], vram_budget_mb: Optional[int] = None, machine:
                                "headline": "Could not read the model file, so there is no estimate yet. It is measured after the first start."}
     else:
         cpu_only = settings.get("gpu_layers") == 0
-        placed = place(info, context, kv_type, 0 if cpu_only else None if vram_budget_mb is None else vram_budget_mb - projector_mb)
+        placed = place(info, context, kv_type, 0 if cpu_only else None if vram_budget_mb is None else vram_budget_mb - projector_mb,
+                       gpu_runtime=discrete_gpu(machine))
         if cpu_only:
             projector_mb = 0
             placed["vram_mb"] = 0
@@ -200,7 +220,7 @@ def estimate_remote(info: Dict[str, Any], context: Optional[int] = None, kv_type
     """Fit check for a file that is not downloaded yet (header read over HTTP)."""
     machine = budget()
     ctx = int(context or min(info.get("context_length") or 8192, 32768))
-    placed = fold_unified(place(info, ctx, kv_type, _vram_budget(machine)), machine)
+    placed = fold_unified(place(info, ctx, kv_type, _vram_budget(machine), gpu_runtime=discrete_gpu(machine)), machine)
     ram_room = (machine.get("ram_total_mb") or 0) - machine["ram_reserve_mb"]
     verdict = "fits" if placed["placement"] in ("gpu", "moe-hybrid") else "tight" if placed["placement"] == "partial" else "slow"
     if ram_room and placed["ram_mb"] > ram_room:
