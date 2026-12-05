@@ -368,6 +368,8 @@ def stop(dep_id: str, reason: str = "requested", job: Any = None, force: bool = 
             engine.stop(dep, run)
         finally:
             invalidate()
+        if run.get("last_used") or run.get("ready_at"):  # outlives the run record: what was used recently (prefetch.py)
+            state.record(dep_id, str(run.get("settings_hash") or ""), "last_used", float(run.get("last_used") or run.get("ready_at")))
         state.delete_run(dep_id)
         _forget_lease(dep_id)
         state.event("stopped", f"{dep_id} stopped: {reason}", dep_id)
@@ -592,6 +594,10 @@ def ensure_reaper(interval: float = 30.0) -> None:
                 residents()  # notices servers that died
                 reap_idle()
                 restart_crashed()
+                from . import prefetch
+
+                last = max((float(r.get("last_used") or 0) for r in state.all_runs()), default=0.0)
+                prefetch.tick(time.time() - last)
             except Exception:  # noqa: BLE001
                 pass
 

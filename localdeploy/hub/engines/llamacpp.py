@@ -434,19 +434,21 @@ class LlamaCppEngine(Engine):
         return out
 
     def tune_candidates(self, dep: Dict[str, Any], info: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """The speed-ups registry's available techniques (hub/speedups.py), plus two exact alternatives to defaults."""
         if dep.get("kind", "chat") != "chat":
             return []
+        from ..speedups import candidates
+
         settings = {**self.default_settings(dep, info), **(dep.get("settings") or {})}
-        out = [
-            {"name": "KV cache f16", "settings": {"kv": "f16"}, "metric": "decode_tps"},
-            {"name": "n-gram self-speculation", "settings": {"spec": "ngram-simple"}, "metric": "decode_tps"},
-            {"name": "direct I/O loading", "settings": {"load_mode": "dio"}, "metric": "load_seconds"},
-        ]
-        if info and info.get("mtp_layers"):
-            out.append({"name": "no MTP drafting", "settings": {"spec": None}, "metric": "decode_tps"})
+        out = candidates(dep, info, self)
+        if str(settings.get("kv") or "f16") == "q8_0":
+            # The 8-bit KV cache is a default for memory; a full-precision one is sometimes faster and loses nothing.
+            out.insert(0, {"id": "kv_q8", "name": "full-precision KV cache", "settings": {"kv": "f16"}, "metric": "decode_tps",
+                           "lossy": False, "lower_is_better": False})
         if str(settings.get("kv") or "f16") == "f16":
             # A quantized KV cache needs flash attention, so turning it off is only a candidate with an f16 cache.
-            out.insert(0, {"name": "flash attention off", "settings": {"flash_attn": "off"}, "metric": "decode_tps"})
+            out.insert(0, {"id": "flash_attn", "name": "flash attention off", "settings": {"flash_attn": "off"},
+                           "metric": "decode_tps", "lossy": False, "lower_is_better": False})
         return out
 
     # --- running ---------------------------------------------------------------------------------------
@@ -541,6 +543,11 @@ class LlamaCppEngine(Engine):
                 add("--spec-type", spec)
                 if settings.get("spec_draft_max"):
                     add("--spec-draft-n-max", settings["spec_draft_max"])
+                if settings.get("draft_model") and spec not in ("ngram-simple", "ngram-cache", "draft-mtp", "mtp"):
+                    # A separate draft model (a small one of the same family, or an EAGLE-3/DFlash head): on the GPU
+                    # with the main model unless that one runs on the CPU.
+                    add("-md", convert(settings["draft_model"]))
+                    add("-ngld", 0 if settings.get("gpu_layers") == 0 else 999)
         elif kind == "embed":
             cmd.append("--embeddings")
             if settings.get("pooling"):

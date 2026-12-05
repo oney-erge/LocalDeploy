@@ -454,6 +454,44 @@ def test_routing_builds_local_auto_from_the_suggestion_and_tests_it(ui):
     ui.shot("routing")
 
 
+def test_speedups_show_evidence_switch_techniques_and_start_tuning(ui):
+    dep = {"id": "llamacpp-coder", "engine": "llamacpp", "model": "hf:org/repo/coder-Q4_K_M.gguf", "kind": "chat", "source": "hub",
+           "settings": {}, "running": None}
+    ui.fake_json("**/hub/deployments", {"success": True, "deployments": [dep], "names": {"local/coder": "llamacpp-coder"}, "groups": {},
+                                        "budget": {"vram_total_mb": 32000, "vram_free_mb": 30000, "ram_total_mb": 64000, "ram_available_mb": 50000,
+                                                   "vram_reserve_mb": 1536, "ram_reserve_mb": 6144}}, method="GET")
+    techniques = [
+        {"id": "ngram", "title": "N-gram self-speculation", "what": "Drafts tokens from text already in the conversation.", "category": "speculation",
+         "exact": True, "experimental": False, "metric": "decode_tps", "evidence": [{"title": "Prompt lookup decoding", "url": "https://example.org/p"}],
+         "available": True, "why_not": None, "on": False, "source": "default",
+         "measured": {"gain": 0.38, "kept": True, "before": 100, "after": 138}},
+        {"id": "kv_q4", "title": "4-bit KV cache", "what": "A quarter of the context memory.", "category": "kv_cache", "exact": False,
+         "experimental": False, "metric": "decode_tps", "evidence": [{"title": "KIVI", "url": "https://example.org/k"}], "available": True,
+         "why_not": None, "on": False, "source": "default", "measured": {"gain": 0.2, "kept": False, "quality_before": 0.9, "quality_after": 0.6}},
+        {"id": "kv_fp8", "title": "FP8 KV cache", "what": "8-bit floats.", "category": "kv_cache", "exact": False, "experimental": True,
+         "metric": "decode_tps", "evidence": [{"title": "vLLM", "url": "https://example.org/v"}], "available": True, "why_not": None,
+         "on": False, "source": "default", "measured": None}]
+    ui.fake_json("**/hub/deployments/*/speedups", {"success": True, "techniques": techniques}, method="GET")
+    switched = []
+    ui.page.route("**/hub/deployments/*/speedups", lambda route: (switched.append(route.request.post_data_json), route.fulfill(
+        status=200, content_type="application/json", body=json.dumps({"success": True, "techniques": [dict(techniques[0], on=True, source="set")] + techniques[1:]})))
+        if route.request.method == "POST" else route.fallback())
+    ui.fake_job("**/hub/deployments/*/tune", "tune-job", {"kept": {"spec": "ngram-simple"}, "results": []})
+    page = ui.open("run")
+    page.get_by_role("button", name="Speed-ups").click()
+    panel = page.get_by_test_id("speedups")
+    panel.get_by_text("measured here: +38% (kept)").wait_for()
+    panel.get_by_text("quality 0.9 → 0.6").wait_for()
+    assert panel.get_by_text("FP8 KV cache").count() == 0, "experimental techniques are hidden until asked"
+    panel.get_by_role("switch", name="N-gram self-speculation").click()
+    page.get_by_text("set by you").wait_for()
+    assert switched == [{"id": "ngram", "on": True}]
+    page.get_by_role("switch", name="Include experimental techniques").click()
+    panel.get_by_text("FP8 KV cache").wait_for()
+    page.get_by_role("button", name="Tune on this machine").click()
+    ui.shot("speedups")
+
+
 def test_settings_engines_token_and_theme(ui):
     page = ui.open("settings")
     engines = page.get_by_test_id("engines")
