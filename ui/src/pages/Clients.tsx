@@ -132,7 +132,7 @@ function Snippets({ names }: { names: string[] }) {
 export default function ClientsPage() {
   const clients = useQuery({ queryKey: ["clients"], queryFn: () => api.get<ClientsResponse>("/hub/clients") });
   const [testName, setTestName] = useState("");
-  const test = useMutation({ mutationFn: (name: string) => api.post<{ success: boolean; error?: string; model: string; answer: string; reasoning_only?: boolean }>("/hub/clients/test", { default: name }).then(ok) });
+  const test = useMutation({ mutationFn: (name: string) => api.post<{ success: boolean; error?: string; model: string; answer: string; reasoning_only?: boolean; routed_to?: string | null }>("/hub/clients/test", { default: name }).then(ok) });
   const gateway = import.meta.env.DEV ? clients.data?.gateway || window.location.origin : window.location.origin;
   const names = clients.data?.names || [];
   // A name removed since it was picked falls back to the first one, so the test never targets a missing model.
@@ -162,7 +162,7 @@ export default function ClientsPage() {
         {names.length > 0 && <div className="mt-4 flex flex-wrap items-end gap-2">
           <Field label="Test a model"><Select value={testTarget} onChange={(e) => { setTestName(e.target.value); test.reset(); }}>{names.map((name) => <option key={name} value={name}>{name}</option>)}</Select></Field>
           <Button busy={test.isPending} onClick={() => test.mutate(testTarget)}>Test connection</Button>
-          {test.data && <span className="text-sm text-good">{test.data.model}: gateway connected · model found · {test.data.reasoning_only
+          {test.data && <span className="text-sm text-good">{test.data.model}: gateway connected · model found{test.data.routed_to ? ` · routed to ${test.data.routed_to}` : ""} · {test.data.reasoning_only
             ? "the model is replying (it spent the short test on reasoning)"
             : `streaming reply: ${test.data.answer}`}</span>}
           <ErrorNote error={test.error} />

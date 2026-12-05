@@ -122,6 +122,7 @@ export type Job = {
   error?: string | null;
   elapsed_seconds?: number;
   log?: string[];
+  metrics?: { bytes?: number; total_bytes?: number; speed_mb_s?: number; eta_seconds?: number } | null;
 };
 
 export const jobDone = (job: Job) => !["queued", "running"].includes(job.state);
@@ -136,8 +137,10 @@ export async function cancelJob(id: string) {
 }
 
 /** Streams complete SSE data events, preserving chunk boundaries and multi-line payloads. */
-export async function* postEventStream(path: string, body: unknown, signal: AbortSignal): AsyncGenerator<string> {
+export async function* postEventStream(path: string, body: unknown, signal: AbortSignal,
+  onResponse?: (response: Response) => void): AsyncGenerator<string> {
   const response = await gatewayFetch("POST", path, body, signal);
+  onResponse?.(response);
   const contentType = response.headers.get("content-type")?.split(";")[0].trim();
   if (contentType !== "text/event-stream" || !response.body) {
     let data: { error?: string } | undefined;
@@ -176,14 +179,18 @@ export type StreamDelta = {
 export async function* streamChat(
   body: Record<string, unknown>,
   signal: AbortSignal,
-): AsyncGenerator<StreamDelta & { firstTokenMs?: number; elapsedMs: number }> {
+): AsyncGenerator<StreamDelta & { firstTokenMs?: number; elapsedMs: number; routedTo?: string }> {
   const started = performance.now();
   const state: StreamDelta = { text: "", reasoning: "", toolCalls: [] };
+  let routedTo: string | undefined;  // the model a router (local/auto) sent this request to
   let firstTokenMs: number | undefined;
   let completed = false;
   let reachedLimit = false;
   const request = { ...body, stream: true, stream_options: { include_usage: true } };
-  for await (const data of postEventStream("/v1/chat/completions", request, signal)) {
+  const onResponse = (response: Response) => {
+    routedTo = response.headers.get("X-LocalDeploy-Routed-To") || undefined;
+  };
+  for await (const data of postEventStream("/v1/chat/completions", request, signal, onResponse)) {
     if (data.trim() === "[DONE]") {
       completed = true;
       break;
@@ -217,7 +224,7 @@ export async function* streamChat(
         };
       }
     }
-    yield { ...state, toolCalls: [...state.toolCalls], firstTokenMs, elapsedMs: performance.now() - started };
+    yield { ...state, toolCalls: [...state.toolCalls], firstTokenMs, elapsedMs: performance.now() - started, routedTo };
   }
   if (!completed) throw new ApiError("The model response ended early. Try sending the message again.", 200);
   if (!state.text.trim() && !state.toolCalls.length) {
@@ -335,6 +342,7 @@ export type CatalogCard = {
   engines?: string[];
   variants?: Variant[];
   url?: string | null;
+  projectors?: Array<{ path: string; size: number }>;  // vision projectors of a GGUF repo; Get & run takes the first for chat
   needs?: { vram_mb?: number; ram_mb?: number; verdict?: string; headline?: string } | null;
   measured_tps?: Record<string, number> | null;
 };

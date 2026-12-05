@@ -375,9 +375,20 @@ async def client_test(req: ClientRequest) -> Dict[str, Any]:
     import codecs
     import json
 
+    from ..hub import routing
+
     if not req.default:
         return {"success": False, "error": "Choose a model to test."}
+    greeting = {"model": req.default, "messages": [{"role": "user", "content": "Reply with a short greeting. /no_think"}]}
     dep_id = proxy.target(req.default)
+    routed_to = None
+    if not dep_id and routing.is_router(req.default):
+        # A router (local/auto) is tested the way clients use it: its decision model picks the model that answers.
+        try:
+            routed = await run_in_threadpool(routing.route, req.default, "chat", greeting)
+        except (routing.Blocked, routing.RoutingError) as exc:
+            return {"success": False, "error": str(exc)}
+        dep_id, routed_to, greeting = routed["dep_id"], routed["target"], routed["body"]
     if not dep_id:
         return {"success": False, "error": "This model name is no longer available."}
     # A reasoning model may think before it greets, even when asked not to: give it room to reach the answer.
@@ -387,8 +398,7 @@ async def client_test(req: ClientRequest) -> Dict[str, Any]:
         reasoning = False
     # forward() blocks while it starts the model and waits for the engine's first bytes: keep it off the event loop.
     response = await run_in_threadpool(proxy.forward, dep_id, "chat", {
-        "model": req.default, "messages": [{"role": "user", "content": "Reply with a short greeting. /no_think"}],
-        "max_tokens": 1024 if reasoning else 256, "stream": True})
+        **greeting, "max_tokens": 1024 if reasoning else 256, "stream": True})
     if response.status_code >= 400:
         try:
             data = json.loads(response.body)
@@ -430,7 +440,7 @@ async def client_test(req: ClientRequest) -> Dict[str, Any]:
         return {"success": False, "error": "The model stream ended early."}
     if not answer and not reasoned:
         return {"success": False, "error": "The model returned no text. Try another model."}
-    return {"success": True, "model": req.default, "answer": answer, "reasoning_only": not answer}
+    return {"success": True, "model": req.default, "answer": answer, "reasoning_only": not answer, "routed_to": routed_to}
 
 
 # --- routers (local/auto) -------------------------------------------------------------------------------------------

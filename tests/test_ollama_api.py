@@ -71,3 +71,17 @@ def test_heartbeat_answers_like_ollama():
 
     resp = TestClient(api_server.app).head("/")
     assert resp.status_code == 200
+
+
+def test_a_browser_at_the_gateway_address_lands_on_the_web_ui():
+    from fastapi.testclient import TestClient
+
+    import api_server
+
+    client = TestClient(api_server.app)
+    page = client.get("/", headers={"Accept": "text/html,application/xhtml+xml,*/*;q=0.8"}, follow_redirects=False)
+    assert page.status_code == 307 and page.headers["location"] == "/ui/"
+    for accept in ("*/*", "application/json", None):  # curl, Ollama's clients and libraries: the heartbeat, unchanged
+        headers = {"Accept": accept} if accept else {}
+        resp = client.get("/", headers=headers, follow_redirects=False)
+        assert resp.status_code == 200 and resp.text == "Ollama is running (LocalDeploy)"

@@ -203,7 +203,7 @@ Question sets, runs and report cards.
 
 | Method | Path | What it does |
 | --- | --- | --- |
-| `GET` | `/` | Ollama clients check the server with HEAD / before anything else. |
+| `GET` | `/` | Ollama clients check the server with HEAD / before anything else. A browser asks for a page (Accept: text/html) and is sent to the web UI instead: someone who types the gateway's address wants LocalDeploy, not the heartbeat. |
 | `POST` | `/chat` |  |
 | `POST` | `/estimate` |  |
 | `GET` | `/favicon.ico` |  |

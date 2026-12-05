@@ -18,10 +18,11 @@ const DEFAULT_NAME: Record<string, string> = {
   decision: "local/router",
 };
 
-export function GetAndRun({ variant, useCase, pick, onClose }: {
+export function GetAndRun({ variant, useCase, pick, projector, onClose }: {
   variant: Variant;
   useCase: string;
   pick?: Pick;
+  projector?: { path: string; size: number };  // downloaded too when the model runs as a chat model (llama.cpp)
   onClose?: () => void;
 }) {
   const [name, setName] = useState(DEFAULT_NAME[useCase] || "local/chat");
@@ -58,7 +59,13 @@ export function GetAndRun({ variant, useCase, pick, onClose }: {
   const active = start.isPending || (!!jobId && !terminal);
   const done = terminal === "done";
   const retry = terminal === "failed" || terminal === "cancelled";
-  const size = variant.size_bytes ? bytes(variant.size_bytes) : "Size unavailable";
+  // The server adds the vision projector for chat kinds (getrun.KIND_FOR_USE_CASE: embed, rerank and decision are not).
+  const withProjector = projector && variant.engine === "llamacpp" && !["embed", "rerank", "decision"].includes(useCase) ? projector : null;
+  const size = !variant.size_bytes
+    ? "Size unavailable"
+    : withProjector
+      ? `${bytes(variant.size_bytes + withProjector.size)} (model ${bytes(variant.size_bytes)}, vision projector ${bytes(withProjector.size)})`
+      : bytes(variant.size_bytes);
   return (
     <div className="flex flex-col gap-3 rounded-lg border border-line p-3">
       <p className="text-sm wrap-anywhere text-muted">

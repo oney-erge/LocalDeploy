@@ -432,16 +432,27 @@ def stats(name: str, since: float = 0.0) -> Dict[str, Any]:
 
 
 def test(spec: Dict[str, Any], texts: List[str]) -> List[Dict[str, Any]]:
-    """Where each message would go under ``spec`` (not saved; nothing is forwarded to a language model)."""
+    """Where each message would go under ``spec`` (not saved; nothing is forwarded to a language model), and what its
+    signals would do: the guard's verdict (flag or block) and whether reasoning would be on."""
     options = {o: r["description"] for o, r in spec["routes"].items()}
+    signals = {k: s["question"] for k in ("reasoning", "guard") if (s := spec.get(k))}
     out = []
     for text in texts[:50]:
-        decided = ask(spec["decision"], text[-STATE_CHARS:], spec["question"], options)
+        decided = ask(spec["decision"], text[-STATE_CHARS:], spec["question"], options, signals or None)
         confidence = decided["probabilities"].get(decided["option"]) if decided["option"] else None
         sure = decided["option"] in spec["routes"] and confidence is not None and confidence >= spec["threshold"]
-        out.append({"text": text[:200], "option": decided["option"], "probabilities": decided["probabilities"],
-                    "confidence": confidence, "target": spec["routes"][decided["option"]]["target"] if sure else spec["fallback"],
-                    "fallback": not sure, "decision_ms": decided["decision_ms"]})
+        row = {"text": text[:200], "option": decided["option"], "probabilities": decided["probabilities"],
+               "confidence": confidence, "target": spec["routes"][decided["option"]]["target"] if sure else spec["fallback"],
+               "fallback": not sure, "decision_ms": decided["decision_ms"]}
+        found = decided.get("signals") or {}
+        if (guard := spec.get("guard")) and "guard" in found:
+            hit = found["guard"] >= guard["threshold"]
+            row["guard"] = {"probability": found["guard"], "verdict": guard["action"] if hit else "pass"}
+            if hit and guard["action"] == "block":
+                row["target"] = None  # the request would be refused (HTTP 400), not forwarded
+        if (reasoning := spec.get("reasoning")) and "reasoning" in found:
+            row["reasoning"] = found["reasoning"] >= reasoning["threshold"]
+        out.append(row)
     return out
 
 
