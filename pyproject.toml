@@ -11,7 +11,7 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
 authors = [{ name = "oney-erge" }]
-keywords = ["ollama", "llm", "local-ai", "benchmark", "vram", "self-hosted"]
+keywords = ["ollama", "llama.cpp", "vllm", "llm", "local-ai", "gguf", "mcp", "openai-compatible", "benchmark", "vram", "self-hosted"]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Environment :: Web Environment",
