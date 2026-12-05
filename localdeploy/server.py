@@ -1552,9 +1552,10 @@ def chat(request: ChatRequest) -> Dict[str, Any]:
     return run_local_request("chat", model_dump_compat(request))
 
 
-def _hub_route(model: Any, api: str, body: Dict[str, Any]) -> Optional[Tuple[str, str, Dict[str, str]]]:
-    """(deployment id, name the request goes to, response headers) for a hub name or a router (local/auto), or None for
-    profiles and unknown names. A router reads the request to choose; routing.RoutingError means it cannot."""
+def _hub_route(model: Any, api: str, body: Dict[str, Any]) -> Optional[Tuple[str, str, Dict[str, str], Dict[str, Any]]]:
+    """(deployment id, name the request goes to, response headers, request body) for a hub name or a router
+    (local/auto), or None for profiles and unknown names. A router reads the request to choose and may adjust it
+    (reasoning on or off); routing.RoutingError means it cannot route, routing.Blocked that its guard refused."""
     if not enable_web_ui() or not isinstance(model, str):
         return None
     try:
@@ -1565,9 +1566,9 @@ def _hub_route(model: Any, api: str, body: Dict[str, Any]) -> Optional[Tuple[str
         return None
     if router:
         routed = routing.route(model, api, body)
-        return routed["dep_id"], routed["target"], routed["headers"]
+        return routed["dep_id"], routed["target"], routed["headers"], routed["body"]
     dep_id = _hub_target(model)
-    return (dep_id, model, {}) if dep_id else None
+    return (dep_id, model, {}, body) if dep_id else None
 
 
 def _with_headers(response: Any, headers: Dict[str, str]) -> Any:
@@ -1577,28 +1578,34 @@ def _with_headers(response: Any, headers: Dict[str, str]) -> Any:
 
 
 def _routing_error(exc: Exception, anthropic: bool = False) -> JSONResponse:
+    from localdeploy.hub.routing import Blocked
+
+    blocked = isinstance(exc, Blocked)
+    status = 400 if blocked else 503
     if anthropic:
-        return JSONResponse(status_code=503, content={"type": "error", "error": {"type": "api_error", "message": str(exc)}})
-    return JSONResponse(status_code=503, content={"error": {"message": str(exc), "type": "localdeploy_error", "param": None,
-                                                            "code": "router_unavailable"}})
+        kind = "invalid_request_error" if blocked else "api_error"
+        return JSONResponse(status_code=status, content={"type": "error", "error": {"type": kind, "message": str(exc)}})
+    return JSONResponse(status_code=status, content={"error": {"message": str(exc), "type": "localdeploy_error", "param": None,
+                                                               "code": "blocked_by_guard" if blocked else "router_unavailable"}})
 
 
 @app.post("/v1/chat/completions", response_model=None)
 def openai_chat_completions(request: OpenAIChatCompletionRequest) -> Any:
     # Names and Strata profiles are forwarded unchanged (streaming, tools and reasoning pass through) to the
     # engine that serves them, which is started on the first request. A router picks the name first.
-    from localdeploy.hub.routing import RoutingError
+    from localdeploy.hub.routing import Blocked, RoutingError
 
     requested = request.profile or request.model
     body = request.model_dump(exclude_none=True)
     try:
         routed = _hub_route(requested, "chat", body)
-    except RoutingError as exc:
+    except (RoutingError, Blocked) as exc:
         return _routing_error(exc)
     hub_target = routed[0] if routed else _profile_passthrough(requested)
     if hub_target:
         from localdeploy.hub.proxy import forward
 
+        body = dict(routed[3]) if routed else body
         body["model"] = routed[1] if routed else requested
         return _with_headers(forward(hub_target, "chat", body), routed[2] if routed else {})
     if request.stream:
@@ -1614,17 +1621,17 @@ def openai_chat_completions(request: OpenAIChatCompletionRequest) -> Any:
 def anthropic_messages(request: Dict[str, Any]) -> Any:
     from localdeploy.anthropic_api import messages_response
 
-    from localdeploy.hub.routing import RoutingError
+    from localdeploy.hub.routing import Blocked, RoutingError
 
     try:
         routed = _hub_route(request.get("model"), "messages", request)
-    except RoutingError as exc:
+    except (RoutingError, Blocked) as exc:
         return _routing_error(exc, anthropic=True)
     hub_target = routed[0] if routed else _profile_passthrough(request.get("model"))
     if hub_target:
         from localdeploy.hub.proxy import forward
 
-        body = {**request, "model": routed[1]} if routed else request
+        body = {**routed[3], "model": routed[1]} if routed else request
         return _with_headers(forward(hub_target, "messages", body), routed[2] if routed else {})
     return messages_response(request)
 
@@ -2262,15 +2269,17 @@ def _responses_hub(request: OpenAIResponseRequest, chat_request: OpenAIChatCompl
 
 @app.post("/v1/responses", response_model=None)
 def openai_responses(request: OpenAIResponseRequest) -> Any:
-    from localdeploy.hub.routing import RoutingError
+    from localdeploy.hub.routing import Blocked, RoutingError
 
     chat_request = _responses_chat_request(request)
     requested = request.profile or request.model
     try:
         routed = _hub_route(requested, "responses", request.model_dump(exclude_none=True))
-    except RoutingError as exc:
+    except (RoutingError, Blocked) as exc:
         return _routing_error(exc)
     hub_target = routed[0] if routed else _profile_passthrough(requested)
+    if routed and routed[3].get("chat_template_kwargs"):  # the router turned reasoning on or off
+        chat_request = chat_request.model_copy(update={"chat_template_kwargs": routed[3]["chat_template_kwargs"]})
     if hub_target:
         return _with_headers(_responses_hub(request, chat_request, hub_target, routed[1] if routed else None),
                              routed[2] if routed else {})

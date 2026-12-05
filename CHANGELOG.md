@@ -27,6 +27,11 @@ All notable changes to this project should be documented here.
 - A conversation stays on its model (it keeps its prompt cache), tool results never trigger a decision, and the same
   text is decided once. Responses say where they went (`X-LocalDeploy-Routed-To` and the option, confidence and
   reason).
+- **Extra signals** in the same decision step: `reasoning` turns thinking on only for messages that need it, and a
+  `guard` flags or blocks messages that try to override the assistant's instructions.
+- vLLM serves decision checkpoints (kind `decision`) on the GPU.
+- **Search for decision models:** Discover's search with **Use: Decision** finds Hugging Face repositories tagged
+  `decision-model`, beyond the curated d3 entries.
 - **Routing page:** create `local/auto` from a suggestion built from your names, test it on sample messages before
   saving, see requests per target, and evaluate the decision model on a labeled file (accuracy, calibration, and how
   many messages each confidence threshold settles alone).

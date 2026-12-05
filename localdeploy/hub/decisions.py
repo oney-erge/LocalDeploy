@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 DEFAULT_NAME = "local/router"
+GPU_ONLY_ENGINES = ("vllm",)  # serve decision checkpoints, but only on the GPU
 DEVICES = ("auto", "cpu", "gpu")
 
 # Decision models up to this size answer in about a second or less on a CPU (d3-lite, d3-edge); bigger ones are worth
@@ -98,7 +99,7 @@ def device_of(dep: Dict[str, Any]) -> str:
 
 def on_cpu(dep: Dict[str, Any]) -> bool:
     """A decision deployment that runs on the CPU: it may run beside a model that otherwise runs alone (Strata)."""
-    return dep.get("kind") == "decision" and device_of(dep) == "cpu"
+    return dep.get("kind") == "decision" and dep.get("engine") not in GPU_ONLY_ENGINES and device_of(dep) == "cpu"
 
 
 # --- a question to check a deployment with ---------------------------------------------------------------------------

@@ -41,7 +41,7 @@ def find(settings: Optional[Dict[str, Any]] = None) -> Optional[str]:
 class VllmEngine(Engine):
     name = "vllm"
     title = "vLLM"
-    kinds = ("chat", "embed")
+    kinds = ("chat", "embed", "decision")  # decision: vLLM serves /v1/systemone for checkpoints with decision_config.json
     managed_process = True
     supports_sleep = True
     supports_anthropic = False
