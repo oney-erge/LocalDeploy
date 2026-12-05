@@ -62,7 +62,79 @@ def test_client_connection_test_reports_model_reply(monkeypatch):
     monkeypatch.setattr(proxy, "target", lambda name: "dep")
     monkeypatch.setattr(proxy, "forward", lambda dep, kind, body: StreamingResponse(iter(['data: {"choices":[{"delta":{"content":"Hello"}}]}\n\ndata: [DONE]\n\n'])))
     result = TestClient(api_server.app).post("/hub/clients/test", json={"default": "local/chat"})
-    assert result.json() == {"success": True, "model": "local/chat", "answer": "Hello"}
+    assert result.json() == {"success": True, "model": "local/chat", "answer": "Hello", "reasoning_only": False}
+
+
+def test_client_connection_test_runs_the_model_request_off_the_event_loop(monkeypatch):
+    import asyncio
+
+    from fastapi.responses import StreamingResponse
+
+    loops = []
+
+    def forward(dep, kind, body):
+        try:  # a worker thread has no running loop; the event loop's thread would
+            loops.append(asyncio.get_running_loop())
+        except RuntimeError:
+            pass
+        return StreamingResponse(iter(['data: {"choices":[{"delta":{"content":"Hi"}}]}\n\ndata: [DONE]\n\n']))
+
+    monkeypatch.setattr(proxy, "target", lambda name: "dep")
+    monkeypatch.setattr(proxy, "forward", forward)
+    result = TestClient(api_server.app).post("/hub/clients/test", json={"default": "local/chat"})
+    assert result.json()["success"] and loops == []
+
+
+def test_client_connection_test_accepts_a_reasoning_only_reply(monkeypatch):
+    from fastapi.responses import StreamingResponse
+
+    stream = 'data: {"choices":[{"delta":{"reasoning_content":"Let me think"},"finish_reason":"length"}]}\n\ndata: [DONE]\n\n'
+    monkeypatch.setattr(proxy, "target", lambda name: "dep")
+    monkeypatch.setattr(proxy, "forward", lambda dep, kind, body: StreamingResponse(iter([stream])))
+    result = TestClient(api_server.app).post("/hub/clients/test", json={"default": "local/think"}).json()
+    assert result == {"success": True, "model": "local/think", "answer": "", "reasoning_only": True}
+
+
+def test_client_connection_test_reports_an_error_body_that_is_not_an_object(monkeypatch):
+    from fastapi.responses import JSONResponse
+
+    monkeypatch.setattr(proxy, "target", lambda name: "dep")
+    monkeypatch.setattr(proxy, "forward", lambda dep, kind, body: JSONResponse("Internal Server Error", status_code=500))
+    result = TestClient(api_server.app).post("/hub/clients/test", json={"default": "local/chat"}).json()
+    assert result == {"success": False, "error": "The model request failed."}
+
+
+def test_opencode_v2_provider_follows_enabled_providers_token_and_names(monkeypatch, tmp_path):
+    from localdeploy.hub import clients
+
+    monkeypatch.delenv("API_TOKEN", raising=False)
+    target = tmp_path / "opencode.json"
+    target.write_text(json.dumps({
+        "enabled_providers": ["anthropic"],
+        "small_model": "localdeploy/local/old",
+        "providers": {"localdeploy": {"settings": {"apiKey": "{file:/gone/token}", "extra": 1}, "models": {"local/old": {}}}},
+    }), encoding="utf-8")
+    monkeypatch.setattr(clients, "model_entries", lambda standard_only=False: {"local/chat": {"name": "Chat", "limit": {"context": 8192}, "tool_call": True, "modalities": {"input": ["text"], "output": ["text"]}}})
+    clients._merge_opencode_style(target, "local/chat", v2=True)
+    data = json.loads(target.read_text(encoding="utf-8"))
+    settings = data["providers"]["localdeploy"]["settings"]
+    assert data["enabled_providers"] == ["anthropic", "localdeploy"]
+    assert "apiKey" not in settings and settings["extra"] == 1
+    assert data["small_model"] == "localdeploy/local/chat"  # it named a model this provider no longer has
+    assert list(data["providers"]["localdeploy"]["models"]) == ["local/chat"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the POSIX launcher is written on macOS and Linux")
+def test_posix_claude_launcher_falls_back_to_the_vs_code_binary(monkeypatch, tmp_path):
+    import subprocess
+
+    from localdeploy.hub import clients
+
+    monkeypatch.setattr(clients, "model_entries", lambda: {"local/coder": {}})
+    script = Path(clients.configure("claude-code")["path"])
+    text = script.read_text(encoding="utf-8")
+    assert "anthropic.claude-code-*/resources/native-binary/claude" in text and "Claude Code is not installed." in text
+    assert subprocess.run(["sh", "-n", str(script)]).returncode == 0
 
 
 # --- a tiny GGUF writer ------------------------------------------------------------------------------
