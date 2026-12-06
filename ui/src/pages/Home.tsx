@@ -18,15 +18,20 @@ type MonitorSample = { ts: number; vram_used_mb?: number; vram_total_mb?: number
 
 type PickRequest = { useCase: string; prefer: string };
 
+// The quick chat's model: small enough to try in a minute or two, good enough that a first answer makes sense (SmolLM2
+// 135M, the earlier starter, answered "what can you help me with?" as a mental-health helpline). It also reads images
+// (Get & run adds its 207 MB vision projector), and it starts without a thinking step so the first answer comes at once,
+// even on a CPU; Chat's Reasoning switch still turns thinking on.
 const STARTER_MODEL = {
-  ref: "hf:bartowski/SmolLM2-135M-Instruct-GGUF/SmolLM2-135M-Instruct-Q4_0.gguf",
+  ref: "hf:unsloth/Qwen3.5-0.8B-GGUF/Qwen3.5-0.8B-Q4_K_M.gguf",
   engine: "llamacpp",
-  quant: "Q4_0",
-  size_bytes: 91893088,
+  quant: "Q4_K_M",
+  size_bytes: 532517120,
 };
 
 function PickBest({ compact, onReview }: { compact?: boolean; onReview: (request: PickRequest) => void }) {
-  const [useCase, setUseCase] = useState("coding");
+  // A first model is most often for chatting; the full card keeps coding agents first.
+  const [useCase, setUseCase] = useState(compact ? "chat" : "coding");
   const [prefer, setPrefer] = useState("balanced");
   return (
     <div className="flex flex-col gap-3">
@@ -103,7 +108,10 @@ function Onboarding({ engines, engineError, retryEngines, onReview, onQuickStart
   const gpus = hardware.data?.gpus || [];
   return (
     <Card className="border-accent/40" data-testid="onboarding">
-      <CardTitle title="Welcome. Three steps to your first model" hint="LocalDeploy reads this machine, makes sure an engine is installed, and picks a model that fits." />
+      <CardTitle
+        title="Welcome. Your first model in three steps"
+        hint="Models run on this computer: what you type stays here, and they work offline once downloaded. LocalDeploy is free and open source."
+      />
       <ol className="flex flex-col gap-4">
         <li className="flex gap-3">
           <Cpu className="mt-0.5 h-5 w-5 shrink-0 text-accent" aria-hidden />
@@ -134,7 +142,7 @@ function Onboarding({ engines, engineError, retryEngines, onReview, onQuickStart
               <p className="text-muted">llama.cpp {llama.version || ""} installed.</p>
             ) : (
               <div className="flex flex-wrap items-center gap-2">
-                <p className="text-muted">llama.cpp runs GGUF models from Hugging Face. LocalDeploy installs the official build for this machine (CUDA, Vulkan, Metal or CPU); Get &amp; run also installs it when a model needs it.</p>
+                <p className="text-muted">The program that runs models. Get &amp; run installs it with your first model, built for this machine; you can also install it now.</p>
                 <Button busy={install.isPending} disabled={installing} onClick={() => install.mutate("llamacpp")}>
                   Install llama.cpp
                 </Button>
@@ -150,7 +158,7 @@ function Onboarding({ engines, engineError, retryEngines, onReview, onQuickStart
           <div className="flex-1 text-sm">
             <p className="mb-2 font-medium">3. A model</p>
             <Button variant="primary" onClick={onQuickStart}>Start a quick chat</Button>
-            <p className="mb-4 mt-2 text-muted">Try a small starter model, or choose a model for your needs below.</p>
+            <p className="mb-4 mt-2 text-muted">A small model (0.7 GB) to try LocalDeploy in a minute or two. Or pick a model for what you need:</p>
             <PickBest compact onReview={onReview} />
           </div>
         </li>
@@ -185,7 +193,7 @@ function Running({ running, budget, names }: { running: Resident[]; budget?: Bud
       {free.data?.message && <Note className="mt-3">{free.data.message}</Note>}
       <div className="mt-4 flex flex-col gap-2" data-testid="running">
         {running.length === 0 ? (
-          <Empty>Nothing is loaded. A name loads its model on the first request.</Empty>
+          <Empty>Nothing is loaded. A model starts when you chat with it or an app asks for it.</Empty>
         ) : (
           running.map((r) => (
             <div key={r.dep_id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line px-3 py-2">
@@ -246,7 +254,7 @@ function Doctor({ engineInstallShown }: { engineInstallShown: boolean }) {
         <Spinner label="Checking setup…" />
       ) : issues.length === 0 ? (
         <p className="flex items-center gap-2 text-sm text-good">
-          <CheckCircle2 className="h-4 w-4" aria-hidden /> {engineInstallShown ? "No other setup issues." : "No problems found."}
+          <CheckCircle2 className="h-4 w-4" aria-hidden /> {engineInstallShown ? "Nothing else to set up." : "No problems found."}
         </p>
       ) : (
         <ul className="flex flex-col gap-2" data-testid="doctor-issues">
@@ -390,8 +398,8 @@ export default function HomePage() {
       </div>
       {review && <Recommendation {...review} onClose={() => setReview(null)} />}
       {quickStart && (
-        <Dialog open onOpenChange={(open) => !open && setQuickStart(false)} title="Start a quick chat" description="SmolLM2 135M is a small model for trying your setup. Its answers are limited; choose a larger model when you need better quality.">
-          <GetAndRun variant={STARTER_MODEL} useCase="chat" onClose={() => setQuickStart(false)} />
+        <Dialog open onOpenChange={(open) => !open && setQuickStart(false)} title="Start a quick chat" description="Qwen3.5 0.8B is a small model that answers right away and can read images. For better answers, pick a larger model for what you need.">
+          <GetAndRun variant={STARTER_MODEL} useCase="chat" title="Qwen3.5 0.8B" reasoning="off" onClose={() => setQuickStart(false)} />
         </Dialog>
       )}
     </>

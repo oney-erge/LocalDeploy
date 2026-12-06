@@ -100,6 +100,9 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  home:  {home}")
     print(f"  UI:    {url}")
     print(f"  docs:  {client_base}/docs")
+    # ASCII only: a Windows console may not print other characters.
+    print(("Opening it in your browser. " if not args.no_browser else "")
+          + "Keep this window open while you use LocalDeploy; press Ctrl+C to stop it.")
     if not args.no_browser:
         threading.Timer(1.5, lambda: webbrowser.open(url)).start()
     uvicorn.run(app, host=host, port=port)

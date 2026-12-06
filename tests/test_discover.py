@@ -273,3 +273,45 @@ def test_pick_counts_the_vision_projector_llamacpp_loads_with_a_chat_model(tmp_p
     assert recommender._projector_mb(ref, online=False) == 2 + 256, "as the estimator counts it once on disk"
     assert recommender._projector_mb("hf:unsloth/Other-GGUF/model.gguf", online=False) == 0, "not on disk and offline"
     assert recommender._projector_mb("ollama:qwen3.5:2b", online=False) == 0
+
+
+def test_get_and_run_keeps_start_anyway_and_the_reasoning_default_on_the_deployment(monkeypatch, tmp_path):
+    from unittest.mock import Mock
+    from localdeploy.hub import config, gguf, scheduler
+
+    monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "config.json"))
+    monkeypatch.setattr(getrun, "plan", lambda ref, engine, use_case: {
+        "download": None, "deployment": {"engine": "llamacpp", "model": ref, "kind": "chat"}})
+    monkeypatch.setattr(getrun, "_ensure_llamacpp", lambda job, dep_id: None)
+    monkeypatch.setattr(gguf, "read_cached", lambda p: {"context_length": 262144})
+    monkeypatch.setattr(scheduler, "is_running", lambda dep: False)
+
+    def refuse(dep_id, job=None, reason=""):
+        if not config.deployments()[dep_id].get("use_reserve"):
+            raise scheduler.NoRoom("Not enough memory. RAM: ...", use_reserve=True)
+
+    monkeypatch.setattr(scheduler, "start", refuse)
+    ref = "hf:unsloth/Qwen3.5-0.8B-GGUF/Qwen3.5-0.8B-Q4_K_M.gguf"
+    job = Mock()
+    with pytest.raises(scheduler.NoRoom):
+        getrun.get_and_run(job, ref, "llamacpp", "chat", check=False, reasoning="off")
+    job.update.assert_any_call(metrics={"use_reserve": True})
+    result = getrun.get_and_run(Mock(), ref, "llamacpp", "chat", check=False, use_reserve=True, reasoning="off")
+    dep = config.deployments()[result["deployment"]]
+    assert dep["use_reserve"] is True and dep["settings"]["reasoning"] == "off"
+
+
+def test_search_puts_models_named_like_the_query_first(monkeypatch):
+    from localdeploy.hub import catalog
+
+    class Source:
+        def __init__(self, cards):
+            self.cards = cards
+
+        def search(self, query, limit=30):
+            return self.cards
+
+    curated_card = {"name": "Qwen3.8 27B", "key": "qwen3.8-27b", "description": "llama.cpp crafts with MTP"}
+    llama = {"name": "llama3.2", "key": "llama3.2"}
+    monkeypatch.setattr(catalog, "sources", lambda: {"curated": Source([curated_card]), "ollama": Source([llama])})
+    assert [r["name"] for r in catalog.search("llama")["results"]] == ["llama3.2", "Qwen3.8 27B"]

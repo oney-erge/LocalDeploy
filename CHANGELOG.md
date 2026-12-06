@@ -4,6 +4,30 @@ All notable changes to this project should be documented here.
 
 ## Unreleased
 
+### A first model for someone new to all this
+
+- **Start a quick chat** offers Qwen3.5 0.8B (0.7 GB with its vision projector) instead of SmolLM2 135M, which
+  answered "what can you help me with?" as if it were a mental-health helpline. It answers without a thinking step
+  (`--reasoning off`, a new llama.cpp deployment setting `reasoning`), so the first answer comes at once even on a CPU;
+  Chat's Reasoning switch still turns thinking on for a message.
+- **Start anyway:** a model that fit in free RAM but not in the RAM LocalDeploy keeps free for other programs was
+  refused with "lower hub.budget.ram_reserve_mb in config.json" (a 0.5 GB model, with 5.4 GB free and 6 GB kept).
+  Get & run now says how much is free and offers Start anyway, which lets that model use the reserve down to 1 GB
+  (`use_reserve` on the deployment, so it also starts later); the message points to Settings, Memory budget.
+- **Get & run in plain words:** the download size, memory and speed first; the file, engine, context, the name apps
+  use and the speed check under Details. It says the first model also installs llama.cpp (15 to 40 MB, or 650 to
+  850 MB with NVIDIA GPU support). The job is named after the model, its log stays folded, the engine download reads
+  "the llama.cpp engine (CUDA build, part 1 of 2)" instead of archive names, and Open Chat is a button.
+- **Welcome and Chat:** the welcome card says models run on this computer, stay private and work offline, and that the
+  engine installs itself with the first model; its picker starts on Chat. An empty chat says the same and offers three
+  example questions to click.
+- **Launchers:** `run.bat` and `run.sh` said Ollama was required to serve models; it is optional (llama.cpp runs
+  Hugging Face models), and Enter skips it. `localdeploy` says to keep its window open and how to stop it.
+- **Search** lists models named like the query first: "llama" started with Qwen3.8 27B, whose description mentions
+  llama.cpp.
+- **README:** a five-step quick start with an animated guide (install, start, Start a quick chat, Get & run, chat), and
+  the ZIP and `run.bat` route for Windows without Python. `scripts/journey.py --story guide` records that guide.
+
 ### Decision models in the hub
 
 - **Discover has a Decision use case**: the d3 family from vLLM Semantic Router (Apache-2.0), with where each runs on

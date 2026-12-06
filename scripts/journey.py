@@ -13,6 +13,8 @@ if a step fails or the page logged an error.
     python scripts/journey.py --base-url http://127.0.0.1:8000 --out journey-report
     python scripts/journey.py --engine ollama          # Docker: the image bundles Ollama
 
+``--story guide`` is the README's first-model guide on a fresh install (Start a quick chat, Get & run, Chat).
+
 ``--record DIR`` films the session for the launch videos instead: a visible pointer that moves and clicks
 like a person, typing at a reading pace, and every painted frame (CDP screencast, 1920x1080) with a
 timeline of the steps. ``--story demo`` is the tour those videos cut from; it expects an engine and enough
@@ -252,6 +254,14 @@ class Journey:
         return text
 
 
+def name_field(j: Journey, dialog: Locator) -> Locator:
+    """Get & run's "Name clients use" field, which sits under the dialog's Details."""
+    field = dialog.get_by_label("Name clients use")
+    if not field.is_visible():
+        j.click(dialog.get_by_test_id("getrun-details").locator("summary"))
+    return field
+
+
 def variant_row(scope: Locator, page: Page, variant: str) -> Locator:
     first_cell = page.locator("td:first-child", has_text=re.compile(rf"^{re.escape(variant)}$", re.I))
     return scope.locator("[data-testid=variants] tbody tr").filter(has=first_cell)
@@ -337,7 +347,7 @@ def new_user(j: Journey, engine: str, model: dict[str, str], name: str, prompt: 
     def get_and_run() -> str:
         dialog = page.get_by_role("dialog")
         j.click(variant_row(dialog, page, model["variant"]).get_by_role("button", name="Get & run"))
-        j.fill(dialog.get_by_label("Name clients use"), name)
+        j.fill(name_field(j, dialog), name)
         j.pause()
         j.click(dialog.get_by_role("button", name="Get & run"))
         log = j.wait_job(dialog, 1200)
@@ -498,7 +508,7 @@ def demo(j: Journey, name: str, prompt: str, compare_with: Optional[str], pick: 
         j.pause(1.2)
         j.click(card.get_by_role("button", name="Get & run"))
         dialog = page.get_by_role("dialog")
-        j.fill(dialog.get_by_label("Name clients use"), name)
+        j.fill(name_field(j, dialog), name)
         j.mark("getrun-name", dialog.get_by_label("Name clients use"))
         j.click(dialog.get_by_role("button", name="Get & run"))
         j.mark("job-start", dialog.locator("[data-job-state]"))
@@ -655,7 +665,7 @@ def launch(j: Journey, name: str, prompt: str, compare_with: Optional[str], pick
         j.pause(1.2)
         j.click(button)
         dialog = page.get_by_role("dialog")
-        j.fill(dialog.get_by_label("Name clients use"), name)
+        j.fill(name_field(j, dialog), name)
         j.click(dialog.get_by_role("button", name="Get & run"))
         job = dialog.locator("[data-job-state]")
         expect(job).to_be_visible(timeout=30_000)
@@ -727,6 +737,87 @@ def launch(j: Journey, name: str, prompt: str, compare_with: Optional[str], pick
             break
 
 
+def guide(j: Journey, prompt: str) -> None:
+    """The README's first-model guide on a fresh install: Home's welcome, Start a quick chat, Get & run, Open Chat, and
+    one of Chat's example questions. Each mark records the box of the element the video highlights."""
+    page = j.page
+
+    def welcome() -> str:
+        page.goto(f"{j.base}/ui/#/")
+        card = page.get_by_test_id("onboarding")
+        expect(card).to_be_visible(timeout=30_000)
+        expect(card.get_by_text("Checking engines")).to_have_count(0, timeout=30_000)
+        page.wait_for_timeout(800)
+        j.mark("welcome", card)
+        j.mark("welcome-hint", card.locator("p").first)
+        j.pause(3.0)
+        return " ".join(card.inner_text().split())[:300]
+
+    def quick_chat() -> str:
+        button = page.get_by_role("button", name="Start a quick chat")
+        j.point(button)
+        j.mark("quick-chat", button)
+        j.pause(1.2)
+        j.click(button)
+        dialog = page.get_by_role("dialog")
+        sizes = dialog.locator("dl").first
+        expect(sizes).to_be_visible(timeout=30_000)
+        # The vision projector's size comes from the model's repo a moment later: film the dialog once it is there.
+        expect(sizes).to_contain_text("vision projector", timeout=30_000)
+        page.wait_for_timeout(600)
+        j.mark("quick-dialog", dialog)
+        j.mark("quick-download", dialog.locator("dl").first)
+        j.pause(2.5)
+        return " ".join(dialog.inner_text().split())[:300]
+
+    def get_and_run() -> str:
+        dialog = page.get_by_role("dialog")
+        button = dialog.get_by_role("button", name="Get & run", exact=True)
+        j.point(button)
+        j.mark("getrun-button", button)
+        j.pause(1.0)
+        j.click(button)
+        job = dialog.locator("[data-job-state]")
+        expect(job).to_be_visible(timeout=30_000)
+        j.mark("job-start", job)
+        text = j.wait_job(dialog, 1800)
+        page.wait_for_timeout(600)
+        j.mark("job-done", dialog.locator("[data-job-state]"))
+        j.pause(1.5)
+        return " ".join(text.split())[:200]
+
+    def chat() -> str:
+        dialog = page.get_by_role("dialog")
+        link = dialog.get_by_role("link", name="Open Chat")
+        j.point(link)
+        j.mark("open-chat", link)
+        j.pause(1.0)
+        j.click(link)
+        examples = page.get_by_label("Example questions")
+        expect(examples).to_be_visible(timeout=30_000)
+        page.wait_for_timeout(600)
+        j.mark("chat-empty", examples.locator("xpath=..").locator("p"))
+        j.mark("examples", examples)
+        j.pause(3.0)
+        example = examples.get_by_role("button", name=prompt)
+        j.point(example)
+        j.mark("example", example)
+        j.pause(0.8)
+        j.click(example)
+        j.mark("asked")
+        answer = j.wait_answer()
+        page.wait_for_timeout(400)
+        j.mark("answer", page.get_by_test_id("assistant-message").last)
+        j.mark("answer-done", page.get_by_test_id("message-stats").last)
+        j.pause(4.0)
+        stats = page.get_by_test_id("message-stats").last
+        return (stats.inner_text() if stats.count() else "") + " | " + answer[:120]
+
+    for title, action in [("welcome", welcome), ("quick chat", quick_chat), ("get and run", get_and_run), ("chat", chat)]:
+        if not j.run(title, action):
+            break
+
+
 def write_report(j: Journey, out: Path, args: argparse.Namespace, seconds: float) -> bool:
     ok = all(s.ok for s in j.steps) and len(j.steps) > 0 and not j.console
     report = {
@@ -763,9 +854,12 @@ def write_report(j: Journey, out: Path, args: argparse.Namespace, seconds: float
 
 
 def main() -> int:
+    # A model's answer can hold characters a Windows console cannot print (an emoji): print them escaped, not crash.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="backslashreplace")
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--base-url", default="http://127.0.0.1:8000")
-    parser.add_argument("--story", choices=["new-user", "demo", "launch"], default="new-user")
+    parser.add_argument("--story", choices=["new-user", "demo", "launch", "guide"], default="new-user")
     parser.add_argument("--engine", choices=sorted(MODELS), default="llamacpp")
     parser.add_argument("--name", default=None, help="the name the model answers to (local/chat; local/coder in the demo)")
     parser.add_argument("--prompt", default=None)
@@ -812,6 +906,8 @@ def main() -> int:
                 demo(j, name, prompt, args.compare_with, args.pick)
             elif args.story == "launch":
                 launch(j, name, prompt, args.compare_with, args.pick)
+            elif args.story == "guide":
+                guide(j, args.prompt or "Write a short, friendly note inviting my neighbours to a barbecue")
             else:
                 new_user(j, args.engine, MODELS[args.engine], name, prompt)
         finally:

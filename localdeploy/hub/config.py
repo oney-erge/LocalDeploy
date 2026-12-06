@@ -41,7 +41,7 @@ DEFAULTS: Dict[str, Any] = {
 _WRITE_LOCK = threading.Lock()
 KEEP_CONFIG_BACKUPS = 30
 DEPLOYMENT_KEYS = ("engine", "model", "kind", "context", "kv", "settings", "tuned", "ttl_minutes", "pin", "exclusive",
-                   "title", "served_name", "request_defaults", "port", "notes", "restart")
+                   "title", "served_name", "request_defaults", "port", "notes", "restart", "use_reserve")
 
 
 def config_path() -> Path:

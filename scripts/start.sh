@@ -65,13 +65,13 @@ install_ollama_guided() {
   case "$(uname -s)" in
     Darwin)
       if command -v brew >/dev/null 2>&1; then
-        if confirm "Ollama was not found. Install it now with 'brew install ollama'?"; then
+        if confirm "Ollama was not found. It is optional: LocalDeploy runs models with llama.cpp, which it installs itself. Install Ollama too, for models from the Ollama library ('brew install ollama')?"; then
           if install_retry "Ollama Homebrew install" brew install ollama; then return 0; fi
         fi
       fi
       ;;
     Linux)
-      if confirm "Ollama was not found. Install it now using the official installer (curl -fsSL https://ollama.com/install.sh | sh)?"; then
+      if confirm "Ollama was not found. It is optional: LocalDeploy runs models with llama.cpp, which it installs itself. Install Ollama too, for models from the Ollama library (official installer: curl -fsSL https://ollama.com/install.sh | sh)?"; then
         local installer
         installer="$(mktemp)"
         if install_download "https://ollama.com/install.sh" "$installer" "Ollama installer" &&
@@ -218,8 +218,8 @@ if ! ollama_ready; then
     # port that one is already using.
     echo "[start] Ollama is ready at $OLLAMA_URL"
   elif ! command -v ollama >/dev/null 2>&1; then
-    echo "[start] NOTE: Ollama was not found. Install it from https://ollama.com/download."
-    echo "        The UI will start anyway and shows Ollama's status on the Setup tab."
+    echo "[start] Ollama was not found (optional): models from Hugging Face run with llama.cpp, which LocalDeploy installs."
+    echo "        For models from the Ollama library, install it from https://ollama.com/download."
   elif [ "$START_OLLAMA_VALUE" = "false" ]; then
     echo "[start] Ollama is not reachable and automatic startup is disabled (START_OLLAMA=false)."
   else

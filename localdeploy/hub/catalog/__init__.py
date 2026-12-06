@@ -130,6 +130,11 @@ def search(query: str = "", source: Optional[str] = None, use_case: Optional[str
         results = [r for r in results if use_case in (r.get("use_cases") or [])]
     if fmt:
         results = [r for r in results if fmt in (r.get("formats") or [])]
+    # Models named like the query first, in source order: a curated model that only mentions "llama.cpp" in its
+    # description came before every Llama for "llama".
+    words = query.lower().split()
+    if words:
+        results.sort(key=lambda r: not all(w in f"{r.get('name', '')} {r.get('key', '')}".lower() for w in words))
     return {"results": results, "errors": errors, "sources": list(sources())}
 
 

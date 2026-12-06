@@ -5,7 +5,7 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { Loader2, X } from "lucide-react";
 import { cn } from "../lib/format";
 
-const buttonStyles = cva(
+export const buttonStyles = cva(
   "inline-flex items-center justify-center gap-1.5 rounded-md text-sm font-medium transition-colors disabled:pointer-events-none disabled:opacity-50 whitespace-nowrap",
   {
     variants: {

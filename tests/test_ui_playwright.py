@@ -187,14 +187,31 @@ def test_first_run_offers_a_starter_model_and_opens_chat(ui):
     page = ui.open("")
     page.get_by_role("button", name="Start a quick chat").click()
     dialog = page.get_by_role("dialog")
-    dialog.get_by_text("Its answers are limited", exact=False).wait_for()
-    dialog.get_by_text("92 MB").wait_for()
+    dialog.get_by_text("answers right away", exact=False).wait_for()
     with page.expect_request("**/hub/get-and-run") as started:
         dialog.get_by_role("button", name="Get & run", exact=True).click()
-    assert started.value.post_data_json["ref"] == "hf:bartowski/SmolLM2-135M-Instruct-GGUF/SmolLM2-135M-Instruct-Q4_0.gguf"
-    assert started.value.post_data_json["engine"] == "llamacpp"
-    assert started.value.post_data_json["name"] == "local/chat"
+    sent = started.value.post_data_json
+    assert sent["ref"] == "hf:unsloth/Qwen3.5-0.8B-GGUF/Qwen3.5-0.8B-Q4_K_M.gguf" and sent["engine"] == "llamacpp"
+    assert sent["name"] == "local/chat" and sent["reasoning"] == "off" and sent["title"] == "Qwen3.5 0.8B"
+    assert "use_reserve" not in sent
     dialog.get_by_role("link", name="Open Chat").wait_for()
+
+
+def test_get_and_run_offers_start_anyway_when_only_the_ram_reserve_is_short(ui):
+    ui.fake_json("**/hub/running", {"running": [], "names": {}, "budget": {}})
+    ui.fake_job("**/hub/get-and-run", "job-reserve", None, label="Get & run Qwen3.5 0.8B")
+    ui.jobs["job-reserve"].update(state="failed", metrics={"use_reserve": True},
+                                  error="Not enough memory. RAM: needs 0.5 GB, 0.0 GB can be freed (5.4 GB is free and "
+                                        "LocalDeploy keeps 6.0 GB of it for other programs).")
+    page = ui.open("")
+    page.get_by_role("button", name="Start a quick chat").click()
+    dialog = page.get_by_role("dialog")
+    dialog.get_by_role("button", name="Get & run", exact=True).click()
+    anyway = dialog.get_by_role("button", name="Start anyway")
+    anyway.wait_for()
+    with page.expect_request("**/hub/get-and-run") as again:
+        anyway.click()
+    assert again.value.post_data_json["use_reserve"] is True
 
 
 def test_home_shows_memory_doctor_and_picks_the_best_model(ui):
@@ -211,7 +228,8 @@ def test_home_shows_memory_doctor_and_picks_the_best_model(ui):
     page.get_by_role("button", name="Pick the best model for me").first.click()
     dialog = page.get_by_role("dialog")
     dialog.get_by_role("heading", name="Qwen3.5 9B").wait_for()
-    dialog.get_by_text("32,768 tokens").wait_for()
+    dialog.get_by_test_id("getrun-details").locator("summary").click()  # the context is under Details
+    dialog.get_by_text("32,768 tokens of context", exact=False).wait_for()
     start = dialog.get_by_role("button", name="Get & run", exact=True)
     dialog.get_by_role("checkbox", name="Replace local/coder").wait_for()
     assert start.is_disabled()

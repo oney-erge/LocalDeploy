@@ -1149,3 +1149,34 @@ def test_cancelling_get_and_run_pauses_its_download(monkeypatch):
     with pytest.raises(Cancelled):
         downloads.wait("dl-1", Job())
     assert paused == ["dl-1"], "the download stops with Get & run; Get & run again resumes it"
+
+
+def test_start_anyway_lets_a_model_use_the_ram_reserve_down_to_a_floor(hub_config, monkeypatch):
+    from localdeploy.hub import estimator
+
+    monkeypatch.setattr(estimator, "estimate", lambda dep, machine=None: {"vram_mb": 0, "ram_mb": 512, "basis": "gguf"})
+    # A busy machine: 5.4 GB of RAM is free, LocalDeploy keeps 6 GB free for other programs (a 135M model was refused).
+    machine = {"vram_free_mb": 20000, "vram_reserve_mb": 1536, "ram_available_mb": 5500, "ram_reserve_mb": 6144}
+    dep = config.get_deployment("small")
+    refused = scheduler.plan(dep, current=[], machine=machine)
+    assert not refused["fits"] and refused["use_reserve"], "only the reserve is in the way"
+    assert "5.4 GB is free" in refused["reason"] and "Settings, Memory budget" in refused["reason"]
+    assert "config.json" not in refused["reason"]
+    assert scheduler.plan(dict(dep, use_reserve=True), current=[], machine=machine)["fits"], "Start anyway"
+    tight = dict(machine, ram_available_mb=1200)
+    assert not scheduler.plan(dict(dep, use_reserve=True), current=[], machine=tight)["fits"], "1 GB always stays free"
+    assert not scheduler.plan(dep, current=[], machine=tight)["use_reserve"], "Start anyway would not help: not offered"
+
+
+def test_llamacpp_reasoning_setting_sets_the_default_for_requests(tmp_path, monkeypatch):
+    exe = tmp_path / "llama-server.exe"
+    exe.write_text("")
+    model = moe_gguf(tmp_path / "m.gguf")
+    monkeypatch.setattr(llamacpp, "find_server", lambda binary=None: exe)
+    help_text = "--jinja\n-rea,  --reasoning [on|off|auto]   Use reasoning/thinking in the chat\n--reasoning-budget N  budget\n"
+    monkeypatch.setattr(llamacpp, "server_help", lambda e: help_text)
+    dep = {"id": "d", "model": str(model), "kind": "chat", "settings": {"reasoning": "off"}}
+    assert "--reasoning off" in " ".join(llamacpp.ENGINE.command(dep, 8101))
+    assert "--reasoning" not in " ".join(llamacpp.ENGINE.command({**dep, "settings": {}}, 8101))
+    monkeypatch.setattr(llamacpp, "server_help", lambda e: "--jinja\n--reasoning-budget N  budget\n")
+    assert "--reasoning off" not in " ".join(llamacpp.ENGINE.command(dep, 8101)), "a build without the flag"

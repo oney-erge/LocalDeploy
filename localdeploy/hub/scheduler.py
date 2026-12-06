@@ -27,7 +27,15 @@ READY_TIMEOUT = 1800
 
 
 class NoRoom(EngineError):
-    pass
+    """Not enough memory. ``use_reserve``: the model would fit if it may use LocalDeploy's RAM reserve (Start anyway)."""
+
+    def __init__(self, message: str, use_reserve: bool = False) -> None:
+        super().__init__(message)
+        self.use_reserve = use_reserve
+
+
+# A deployment started with "Start anyway" (``use_reserve``) may use the RAM reserve down to this much.
+RESERVE_FLOOR_MB = 1024
 
 
 class Busy(EngineError):
@@ -275,7 +283,11 @@ def plan(dep: Dict[str, Any], current: Optional[List[Dict[str, Any]]] = None, ma
     need_ram = int(est.get("ram_mb") or 0)
     # Never below zero: a model that needs no VRAM fits on a machine without a GPU (or with unified memory).
     free_vram = max(0, (machine.get("vram_free_mb") or 0) - machine["vram_reserve_mb"])
-    free_ram = max(0, (machine.get("ram_available_mb") or 0) - machine["ram_reserve_mb"])
+    reserve_ram = machine["ram_reserve_mb"]
+    if dep.get("use_reserve"):
+        reserve_ram = min(reserve_ram, RESERVE_FLOOR_MB)  # its owner chose Start anyway for it
+    available_ram = machine.get("ram_available_mb") or 0
+    free_ram = max(0, available_ram - reserve_ram)
     evict: List[Dict[str, Any]] = []
     blocked: List[str] = []
     if _exclusive(dep):
@@ -330,12 +342,17 @@ def plan(dep: Dict[str, Any], current: Optional[List[Dict[str, Any]]] = None, ma
         if not fits_vram:
             short.append(f"VRAM: {gb(need_vram, free_vram + freed_vram)}")
         if not fits_ram:
-            short.append(f"RAM: {gb(need_ram, free_ram + freed_ram)} (LocalDeploy keeps {machine['ram_reserve_mb'] / 1024:.1f} GB "
-                         "free for other programs; close some, or lower hub.budget.ram_reserve_mb in config.json)")
+            short.append(f"RAM: {gb(need_ram, free_ram + freed_ram)} ({available_ram / 1024:.1f} GB is free and LocalDeploy keeps "
+                         f"{reserve_ram / 1024:.1f} GB of it for other programs: close some, or keep less free in Settings, "
+                         "Memory budget)")
         busy_now = [r["dep_id"] for r in current if r.get("busy")]
         if busy_now:
             short.append(f"{', '.join(busy_now)} cannot be stopped while answering a request")
-        return {"fits": False, "estimate": est, "evict": evict, "reason": "Not enough memory. " + "; ".join(short) + "."}
+        # Only the reserve is in the way: it would start if it could use the reserve down to the floor.
+        use_reserve = (fits_vram and not fits_ram and reserve_ram > RESERVE_FLOOR_MB
+                       and need_ram <= max(0, available_ram - RESERVE_FLOOR_MB) + freed_ram)
+        return {"fits": False, "estimate": est, "evict": evict, "use_reserve": use_reserve,
+                "reason": "Not enough memory. " + "; ".join(short) + "."}
     return {"fits": True, "estimate": est, "evict": evict, "reason": "fits" if not evict else f"after stopping {', '.join(r['dep_id'] for r in evict)}"}
 
 
@@ -444,7 +461,7 @@ def start(dep_id: str, job: Any = None, reason: str = "requested", protect: Opti
             raise EngineError(f"The model for {dep_id} is not on this machine ({dep.get('model')}). Pull or download it first.")
         decision = plan(dep, protect=protect)
         if not decision["fits"]:
-            raise NoRoom(decision["reason"])
+            raise NoRoom(decision["reason"], bool(decision.get("use_reserve")))
         for victim in decision["evict"]:
             # Sleeping keeps the weights in RAM; a deployment that runs alone needs that RAM too, so stop instead.
             if victim.get("exclusive") or _exclusive(dep) or not get_engine(victim["engine"]).supports_sleep:
