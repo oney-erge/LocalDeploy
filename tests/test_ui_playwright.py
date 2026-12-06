@@ -699,3 +699,14 @@ def test_settings_changes_the_memory_reserve(ui):
     page.get_by_role("button", name="Use defaults").click()
     page.wait_for_timeout(300)
     assert saved[-1] == {"reset": True}
+
+
+def test_empty_chat_offers_the_quick_chat(ui):
+    ui.fake_json("**/v1/models", {"object": "list", "data": []})
+    ui.fake_json("**/hub/running", {"running": [], "names": {}, "budget": {}})
+    page = ui.open("chat")
+    page.get_by_role("link", name="Start a quick chat").click()
+    dialog = page.get_by_role("dialog", name="Start a quick chat")
+    dialog.wait_for()
+    dialog.get_by_text("740 MB", exact=False).wait_for()
+    assert "start=" not in page.url, "the link's parameter is used once, not kept in the address"

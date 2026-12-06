@@ -423,8 +423,12 @@ export default function ChatPage() {
           ) : (
             <>
               <h2 className="font-semibold">Add a model to start chatting</h2>
-              <p className="mt-1 text-sm text-muted">Discover models that fit this machine, or add one you already have from Library.</p>
-              <div className="mt-3 flex flex-wrap gap-3 text-sm font-medium text-accent">
+              <p className="mt-1 text-sm text-muted">
+                The quickest way is a small model (0.7 GB) that runs on this computer. Or find one that fits this machine, or
+                add one you already have from Library.
+              </p>
+              <div className="mt-3 flex flex-wrap items-center gap-3 text-sm font-medium text-accent">
+                <Link className={buttonStyles({ variant: "primary" })} to="/?start=quick-chat">Start a quick chat</Link>
                 <Link className="underline" to="/discover">Find a model</Link>
                 <Link className="underline" to="/library">Open Library</Link>
               </div>
