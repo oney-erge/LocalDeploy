@@ -1,10 +1,10 @@
 fastapi==0.165.0
-uvicorn==0.54.0
+uvicorn==0.55.0
 requests==2.34.2
 python-dotenv==1.2.4
 pydantic==2.14.4
 python-multipart==0.0.34
-huggingface_hub==2.4.0
+huggingface_hub==2.5.0
 psutil==7.2.2
 pyyaml==6.0.4
 mcp==1.30.0
