@@ -653,14 +653,19 @@ class GetAndRunRequest(BaseModel):
     check: bool = True
     device: Optional[str] = None  # decision models: auto, cpu or gpu
     quantize: Optional[str] = None  # make this quantization once from a BF16/F16 GGUF (for example Q4_K_M)
+    use_reserve: bool = False  # Start anyway: the model may use the RAM LocalDeploy keeps free for other programs
+    reasoning: Optional[str] = None  # llama.cpp chat models: "off" answers without thinking unless a request asks
+    title: Optional[str] = None  # the model's name for the job's label ("Get & run Qwen3.5 0.8B")
 
 
 @router.post("/get-and-run")
 def get_and_run_route(req: GetAndRunRequest) -> Dict[str, Any]:
-    return _job("get-and-run", f"Get & run {req.ref}",
+    if req.reasoning not in (None, "on", "off", "auto"):
+        return {"success": False, "error": "reasoning is on, off or auto."}
+    return _job("get-and-run", f"Get & run {req.title or req.ref}",
                 lambda job: getrun.get_and_run(job, req.ref, req.engine, req.use_case, req.name, req.context,
                                                req.take_use_case_name, req.client_default, req.check, req.device,
-                                               req.quantize), req.ref)
+                                               req.quantize, req.use_reserve, req.reasoning), req.ref)
 
 
 class PickBestRequest(BaseModel):

@@ -294,13 +294,16 @@ class LlamaCppEngine(Engine):
         shutil.rmtree(staging, ignore_errors=True)
         staging.mkdir(parents=True)
         downloads_dir = paths.data_dir() / "downloads"
-        for asset in assets:
+        for number, asset in enumerate(assets, 1):
             digest = asset.get("digest")
             if not digest:
                 raise EngineError(f"Release asset {asset['name']} has no published SHA-256; refusing to install it unchecked.")
             job.update(phase="download")
             job.log(f"downloading {asset['name']} ({asset['size'] / 1e6:.0f} MB)")
-            archive = download.fetch(asset["browser_download_url"], downloads_dir / asset["name"], digest, job=job)
+            # The progress line names what it is, not the archive ("cudart-llama-bin-win-cuda-13.5-x64.zip").
+            part = f", part {number} of {len(assets)}" if len(assets) > 1 else ""
+            archive = download.fetch(asset["browser_download_url"], downloads_dir / asset["name"], digest, job=job,
+                                     label=f"the llama.cpp engine ({label} build{part})")
             extract_archive(archive, staging)
         # Some archives put the files in a sub-folder; flatten it so llama-server sits at the top.
         exe = next(staging.rglob(_EXE), None)
@@ -532,6 +535,9 @@ class LlamaCppEngine(Engine):
         if kind == "chat":
             if settings.get("jinja"):
                 add("--jinja")
+            if settings.get("reasoning") in ("on", "off", "auto"):
+                # The default for requests that do not say; a request can still ask (chat_template_kwargs.enable_thinking).
+                add("--reasoning", settings["reasoning"])
             if settings.get("cache_reuse"):
                 add("--cache-reuse", settings["cache_reuse"])
             if settings.get("slot_persist"):

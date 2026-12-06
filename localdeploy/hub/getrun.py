@@ -110,9 +110,11 @@ def default_context(use_case: str, run_ref: str) -> int:
 
 def get_and_run(job: Any, ref: str, engine: str, use_case: str = "chat", name: Optional[str] = None,
                 context: Optional[int] = None, take_use_case_name: bool = False, client_default: Optional[str] = None,
-                check: bool = True, device: Optional[str] = None, quantize: Optional[str] = None) -> Dict[str, Any]:
+                check: bool = True, device: Optional[str] = None, quantize: Optional[str] = None,
+                use_reserve: bool = False, reasoning: Optional[str] = None) -> Dict[str, Any]:
     """``device`` (auto, cpu, gpu) places a decision model; ``quantize`` (for example Q4_K_M) makes that file once from
-    a downloaded BF16/F16 GGUF and runs it."""
+    a downloaded BF16/F16 GGUF and runs it. ``use_reserve`` (Start anyway) lets the model use LocalDeploy's RAM reserve;
+    ``reasoning`` ("off") is a llama.cpp chat model's default for requests that do not ask to think."""
     steps = plan(ref, engine, use_case)
     result: Dict[str, Any] = {"ref": ref, "engine": engine}
     if quantize and not (ref.startswith("hf:") and ref.endswith(".gguf")):
@@ -147,6 +149,10 @@ def get_and_run(job: Any, ref: str, engine: str, use_case: str = "chat", name: O
             fields["context"] = int(context)
         elif fields.get("engine") == "llamacpp" and fields.get("kind", "chat") == "chat" and not (existing or {}).get("context"):
             fields["context"] = default_context(use_case, run_ref)
+        if use_reserve:
+            fields["use_reserve"] = True
+        if reasoning and fields.get("engine") == "llamacpp" and fields.get("kind", "chat") == "chat":
+            fields["settings"] = {**((existing or {}).get("settings") or {}), "reasoning": reasoning}
         if fields.get("kind") == "decision":
             from . import decisions, gguf
 
@@ -180,7 +186,12 @@ def get_and_run(job: Any, ref: str, engine: str, use_case: str = "chat", name: O
     _ensure_llamacpp(job, dep_id)
     job.update(phase="start", message=f"Starting {dep_id}")
     if not scheduler.is_running(dep_id):
-        scheduler.start(dep_id, job=job, reason="get and run")
+        try:
+            scheduler.start(dep_id, job=job, reason="get and run")
+        except scheduler.NoRoom as exc:
+            if exc.use_reserve:
+                job.update(metrics={"use_reserve": True})  # the UI offers Start anyway
+            raise
     if check:
         job.update(phase="check", message="Quick check")
         result["quickcheck"] = quickcheck.run(dep_id, job=job)

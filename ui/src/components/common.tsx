@@ -180,7 +180,7 @@ export function JobView({ jobId, onDone, compact, refreshOnDone = true }: {
       {job.error && <ErrorNote className="mt-2" error={job.error} />}
       <ErrorNote className="mt-2" error={error || (cancel.variables === jobId && cancel.error)} />
       {!compact && job.log && job.log.length > 0 && (
-        <details className="mt-2" open={running}>
+        <details className="mt-2">{/* the progress line says what is happening; the log is there for whoever wants it */}
           <summary className="cursor-pointer text-xs text-muted">Log ({job.log.length} lines)</summary>
           <pre className="mt-1 max-h-48 overflow-y-auto whitespace-pre-wrap wrap-anywhere font-mono text-xs text-muted">{job.log.slice(-40).join("\n")}</pre>
         </details>

@@ -23,21 +23,39 @@ them on your machine. Your tools reach them under names that never change, such
 as `local/coder`, through OpenAI, Anthropic and Ollama-compatible APIs.
 Everything runs locally: no cloud inference, no telemetry.
 
-## Quick start
+## Quick start: your first model in 5 steps
 
-```bash
-pip install localdeploy
-localdeploy                 # opens http://localhost:8000/ui
-```
+The model runs on your computer: what you type stays there, it works offline once
+downloaded, and there is no account and nothing to pay. It takes a few minutes,
+most of them the download.
+
+![The five steps: install, start, Start a quick chat, Get & run, then chat with the model.](docs/assets/first-model.webp)
+
+1. **Install it** (Python 3.11 or newer):
+
+   ```bash
+   pip install localdeploy
+   ```
+
+2. **Start it.** Your browser opens LocalDeploy. Keep the window open while you use it.
+
+   ```bash
+   localdeploy
+   ```
+
+3. **On Home, click Start a quick chat.** It offers Qwen3.5 0.8B, a small model
+   (0.7 GB) that answers right away. For a model chosen for your machine and what
+   you need, use **Pick the best model for me** instead.
+4. **Click Get & run.** LocalDeploy downloads the model and llama.cpp, the program
+   that runs it, then starts it. On a 100 Mbit/s connection this took 2 minutes 14
+   seconds.
+5. **Click Open Chat** and ask something, or click one of the example questions.
 
 LocalDeploy pins its dependencies. To keep it apart from your other Python projects, install it with
-`pipx install localdeploy` or `uv tool install localdeploy` instead.
-
-On Home, select Chat, choose **Pick the best model for me**, review the download,
-and select **Get & run**. Open Chat and try “Hello, what can you help me with?”
-The welcome page can install llama.cpp for your GPU or CPU. Ollama is needed
-for models pulled from the Ollama library. CPU-only machines can run smaller
-models, though responses may be slower. Other ways in:
+`pipx install localdeploy` or `uv tool install localdeploy` instead. No Python? On Windows, download
+this repository (Code, then Download ZIP), unzip it and double-click `run.bat`: it offers to install
+Python for you. Ollama is optional: it adds the models of the Ollama library. CPU-only machines run
+smaller models, more slowly. Other ways in:
 
 | | |
 |---|---|

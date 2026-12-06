@@ -162,7 +162,8 @@ function Install-PythonGuide {
 
 function Install-OllamaGuide {
     Write-Host ""
-    Write-Host "Ollama is required to pull and serve models, but was not found on this system." -ForegroundColor Yellow
+    Write-Host "Ollama was not found. It is optional: LocalDeploy runs models with llama.cpp, which it installs itself." -ForegroundColor Yellow
+    Write-Host "Install Ollama too if you want models from the Ollama library."
     Write-Host ""
 
     $hasWinget = Get-Command winget -ErrorAction SilentlyContinue
@@ -170,14 +171,14 @@ function Install-OllamaGuide {
         Write-Host "Choose an installation method:" -ForegroundColor Cyan
         Write-Host "  [1] Install automatically via winget (recommended)"
         Write-Host "  [2] Open ollama.com download page"
-        Write-Host "  [Q] Skip for now (you won't be able to pull or serve models)"
+        Write-Host "  [Enter] Skip (recommended if you are not sure)"
         Write-Host ""
         $choice = Read-Host "Your choice"
     }
     else {
         Write-Host "winget not available. Choose how to install Ollama:" -ForegroundColor Cyan
         Write-Host "  [1] Open ollama.com download page"
-        Write-Host "  [Q] Skip for now"
+        Write-Host "  [Enter] Skip (recommended if you are not sure)"
         Write-Host ""
         $choice = Read-Host "Your choice"
         # remap so option 1 opens the browser
@@ -214,7 +215,7 @@ function Install-OllamaGuide {
         }
         default {
             Write-Host ""
-            Write-Host "Skipping Ollama install. Pulling and serving models will fail until it's installed." -ForegroundColor Yellow
+            Write-Host "Skipping Ollama. Models from Hugging Face run with llama.cpp; install Ollama later for the Ollama library." -ForegroundColor Yellow
             return $null
         }
     }
@@ -359,7 +360,7 @@ if (-not $ollama -and -not $SkipInstall -and $CanPrompt) {
     $ollama = Install-OllamaGuide
 }
 if (-not $ollama) {
-    Write-Warning "Ollama was not found. Install it from https://ollama.com/download (or: winget install Ollama.Ollama), then re-run this script."
+    Write-Host "Ollama was not found (optional). For models from the Ollama library, install it from https://ollama.com/download (or: winget install Ollama.Ollama)."
 }
 elseif (-not (Test-Http "http://localhost:11434/api/tags" -Timeout 5)) {
     Write-Step "Starting Ollama"

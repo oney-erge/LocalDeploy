@@ -43,6 +43,7 @@ The scheduler (`localdeploy/hub/scheduler.py`) admits each start against the VRA
 - **Exclusive deployments** (Strata) stop everything else first. The engine's own memory check then decides whether it can start.
 - **Changed settings** (an edited profile or deployment) restart a server on its next request, once it is idle.
 - **Footprints are measured** after each start and replace the estimate next time. A start where llama.cpp had to put part of the model in RAM is recorded separately, so it never lowers the estimate.
+- **The RAM reserve** (Settings, Memory budget) is kept free for other programs. A model that fits in free RAM but not in the reserve is refused with how much is free; Get & run then offers **Start anyway**, which sets `use_reserve` on that deployment so it may use the reserve down to its last 1 GB, on this start and later ones.
 - **Idle deployments are unloaded** after `ttl_minutes` (0 = never). vLLM is put to sleep instead: it frees VRAM and keeps the weights in RAM. Ollama unloads by itself through `keep_alive`.
 - **Deployments survive a gateway restart.** Processes run detached, and the next gateway adopts them.
 
@@ -96,6 +97,10 @@ wake) otherwise; `settings.sleep_level` forces one. **Warm page cache** (`"hub":
 true}}`, off by default) reads the two most recently used stopped llama.cpp models into the operating system's file
 cache after a minute without requests, at a limited rate and at most every six hours per file, so their next start
 reads from memory; the OS drops those pages first when RAM is needed.
+
+A llama.cpp chat deployment's `settings.reasoning` (`on`, `off` or `auto`) is the default for requests that do not
+say whether to think (`--reasoning`); a request can still ask (`chat_template_kwargs.enable_thinking`). Home's quick chat
+sets it to `off`, so the small starter model answers at once, even on a CPU.
 
 ## Library
 

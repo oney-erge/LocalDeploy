@@ -122,7 +122,7 @@ export type Job = {
   error?: string | null;
   elapsed_seconds?: number;
   log?: string[];
-  metrics?: { bytes?: number; total_bytes?: number; speed_mb_s?: number; eta_seconds?: number } | null;
+  metrics?: { bytes?: number; total_bytes?: number; speed_mb_s?: number; eta_seconds?: number; use_reserve?: boolean } | null;
 };
 
 export const jobDone = (job: Job) => !["queued", "running"].includes(job.state);

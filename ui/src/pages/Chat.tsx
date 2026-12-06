@@ -22,7 +22,8 @@ import {
 import { MarkdownTextPrimitive } from "@assistant-ui/react-markdown";
 import { ArrowUp, Brain, Columns2, Copy, ImagePlus, RotateCcw, Square, Wrench, X } from "lucide-react";
 import { api, ApiError, streamChat, type ChatMessage } from "../lib/api";
-import { Button, Card, Field, Input, Select, Spinner, Textarea } from "../components/ui";
+import { cn } from "../lib/format";
+import { Button, Card, Field, Input, Select, Spinner, Textarea, buttonStyles } from "../components/ui";
 import { ErrorNote, PageHeader } from "../components/common";
 
 type Settings = {
@@ -225,13 +226,35 @@ function AssistantMessage() {
   );
 }
 
+// One click asks: a first-time user sees what a local model can do before thinking of a question.
+const EXAMPLES = [
+  "What can you help me with?",
+  "Write a short, friendly note inviting my neighbours to a barbecue",
+  "Explain how a rainbow forms, in simple words",
+];
+
 function Thread({ title, composer }: { title?: string; composer: boolean }) {
   return (
     <ThreadPrimitive.Root className="flex h-full min-h-0 min-w-0 flex-col">
       {title && <p className="mb-2 truncate text-sm font-medium">{title}</p>}
       <ThreadPrimitive.Viewport className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto rounded-lg border border-line bg-panel-2/50 p-3">
         <ThreadPrimitive.Empty>
-          <p className="m-auto text-sm text-muted">Ask something. Answers stream in, with their speed below.</p>
+          <div className="m-auto flex max-w-md flex-col items-center gap-3 text-center text-sm text-muted">
+            <p>
+              Ask something. The model runs on this computer: what you type stays here, and it works without the internet.
+              Answers stream in, with their speed below.
+            </p>
+            {composer && (
+              <div className="flex flex-wrap justify-center gap-2" aria-label="Example questions">
+                {EXAMPLES.map((prompt) => (
+                  <ThreadPrimitive.Suggestion key={prompt} prompt={prompt} send
+                    className={cn(buttonStyles({ variant: "secondary", size: "sm" }), "h-auto rounded-full border-accent/50 bg-panel py-1.5 whitespace-normal hover:border-accent")}>
+                    {prompt}
+                  </ThreadPrimitive.Suggestion>
+                ))}
+              </div>
+            )}
+          </div>
         </ThreadPrimitive.Empty>
         <ThreadPrimitive.Messages components={{ UserMessage, AssistantMessage }} />
       </ThreadPrimitive.Viewport>
