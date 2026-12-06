@@ -10,6 +10,11 @@ All notable changes to this project should be documented here.
   FastMCP became MCPServer; `mcp` 1 still works. With `mcp` 2 a tool that failed (LocalDeploy not running, a refused
   operation) gave the agent no answer at all over stdio; every failure now reaches it as a readable error.
   `httpx`, which LocalDeploy's MCP code uses and `mcp` 1 used to bring along, is now a direct requirement.
+- **Chat without a model** offers Start a quick chat (it opens the quick chat on Home), not only Discover and Library.
+- **Get & run's next step stays under the pointer:** when the model was ready, Get & run's button left and Close slid
+  into its place; Open Chat (or Try it) now takes that place.
+- **No double llama.cpp notice:** on a first start, Setup check repeated the welcome card's "llama.cpp is not installed"
+  for the few seconds the engines were still being checked.
 
 ## 0.9.0 - 2026-12-06
 

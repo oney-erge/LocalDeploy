@@ -147,12 +147,17 @@ export function GetAndRun({ variant, useCase, pick, projector, title, reasoning,
         </div>
       </details>
       <div className="flex flex-wrap items-end gap-2">
-        {!done && (
+        {/* Once it is ready, the next step takes Get & run's place, so Close never slides under the pointer. */}
+        {!done ? (
           <Button variant={reserveOnly ? "secondary" : "primary"} busy={start.isPending} disabled={active || !names.isSuccess || mustConfirm} onClick={() => start.mutate(false)}>
             <Download className="h-4 w-4" aria-hidden />
             {retry ? "Retry Get & run" : "Get & run"}
           </Button>
-        )}
+        ) : chatsAfter ? (
+          <Link className={buttonStyles({ variant: "primary" })} to={`/chat?model=${encodeURIComponent(name.trim())}`} onClick={onClose}>Open Chat</Link>
+        ) : decision ? (
+          <Link className={buttonStyles({ variant: "primary" })} to={`/decide?model=${encodeURIComponent(name.trim())}`} onClick={onClose}>Try it</Link>
+        ) : null}
         {onClose && <Button variant="ghost" onClick={onClose}>Close</Button>}
       </div>
       {existing && !active && !done && (
@@ -179,10 +184,6 @@ export function GetAndRun({ variant, useCase, pick, projector, title, reasoning,
       )}
       {done && (
         <div className="flex flex-wrap items-center gap-3 text-sm font-medium text-accent">
-          {chatsAfter && (
-            <Link className={buttonStyles({ variant: "primary" })} to={`/chat?model=${encodeURIComponent(name.trim())}`} onClick={onClose}>Open Chat</Link>
-          )}
-          {decision && <Link className={buttonStyles({ variant: "primary" })} to={`/decide?model=${encodeURIComponent(name.trim())}`} onClick={onClose}>Try it</Link>}
           <Link className="underline" to="/run" onClick={onClose}>View deployment</Link>
         </div>
       )}

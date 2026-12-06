@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip as ChartTooltip, XAxis, YAxis } from "recharts";
 import { CheckCircle2, Cpu, Sparkles, Square, Wrench } from "lucide-react";
 import { api, ok, type Budget, type DoctorIssue, type Engine, type Pick, type Resident } from "../lib/api";
@@ -362,7 +362,12 @@ function Monitor() {
 
 export default function HomePage() {
   const [review, setReview] = useState<PickRequest | null>(null);
-  const [quickStart, setQuickStart] = useState(false);
+  // ?start=quick-chat (Chat's empty page links here) opens the quick chat straight away.
+  const [params, setParams] = useSearchParams();
+  const [quickStart, setQuickStart] = useState(params.get("start") === "quick-chat");
+  useEffect(() => {
+    if (params.has("start")) setParams((current) => { current.delete("start"); return current; }, { replace: true });
+  }, [params, setParams]);
   const running = useQuery({
     queryKey: ["running"],
     queryFn: () => api.get<{ running: Resident[]; budget: Budget; names?: Record<string, string> }>("/hub/running"),
@@ -395,7 +400,8 @@ export default function HomePage() {
             <PickBest onReview={setReview} />
           </Card>
         )}
-        <Doctor engineInstallShown={firstRun && engines.isSuccess && engines.data.engines.some((engine) => engine.name === "llamacpp" && !engine.installed)} />
+        {/* While the welcome card checks the engines it speaks for llama.cpp; Setup check said it again for a few seconds. */}
+        <Doctor engineInstallShown={firstRun && (engines.isPending || (engines.isSuccess && engines.data.engines.some((engine) => engine.name === "llamacpp" && !engine.installed)))} />
         <Monitor />
       </div>
       {review && <Recommendation {...review} onClose={() => setReview(null)} />}
