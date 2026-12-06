@@ -11,6 +11,7 @@ checks are answered by the gateway, which reaches model catalogs only when it is
 local)."""
 from __future__ import annotations
 
+import functools
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -106,9 +107,18 @@ async def _deployment_for(gateway: Gateway, name: str) -> str:
     return name
 
 
+def _lowlevel(server: Any) -> Any:
+    """The protocol-level server under the high-level one (mcp 2 renamed the attribute)."""
+    return getattr(server, "_lowlevel_server", None) or server._mcp_server  # noqa: SLF001
+
+
 def build_server(gateway: Gateway, allow_changes: Optional[bool] = None) -> Any:
-    """The FastMCP server with LocalDeploy's tools, reading through ``gateway``."""
-    from mcp.server.fastmcp import FastMCP
+    """The MCP server with LocalDeploy's tools, reading through ``gateway``. mcp 2 renamed FastMCP to MCPServer and
+    takes the version as an argument; mcp 1 is still accepted."""
+    try:
+        from mcp.server.mcpserver import MCPServer as Server
+    except ImportError:
+        from mcp.server.fastmcp import FastMCP as Server
 
     if allow_changes is None:
         allow_changes = env_bool("LOCALDEPLOY_MCP_ALLOW_CHANGES", False)
@@ -117,24 +127,46 @@ def build_server(gateway: Gateway, allow_changes: Optional[bool] = None) -> Any:
                if allow_changes else "These tools never download, start or stop anything; tell the user to do that in LocalDeploy.")
     from . import __version__
 
-    # FastMCP configures the root logger (a handler at INFO) when it is created; inside the gateway that would reroute
-    # and reformat every library's logs. Keep the process's logging as it was.
+    # The SDK configures the root logger (a handler at INFO) when the server is created; inside the gateway that would
+    # reroute and reformat every library's logs. Keep the process's logging as it was.
     root = logging.getLogger()
     handlers, level = list(root.handlers), root.level
-    server = FastMCP("LocalDeploy", instructions=(
+    server = Server("LocalDeploy", instructions=(
         "LocalDeploy on this machine: the model names it serves, what is running, the hardware, the local library, and "
         "which models fit. Use search_models or recommend_models to find a model, check_fit to size one file, and "
         "list_models for the names an OpenAI- or Anthropic-compatible client can call. " + changes))
     root.handlers[:] = handlers
     root.setLevel(level)
-    server._mcp_server.version = __version__  # noqa: SLF001 - clients show the server's version, not the SDK's
+    _lowlevel(server).version = __version__  # clients show the server's version, not the SDK's
+    try:
+        from mcp.server.mcpserver.exceptions import ToolError
+    except ImportError:
+        from mcp.server.fastmcp.exceptions import ToolError
 
-    @server.tool()
+    def tool() -> Callable:
+        """``server.tool()`` for a tool whose failures reach the agent as a readable error ("LocalDeploy is not running
+        at ..."). mcp 2 answers only a ToolError that way: any other exception became an internal error, and a stdio
+        client got no answer at all."""
+        register = server.tool()
+
+        def wrap(func: Callable) -> Callable:
+            @functools.wraps(func)
+            async def run(*args: Any, **kwargs: Any) -> Any:
+                try:
+                    return await func(*args, **kwargs)
+                except ToolError:
+                    raise
+                except Exception as exc:  # noqa: BLE001 - every failure is a message the agent can act on
+                    raise ToolError(str(exc) or exc.__class__.__name__) from exc
+            return register(run)
+        return wrap
+
+    @tool()
     async def status() -> dict:
         """Check that the gateway is up, and which engines (Ollama, llama.cpp) it can reach."""
         return await gateway.request("GET", "/health")
 
-    @server.tool()
+    @tool()
     async def list_models(detail: bool = False) -> dict:
         """List the model names the gateway serves, such as local/coder. Clients call these names.
 
@@ -144,17 +176,17 @@ def build_server(gateway: Gateway, allow_changes: Optional[bool] = None) -> Any:
         data = await gateway.request("GET", "/v1/models")
         return data if detail else _compact_models(data)
 
-    @server.tool()
+    @tool()
     async def running_models() -> dict:
         """Show the models running now, the memory they hold, and the GPU and RAM budget left."""
         return await gateway.request("GET", "/hub/running")
 
-    @server.tool()
+    @tool()
     async def hardware() -> dict:
         """Show the hardware the gateway detected: GPUs and their memory, RAM, CPU and disk."""
         return await gateway.request("GET", "/system/hardware")
 
-    @server.tool()
+    @tool()
     async def library(detail: bool = False) -> dict:
         """List the models already on this machine (every engine): size, quantization, and what uses each one.
 
@@ -164,7 +196,7 @@ def build_server(gateway: Gateway, allow_changes: Optional[bool] = None) -> Any:
         data = await gateway.request("GET", "/hub/library")
         return data if detail else _compact_library(data)
 
-    @server.tool()
+    @tool()
     async def search_models(query: str, source: Optional[str] = None, use_case: Optional[str] = None, limit: int = 10) -> dict:
         """Search for models across Hugging Face, the Ollama library, ModelScope, LM Studio's picks, Strata, llmfit
         and LocalDeploy's curated list.
@@ -178,7 +210,7 @@ def build_server(gateway: Gateway, allow_changes: Optional[bool] = None) -> Any:
         return await gateway.request("GET", "/hub/discover", {"q": query, "source": source, "use_case": use_case,
                                                               "limit": _limit(limit, 30)}, timeout=_REMOTE)
 
-    @server.tool()
+    @tool()
     async def recommend_models(use_case: str = "coding", prefer: str = "balanced", limit: int = 3) -> dict:
         """Recommend models that fit this machine's GPU and RAM for a use case, ranked by expected quality and speed.
 
@@ -191,7 +223,7 @@ def build_server(gateway: Gateway, allow_changes: Optional[bool] = None) -> Any:
         return await gateway.request("GET", "/hub/recommend", {"use_case": use_case, "prefer": prefer,
                                                                "limit": _limit(limit, 10)}, timeout=_REMOTE)
 
-    @server.tool()
+    @tool()
     async def decide(state: str, question: str, options: Optional[Dict[str, str]] = None, model: Optional[str] = None) -> dict:
         """Ask a decision model a typed question about a text: it answers with a probability for every option, in about
         a second on a CPU, without generating text. Use it to classify or route a message.
@@ -210,7 +242,7 @@ def build_server(gateway: Gateway, allow_changes: Optional[bool] = None) -> Any:
             body["model"] = model
         return await gateway.request("POST", "/v1/systemone", body=body)
 
-    @server.tool()
+    @tool()
     async def check_fit(ref: str, use_case: str = "chat", context: Optional[int] = None) -> dict:
         """Estimate whether one GGUF model file fits this machine before downloading it. Reads only the file's header.
 
@@ -226,7 +258,7 @@ def build_server(gateway: Gateway, allow_changes: Optional[bool] = None) -> Any:
     if not allow_changes:
         return server
 
-    @server.tool()
+    @tool()
     async def get_and_run(ref: str, engine: str, use_case: str = "chat", name: Optional[str] = None,
                           device: Optional[str] = None, quantize: Optional[str] = None) -> dict:
         """Download a model (if it is not on this machine yet), deploy it on an engine, start it, and give it a name.
@@ -243,7 +275,7 @@ def build_server(gateway: Gateway, allow_changes: Optional[bool] = None) -> Any:
         return await gateway.request("POST", "/hub/get-and-run", body={"ref": ref, "engine": engine, "use_case": use_case,
                                                                        "name": name, "device": device, "quantize": quantize})
 
-    @server.tool()
+    @tool()
     async def start_model(name: str) -> dict:
         """Start a deployed model now (it would otherwise start on its first request). Returns a job.
 
@@ -253,7 +285,7 @@ def build_server(gateway: Gateway, allow_changes: Optional[bool] = None) -> Any:
         deployment = await _deployment_for(gateway, name)
         return await gateway.request("POST", f"/hub/deployments/{deployment}/start")
 
-    @server.tool()
+    @tool()
     async def stop_model(name: str) -> dict:
         """Stop a running model and free its memory. Every client using it loses it until it starts again: confirm
         with the user first.
@@ -264,7 +296,7 @@ def build_server(gateway: Gateway, allow_changes: Optional[bool] = None) -> Any:
         deployment = await _deployment_for(gateway, name)
         return await gateway.request("POST", f"/hub/deployments/{deployment}/stop")
 
-    @server.tool()
+    @tool()
     async def job_status(job_id: str) -> dict:
         """Show the progress and the last log lines of a job started by get_and_run or start_model.
 
@@ -323,7 +355,7 @@ def mount(app: Any) -> bool:
                                              allowed_hosts=[f"{host}:*" for host in hosts] + hosts,
                                              allowed_origins=[f"http://{host}:*" for host in hosts])
         # A session manager runs once, so each start of the app (and each test client) gets a new one.
-        manager = StreamableHTTPSessionManager(app=built["server"]._mcp_server, stateless=True,  # noqa: SLF001
+        manager = StreamableHTTPSessionManager(app=_lowlevel(built["server"]), stateless=True,
                                                json_response=True, security_settings=security)
         async with manager.run():
             endpoint.manager = manager
