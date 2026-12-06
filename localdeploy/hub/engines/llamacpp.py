@@ -458,6 +458,14 @@ class LlamaCppEngine(Engine):
     def _settings(self, dep: Dict[str, Any]) -> Dict[str, Any]:
         return {**self.default_settings(dep, self.model_info(dep)), **(dep.get("settings") or {}), **(dep.get("tuned") or {})}
 
+    def footprint(self, dep: Dict[str, Any], run: Dict[str, Any]) -> Dict[str, Optional[int]]:
+        """Measured memory of the server's own process. The scheduler used the change in the whole GPU's use while it
+        started, which counts what other programs allocated or freed meanwhile (a shared GPU skewed it by gigabytes).
+        A server in WSL is not a Windows process: None there, and the scheduler falls back to the whole-GPU change."""
+        pid = run.get("pid")
+        in_wsl = self._settings(dep).get("runtime") == "wsl"
+        return {"vram_mb": None if in_wsl else system.process_gpu_mb(pid), "ram_mb": system.process_rss_mb(pid)}
+
     def command(self, dep: Dict[str, Any], port: int) -> List[str]:
         settings = self._settings(dep)
         in_wsl = settings.get("runtime") == "wsl"
@@ -565,6 +573,13 @@ class LlamaCppEngine(Engine):
         if load_mode:
             add("--load-mode", load_mode)
         add("--metrics")
+        ttl = int(dep["ttl_minutes"]) if dep.get("ttl_minutes") is not None else self.default_ttl_minutes
+        if ttl > 0:
+            # LocalDeploy stops a server after ttl idle minutes, and leaves its servers running when it exits so the
+            # next start adopts them. Closed for good (a newcomer closes its window), nothing stopped them: a model held
+            # its GPU memory and RAM until the next restart. The server now unloads the model by itself five minutes
+            # after LocalDeploy would have, and reloads it on the next request (0.5 s for a 0.6B model).
+            add("--sleep-idle-seconds", ttl * 60 + 300)
         cmd.extend(str(a) for a in (settings.get("extra_args") or []))
         return cmd
 

@@ -42,10 +42,10 @@ The scheduler (`localdeploy/hub/scheduler.py`) admits each start against the VRA
 - **Requests hold their deployment.** A deployment that is answering a request, or whose last request ended without an answer (a timeout or a lost connection, so it may still be generating), is not stopped to make room, stopped when idle, or replaced; a stop from the UI says it is busy. A start that cannot get room any other way is refused with that reason. **Free memory** stops everything else and names what it left running.
 - **Exclusive deployments** (Strata) stop everything else first. The engine's own memory check then decides whether it can start.
 - **Changed settings** (an edited profile or deployment) restart a server on its next request, once it is idle.
-- **Footprints are measured** after each start and replace the estimate next time. A start where llama.cpp had to put part of the model in RAM is recorded separately, so it never lowers the estimate.
+- **Footprints are measured** after each start and replace the estimate next time: the server process's own GPU memory (Windows' GPU performance counters, nvidia-smi elsewhere), not the change in the whole GPU's use, which counted whatever other programs allocated meanwhile. A start where llama.cpp had to put part of the model in RAM is recorded separately, so it never lowers the estimate.
 - **The RAM reserve** (Settings, Memory budget) is kept free for other programs. A model that fits in free RAM but not in the reserve is refused with how much is free; Get & run then offers **Start anyway**, which sets `use_reserve` on that deployment so it may use the reserve down to its last 1 GB, on this start and later ones.
 - **Idle deployments are unloaded** after `ttl_minutes` (0 = never). vLLM is put to sleep instead: it frees VRAM and keeps the weights in RAM. Ollama unloads by itself through `keep_alive`.
-- **Deployments survive a gateway restart.** Processes run detached, and the next gateway adopts them.
+- **Deployments survive a gateway restart.** Processes run detached, and the next gateway adopts them. A llama.cpp server also unloads its model by itself five minutes after its idle limit (`--sleep-idle-seconds`) and reloads it on the next request, so a model does not hold memory after LocalDeploy is closed for good.
 
 ### Memory estimate
 

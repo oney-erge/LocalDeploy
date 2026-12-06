@@ -146,7 +146,9 @@ export function Dialog({
         <RDialog.Overlay className="fixed inset-0 z-40 bg-black/40" />
         <RDialog.Content
           className={cn(
-            "fixed left-1/2 top-1/2 z-50 max-h-[85vh] w-[92vw] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-line bg-panel p-5 shadow-xl",
+            // Anchored near the top, not centred: a dialog whose content grows (a job's progress, a log) grows downwards
+            // instead of jumping up and down under the pointer.
+            "fixed left-1/2 top-[7vh] z-50 max-h-[86vh] w-[92vw] -translate-x-1/2 overflow-y-auto rounded-xl border border-line bg-panel p-5 shadow-xl",
             wide ? "max-w-4xl" : "max-w-lg",
           )}
         >

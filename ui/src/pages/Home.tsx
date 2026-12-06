@@ -28,6 +28,8 @@ const STARTER_MODEL = {
   quant: "Q4_K_M",
   size_bytes: 532517120,
 };
+// Its vision projector, which Get & run downloads with it: known here, so the size shown never changes once it opens.
+const STARTER_PROJECTOR = { path: "mmproj-BF16.gguf", size: 207346528 };
 
 function PickBest({ compact, onReview }: { compact?: boolean; onReview: (request: PickRequest) => void }) {
   // A first model is most often for chatting; the full card keeps coding agents first.
@@ -399,7 +401,7 @@ export default function HomePage() {
       {review && <Recommendation {...review} onClose={() => setReview(null)} />}
       {quickStart && (
         <Dialog open onOpenChange={(open) => !open && setQuickStart(false)} title="Start a quick chat" description="Qwen3.5 0.8B is a small model that answers right away and can read images. For better answers, pick a larger model for what you need.">
-          <GetAndRun variant={STARTER_MODEL} useCase="chat" title="Qwen3.5 0.8B" reasoning="off" onClose={() => setQuickStart(false)} />
+          <GetAndRun variant={STARTER_MODEL} useCase="chat" title="Qwen3.5 0.8B" reasoning="off" projector={STARTER_PROJECTOR} onClose={() => setQuickStart(false)} />
         </Dialog>
       )}
     </>

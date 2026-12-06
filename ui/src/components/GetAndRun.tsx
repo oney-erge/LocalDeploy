@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { Download } from "lucide-react";
@@ -74,11 +74,12 @@ export function GetAndRun({ variant, useCase, pick, projector, title, reasoning,
   const listing = useQuery({
     queryKey: ["browse-files", hfRepo],
     queryFn: () => api.get<{ projectors?: { path: string; size: number }[] }>(`/hub/browse/files?repo=${encodeURIComponent(hfRepo)}`),
-    enabled: chatKind && !projector && !!hfRepo && !pick?.installed,
+    enabled: chatKind && !projector && pick?.projector === undefined && !!hfRepo && !pick?.installed,
     staleTime: 10 * 60_000,
     retry: false,
   });
-  const withProjector = chatKind ? projector || listing.data?.projectors?.[0] || null : null;
+  const fromPick = pick?.projector && !pick.projector.on_disk ? pick.projector : null;
+  const withProjector = chatKind ? projector || fromPick || (pick?.projector === undefined ? listing.data?.projectors?.[0] : null) || null : null;
   const size = !variant.size_bytes
     ? "Size unavailable"
     : withProjector
@@ -87,7 +88,12 @@ export function GetAndRun({ variant, useCase, pick, projector, title, reasoning,
   const chatsAfter = !["embed", "rerank", "decision"].includes(useCase);
   // The first llama.cpp model also brings the engine: say so before the download runs past the size shown above.
   const engines = useQuery({ queryKey: ["engines"], queryFn: () => api.get<{ engines: Engine[] }>("/hub/engines") });
-  const needsLlama = variant.engine === "llamacpp" && engines.data?.engines.some((e) => e.name === "llamacpp" && !e.installed);
+  // Decided once, when the dialog opens: the note leaving mid-download (once the engine is in) moved the whole dialog.
+  const needsLlamaAtOpen = useRef<boolean | undefined>(undefined);
+  if (needsLlamaAtOpen.current === undefined && engines.data) {
+    needsLlamaAtOpen.current = variant.engine === "llamacpp" && engines.data.engines.some((e) => e.name === "llamacpp" && !e.installed);
+  }
+  const needsLlama = needsLlamaAtOpen.current;
   return (
     <div className="flex flex-col gap-3 rounded-lg border border-line p-3">
       {/* What a newcomer needs first: how much it downloads, how much memory it takes, how fast it answers. The file,

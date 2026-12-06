@@ -197,29 +197,35 @@ def _measured_tps(ref: str, card: Dict[str, Any], hw: Dict[str, Any]) -> tuple[O
     return None, None
 
 
-def _projector_mb(ref: str, online: bool) -> int:
-    """GPU memory of the vision projector llama.cpp loads with a chat model from Hugging Face, counted as the estimator
-    counts it once the files are on disk (its size plus 256 MB). Get & run downloads the repo's first projector."""
+def _projector(ref: str, online: bool) -> Optional[Dict[str, Any]]:
+    """The vision projector llama.cpp loads with a chat model from Hugging Face ({path, size} in bytes, on_disk): the
+    one next to the file once downloaded, otherwise the repo's first, which Get & run downloads."""
     if not ref.startswith("hf:"):
-        return 0
+        return None
     from . import paths
 
     local = paths.models_dir() / ref[3:]
     try:
         if local.exists():
             siblings = [p for p in local.parent.glob("*.gguf") if "mmproj" in p.name.lower()]
-            return int(siblings[0].stat().st_size / estimator.MB) + 256 if len(siblings) == 1 else 0
+            return {"path": siblings[0].name, "size": siblings[0].stat().st_size, "on_disk": True} if len(siblings) == 1 else None
         if not online:
-            return 0
+            return None
         from .catalog.huggingface import _api
 
         repo = "/".join(ref[3:].split("/")[:2])
         tree = cached(f"hf-tree:{repo}", 6 * 3600, lambda: _api(f"models/{repo}/tree/main", recursive="true"))
-        sizes = [int((f.get("lfs") or {}).get("size") or f.get("size") or 0) for f in tree
+        found = [{"path": f["path"], "size": int((f.get("lfs") or {}).get("size") or f.get("size") or 0), "on_disk": False} for f in tree
                  if f.get("type") == "file" and f.get("path", "").lower().endswith(".gguf") and "mmproj" in f["path"].lower()]
-        return int(sizes[0] / estimator.MB) + 256 if sizes else 0
+        return found[0] if found else None
     except Exception:  # noqa: BLE001 - an estimate without the projector beats no pick
-        return 0
+        return None
+
+
+def _projector_mb(ref: str, online: bool) -> int:
+    """GPU memory of that projector, counted as the estimator counts it once the files are on disk (size plus 256 MB)."""
+    found = _projector(ref, online)
+    return int(found["size"] / estimator.MB) + 256 if found else 0
 
 
 def _evaluate(card: Dict[str, Any], variant: Dict[str, Any], use_case: str, hw: Dict[str, Any], installed: Dict[str, str],
@@ -237,6 +243,7 @@ def _evaluate(card: Dict[str, Any], variant: Dict[str, Any], use_case: str, hw: 
     available_ram = hw.get("ram_available_mb")
     vram_budget = max(0, (available_vram if available_vram is not None else hw["vram_mb"]) - hw.get("vram_reserve_mb", 1536))
     ram_budget = max(0, (available_ram if available_ram is not None else hw["ram_mb"]) - hw.get("ram_reserve_mb", estimator.default_ram_reserve_mb(hw["ram_mb"])))
+    projector: Optional[Dict[str, Any]] = None
     if engine == "strata":
         from ..strata import cli as strata_cli
 
@@ -260,8 +267,8 @@ def _evaluate(card: Dict[str, Any], variant: Dict[str, Any], use_case: str, hw: 
                 return None
             info = _approx_info(int(variant["size_bytes"]), float(card.get("params_b") or 7), card.get("active_params_b"), ctx)
         # A llama.cpp chat model from Hugging Face comes with its vision projector, which loads on the GPU too.
-        projector_mb = (_projector_mb(ref, exact) if hw["vram_mb"] and engine == "llamacpp"
-                        and use_case not in ("embed", "rerank", "decision") else 0)
+        projector = _projector(ref, exact) if engine == "llamacpp" and use_case not in ("embed", "rerank", "decision") else None
+        projector_mb = int(projector["size"] / estimator.MB) + 256 if projector and hw["vram_mb"] else 0
         placed = estimator.place(info, ctx, "q8_0", max(0, vram_budget - projector_mb) if hw["vram_mb"] else 0,
                                  gpu_runtime=bool(hw["vram_mb"]) and not hw.get("unified_memory"))
         if projector_mb:
@@ -277,7 +284,7 @@ def _evaluate(card: Dict[str, Any], variant: Dict[str, Any], use_case: str, hw: 
     slow = speed is not None and speed < MIN_TPS.get(use_case, 10) and placed["placement"] != "strata"
     return {"card": card, "variant": variant, "context": ctx, "placement": placed, "predicted_tps": tps, "slow": slow,
             "measured_tps": measured, "measurement_source": measurement_source, "installed": is_installed, "needs_ollama": needs_ollama,
-            "exact": bool(info and exact and "file_bytes" in info)}
+            "exact": bool(info and exact and "file_bytes" in info), "projector": projector}
 
 
 # Speed counts in full from this many tok/s. 60 is "fast enough to read along": past it, Balanced and Quality choose by
@@ -415,6 +422,7 @@ def recommend(use_case: str = "coding", prefer: str = "balanced", limit: int = 3
         picks.append({
             "rank": i, "score": _score(r, use_case, prefer), "model": {k: r["card"].get(k) for k in ("id", "source", "name", "description", "params_b", "active_params_b", "capabilities", "license", "url")},
             "variant": r["variant"], "engine": r["variant"]["engine"], "context": r["context"], "installed": r["installed"],
+            "projector": r.get("projector"),  # downloaded with it when not on disk: Get & run counts it in the download
             "estimate": {k: r["placement"].get(k) for k in ("placement", "vram_mb", "ram_mb")}, "exact_estimate": r["exact"],
             "predicted_tps": r["predicted_tps"], "measured_tps": r["measured_tps"], "measurement_source": r["measurement_source"], "reason": _reason(r, hw, use_case),
             "get_and_run": {"ref": r["variant"]["ref"], "engine": r["variant"]["engine"], "use_case": use_case, "context": r["context"]},
