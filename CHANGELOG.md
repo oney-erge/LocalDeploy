@@ -2,7 +2,10 @@
 
 All notable changes to this project should be documented here.
 
-## Unreleased
+## 0.9.0 - 2026-12-06
+
+Decision models and routers in the hub, research-backed speed-ups, and a first model for someone new to local
+AI. Includes 0.8.1, which was not published on its own.
 
 ### A first model for someone new to all this
 
@@ -155,6 +158,8 @@ All notable changes to this project should be documented here.
   or `uv tool install localdeploy` to keep it apart from other Python projects.
 
 ## 0.8.1
+
+Not published on its own: these changes ship in 0.9.0.
 
 ### MCP for agents
 
