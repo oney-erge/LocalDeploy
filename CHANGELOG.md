@@ -2,6 +2,15 @@
 
 All notable changes to this project should be documented here.
 
+## Unreleased
+
+### Fixes
+
+- **MCP SDK 2:** LocalDeploy's MCP server (`/mcp` on the gateway and `localdeploy-mcp`) runs on `mcp` 2.3, where
+  FastMCP became MCPServer; `mcp` 1 still works. With `mcp` 2 a tool that failed (LocalDeploy not running, a refused
+  operation) gave the agent no answer at all over stdio; every failure now reaches it as a readable error.
+  `httpx`, which LocalDeploy's MCP code uses and `mcp` 1 used to bring along, is now a direct requirement.
+
 ## 0.9.0 - 2026-12-06
 
 Decision models and routers in the hub, research-backed speed-ups, and a first model for someone new to local
