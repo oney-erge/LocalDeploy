@@ -29,7 +29,9 @@ The model runs on your computer: what you type stays there, it works offline onc
 downloaded, and there is no account and nothing to pay. It takes a few minutes,
 most of them the download.
 
-![The five steps: install, start, Start a quick chat, Get & run, then chat with the model.](docs/assets/first-model.webp)
+[![The five steps: install, start, Start a quick chat, Get & run, then chat with the model.](docs/assets/first-model.webp)](https://youtu.be/Kb5GZEjFCfU)
+
+<p align="center"><a href="https://youtu.be/Kb5GZEjFCfU">Watch the 1-minute guide at full size</a></p>
 
 1. **Install it** (Python 3.11 or newer):
 
@@ -53,8 +55,8 @@ most of them the download.
 
 LocalDeploy pins its dependencies. To keep it apart from your other Python projects, install it with
 `pipx install localdeploy` or `uv tool install localdeploy` instead. No Python? On Windows, download
-this repository (Code, then Download ZIP), unzip it and double-click `run.bat`: it offers to install
-Python for you. Ollama is optional: it adds the models of the Ollama library. CPU-only machines run
+this repository (Code, then Download ZIP), unzip it and double-click `run.bat` (if Windows warns
+about a downloaded file, confirm that you want to run it): it offers to install Python for you. Ollama is optional: it adds the models of the Ollama library. CPU-only machines run
 smaller models, more slowly. Other ways in:
 
 | | |

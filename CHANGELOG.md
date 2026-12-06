@@ -25,6 +25,18 @@ All notable changes to this project should be documented here.
   Hugging Face models), and Enter skips it. `localdeploy` says to keep its window open and how to stop it.
 - **Search** lists models named like the query first: "llama" started with Qwen3.8 27B, whose description mentions
   llama.cpp.
+- **Measured memory is the model's own:** a start was measured as the change in the whole GPU's use, which counted
+  whatever other programs allocated or freed meanwhile. On a shared GPU a 0.6B model measured 0.9 GB where its
+  process held 1.9 GB, and a 0.8B one 4.4 GB; Check fit then showed that number. llama.cpp's footprint is now its
+  process's own GPU memory (Windows' GPU performance counters, since nvidia-smi says N/A there; nvidia-smi elsewhere).
+- **A closed LocalDeploy no longer leaves models in memory:** its servers keep running when it exits, so the next
+  start adopts them, but with LocalDeploy gone nothing unloaded them. A llama.cpp server now unloads its model five
+  minutes after LocalDeploy's idle limit (`--sleep-idle-seconds`; 2.7 GB of GPU memory down to 0.5 GB for a 0.6B
+  model) and reloads it on the next request (0.5 s).
+- **Dialogs stay put:** they sat in the middle of the screen, so Get & run's dialog moved up and down as its progress
+  and log appeared and as its notes changed. Dialogs now open near the top and grow downwards; a pick carries its
+  vision projector's size (and the quick chat knows its own), so the download size no longer changes once shown; the
+  note about installing llama.cpp stays for the whole download.
 - **README:** a five-step quick start with an animated guide (install, start, Start a quick chat, Get & run, chat), and
   the ZIP and `run.bat` route for Windows without Python. `scripts/journey.py --story guide` records that guide.
 

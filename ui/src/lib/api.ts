@@ -355,6 +355,7 @@ export type Pick = {
   variant: Variant;
   engine: string;
   context: number;
+  projector?: { path: string; size: number; on_disk?: boolean } | null; // llama.cpp chat models: downloaded with the file
   installed: boolean;
   estimate: { placement?: string; vram_mb?: number; ram_mb?: number };
   predicted_tps?: number | null;

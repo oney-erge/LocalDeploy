@@ -1,6 +1,6 @@
 // A chat playground on any name or profile, built on assistant-ui with a runtime that talks to the gateway's
 // OpenAI-compatible API: streaming, reasoning, images, tool calls, tok/s, and two models side by side.
-import { useMemo, useRef, useState, useSyncExternalStore, type FC } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type FC } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router";
 import {
@@ -178,7 +178,8 @@ function UserMessage() {
         <MessagePrimitive.Attachments
           components={{
             Attachment: () => (
-              <AttachmentPrimitive.Root className="mb-1 inline-flex rounded bg-white/20 px-1.5 text-xs">
+              <AttachmentPrimitive.Root className="mb-1 inline-flex items-center gap-1.5 rounded bg-white/20 p-1 pr-1.5 text-xs">
+                <AttachmentThumb />
                 <AttachmentPrimitive.Name />
               </AttachmentPrimitive.Root>
             ),
@@ -226,6 +227,21 @@ function AssistantMessage() {
   );
 }
 
+/** A small picture of an attached image: its file before it is sent, its data afterwards. */
+function AttachmentThumb() {
+  const file = useAuiState((s) => s.attachment.file);
+  const sent = useAuiState((s) => (s.attachment.content || []).find((part) => part.type === "image"));
+  const [preview, setPreview] = useState<string>();
+  useEffect(() => {
+    if (!file || !file.type.startsWith("image/")) return;
+    const url = URL.createObjectURL(file);
+    setPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+  const src = (sent && "image" in sent ? sent.image : undefined) || preview;
+  return src ? <img src={src} alt="" className="h-8 w-8 shrink-0 rounded object-cover" /> : null;
+}
+
 // One click asks: a first-time user sees what a local model can do before thinking of a question.
 const EXAMPLES = [
   "What can you help me with?",
@@ -263,7 +279,8 @@ function Thread({ title, composer }: { title?: string; composer: boolean }) {
           <ComposerPrimitive.Attachments
             components={{
               Attachment: () => (
-                <AttachmentPrimitive.Root className="inline-flex items-center gap-1 rounded-md border border-line px-2 py-0.5 text-xs">
+                <AttachmentPrimitive.Root className="inline-flex items-center gap-1.5 rounded-md border border-line p-1 pr-2 text-xs">
+                  <AttachmentThumb />
                   <AttachmentPrimitive.Name />
                   <AttachmentPrimitive.Remove asChild>
                     <button type="button" aria-label="Remove attachment">

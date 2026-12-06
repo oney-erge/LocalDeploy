@@ -1180,3 +1180,51 @@ def test_llamacpp_reasoning_setting_sets_the_default_for_requests(tmp_path, monk
     assert "--reasoning" not in " ".join(llamacpp.ENGINE.command({**dep, "settings": {}}, 8101))
     monkeypatch.setattr(llamacpp, "server_help", lambda e: "--jinja\n--reasoning-budget N  budget\n")
     assert "--reasoning off" not in " ".join(llamacpp.ENGINE.command(dep, 8101)), "a build without the flag"
+
+
+def test_process_gpu_memory_is_read_per_process(monkeypatch):
+    import subprocess
+
+    calls = []
+
+    def fake_run(cmd, timeout=60, env=None, change=False):
+        calls.append(cmd)
+        if cmd[0] == "powershell.exe":
+            return subprocess.CompletedProcess(cmd, 0, stdout="2015363072\r\n", stderr="")
+        return subprocess.CompletedProcess(cmd, 0, stdout="4242, 1500\n77, 900\n4242, 20\n", stderr="")
+
+    monkeypatch.setattr(system, "run", fake_run)
+    monkeypatch.setattr(system.sys, "platform", "win32")
+    assert system.process_gpu_mb(77) == 1922, "Windows: the GPU Process Memory counters (nvidia-smi says N/A per process)"
+    assert "pid_77_*" in calls[-1][-1]
+    monkeypatch.setattr(system.sys, "platform", "linux")
+    monkeypatch.setattr(system.shutil, "which", lambda name: "/usr/bin/nvidia-smi")
+    assert system.process_gpu_mb(4242) == 1520, "nvidia-smi elsewhere: every context of that process"
+    assert system.process_gpu_mb(5) is None and system.process_gpu_mb(None) is None
+
+
+def test_llamacpp_footprint_is_its_own_process(monkeypatch, tmp_path):
+    from localdeploy.hub.engines import llamacpp
+
+    monkeypatch.setattr(system, "process_gpu_mb", lambda pid: 1922)
+    monkeypatch.setattr(system, "process_rss_mb", lambda pid: 640)
+    monkeypatch.setattr(llamacpp.ENGINE, "model_info", lambda dep: None)
+    dep = {"id": "d", "model": str(tmp_path / "m.gguf"), "kind": "chat"}
+    assert llamacpp.ENGINE.footprint(dep, {"pid": 7}) == {"vram_mb": 1922, "ram_mb": 640}
+    wsl = dict(dep, settings={"runtime": "wsl"})
+    assert llamacpp.ENGINE.footprint(wsl, {"pid": 7})["vram_mb"] is None, "not a Windows process: whole-GPU change instead"
+
+
+def test_llamacpp_server_unloads_itself_after_localdeploys_idle_limit(tmp_path, monkeypatch):
+    exe = tmp_path / "llama-server.exe"
+    exe.write_text("")
+    model = moe_gguf(tmp_path / "m.gguf")
+    monkeypatch.setattr(llamacpp, "find_server", lambda binary=None: exe)
+    monkeypatch.setattr(llamacpp, "server_help", lambda e: "--jinja\n--sleep-idle-seconds SECONDS   idle sleep\n")
+    dep = {"id": "d", "model": str(model), "kind": "chat"}
+    text = " ".join(llamacpp.ENGINE.command(dep, 8101))
+    assert "--sleep-idle-seconds 2100" in text, "30 idle minutes, then five more: only when LocalDeploy is not there"
+    assert "--sleep-idle-seconds 900" in " ".join(llamacpp.ENGINE.command({**dep, "ttl_minutes": 10}, 8101))
+    assert "--sleep-idle-seconds" not in " ".join(llamacpp.ENGINE.command({**dep, "ttl_minutes": 0}, 8101)), "stays loaded"
+    monkeypatch.setattr(llamacpp, "server_help", lambda e: "--jinja\n")
+    assert "--sleep-idle-seconds" not in " ".join(llamacpp.ENGINE.command(dep, 8101)), "a build without the flag"

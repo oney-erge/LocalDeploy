@@ -155,6 +155,32 @@ def gpu_memory() -> Optional[Dict[str, int]]:
         return None
 
 
+def process_gpu_mb(pid: Optional[int]) -> Optional[int]:
+    """GPU memory one process holds, in MB, where the system reports it per process: Windows' GPU performance counters
+    (nvidia-smi says N/A for every process under WDDM), nvidia-smi elsewhere. None when it is not known.
+
+    A start used to be measured as the change in the GPU's total use, which counts whatever other programs allocated or
+    freed meanwhile: on a shared GPU a 0.6B model measured 0.9 GB where it held 1.9 GB, and a 0.8B one 4.4 GB."""
+    if not pid:
+        return None
+    try:
+        if sys.platform == "win32":
+            out = run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+                       f"(Get-Counter '\\GPU Process Memory(pid_{int(pid)}_*)\\Dedicated Usage' -ErrorAction Stop).CounterSamples"
+                       " | Measure-Object -Property CookedValue -Sum | ForEach-Object { [long]$_.Sum }"], timeout=20)
+            value = out.stdout.strip().splitlines()[-1] if out.returncode == 0 and out.stdout.strip() else ""
+            return int(int(value) / 1048576) if value.isdigit() else None
+        exe = shutil.which("nvidia-smi")
+        if not exe:
+            return None
+        out = run([exe, "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"], timeout=10)
+        used = [int(parts[1]) for parts in (line.split(",") for line in out.stdout.splitlines())
+                if len(parts) == 2 and parts[0].strip() == str(int(pid)) and parts[1].strip().isdigit()]
+        return sum(used) if used else None
+    except Exception:  # noqa: BLE001 - the whole-GPU change is the fallback
+        return None
+
+
 def unified_memory() -> bool:
     """The GPU shares system RAM (Apple Silicon)."""
     import platform
