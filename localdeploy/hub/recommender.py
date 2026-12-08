@@ -63,6 +63,7 @@ def hardware() -> Dict[str, Any]:
             bandwidth = max(200, int(vram_mb / 1024 * 30))
     machine = estimator.budget()
     ollama = get_engine("ollama").detect()
+    vram_available, ram_available = _available_with_unloadable(machine, vram_mb, ram_mb)
     def free_space(path):
         while not path.exists() and path != path.parent:
             path = path.parent
@@ -72,7 +73,7 @@ def hardware() -> Dict[str, Any]:
             return None
 
     return {"gpu": gpu.get("name"), "vram_mb": vram_mb, "ram_mb": ram_mb, "unified_memory": unified,
-            "vram_available_mb": machine.get("vram_free_mb"), "ram_available_mb": machine.get("ram_available_mb"),
+            "vram_available_mb": vram_available, "ram_available_mb": ram_available,
             "vram_reserve_mb": machine.get("vram_reserve_mb", 1536), "ram_reserve_mb": machine.get("ram_reserve_mb", 0),
             "ollama_ready": bool(ollama.get("running")),
             "model_disk_free": free_space(paths.models_dir()), "ollama_disk_free": free_space(paths.ollama_models_dir()),
@@ -226,6 +227,31 @@ def _projector_mb(ref: str, online: bool) -> int:
     """GPU memory of that projector, counted as the estimator counts it once the files are on disk (size plus 256 MB)."""
     found = _projector(ref, online)
     return int(found["size"] / estimator.MB) + 256 if found else 0
+
+
+def _available_with_unloadable(machine: Dict[str, Any], vram_total_mb: int, ram_total_mb: int) -> tuple:
+    """Memory a recommended model can have: what is free now plus what the models LocalDeploy can unload hold (its
+    own deployments, every model loaded in Ollama, a running Strata), never more than the machine has. Without the
+    second part, a model loaded a minute ago made the best model "not fit" and a small one came first."""
+    vram_free, ram_free = machine.get("vram_free_mb"), machine.get("ram_available_mb")
+    held_vram = held_ram = 0
+    try:
+        from . import scheduler
+
+        for resident in scheduler.residents(max_age=5.0):
+            held_vram += int(resident.get("vram_mb") or 0)
+            held_ram += int(resident.get("ram_mb") or 0)
+    except Exception:  # noqa: BLE001 - without the residents, the free memory alone is the safe answer
+        held_vram = held_ram = 0
+    if vram_free is not None:
+        vram_free = int(vram_free) + held_vram
+        if vram_total_mb:
+            vram_free = min(vram_free, int(vram_total_mb))
+    if ram_free is not None:
+        ram_free = int(ram_free) + held_ram
+        if ram_total_mb:
+            ram_free = min(ram_free, int(ram_total_mb))
+    return vram_free, ram_free
 
 
 def _evaluate(card: Dict[str, Any], variant: Dict[str, Any], use_case: str, hw: Dict[str, Any], installed: Dict[str, str],

@@ -77,6 +77,23 @@ def test_recommender_accounts_for_free_memory(monkeypatch):
     assert recommender._evaluate(card, variant, "coding", hw, {}, exact=False) is None
 
 
+def test_recommender_counts_memory_held_by_models_it_can_unload(monkeypatch):
+    from localdeploy.hub import scheduler
+
+    machine = {"vram_free_mb": 12000, "ram_available_mb": 30000}
+    monkeypatch.setattr(scheduler, "residents", lambda max_age=0.0: [{"vram_mb": 18000, "ram_mb": 500}])
+    vram, ram = recommender._available_with_unloadable(machine, 32768, 65536)
+    assert vram == 30000 and ram == 30500, "an idle model LocalDeploy can stop must not hide the best model"
+    monkeypatch.setattr(scheduler, "residents", lambda max_age=0.0: [{"vram_mb": 30000, "ram_mb": 0}])
+    assert recommender._available_with_unloadable(machine, 32768, 65536)[0] == 32768, "never more than the GPU has"
+
+    def broken(max_age=0.0):
+        raise RuntimeError("state unavailable")
+
+    monkeypatch.setattr(scheduler, "residents", broken)
+    assert recommender._available_with_unloadable(machine, 32768, 65536) == (12000, 30000)
+
+
 def test_recommender_accounts_for_disk_and_engine_readiness(monkeypatch):
     monkeypatch.setattr(recommender, "_measured_tps", lambda *args: (None, None))
     hw = {"gpu": "GPU", "vram_mb": 8192, "ram_mb": 32768, "bandwidth_gbs": 400,
