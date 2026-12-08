@@ -6,6 +6,10 @@ All notable changes to this project should be documented here.
 
 ### Fixes
 
+- **Pick the best model for me and Discover no longer demote the best model while another one is loaded:** the
+  ranking used only the memory free at that moment, so with an idle model holding GPU memory, Qwen3.8 27B "did not
+  fit" on an RTX 5090 and an 8B model came first. Memory held by models LocalDeploy can unload (its own deployments,
+  every model loaded in Ollama, a running Strata) now counts as available, as it does when a model is started.
 - **MCP SDK 2:** LocalDeploy's MCP server (`/mcp` on the gateway and `localdeploy-mcp`) runs on `mcp` 2.3, where
   FastMCP became MCPServer; `mcp` 1 still works. With `mcp` 2 a tool that failed (LocalDeploy not running, a refused
   operation) gave the agent no answer at all over stdio; every failure now reaches it as a readable error.
