@@ -72,7 +72,9 @@ def place(info: Dict[str, Any], context: int, kv_type: str, vram_budget_mb: Opti
     room = budget - kv - extra
     gpu_layers = max(0, min(layers, int(room // per_layer))) if room > 0 else 0
     if gpu_layers == 0:
-        return {**result, "placement": "cpu", "vram_mb": extra // MB, "ram_mb": (weights + kv + host_cpu) // MB, "gpu_layer_share": 0.0}
+        buffers_in_ram = 0 if gpu_runtime else extra
+        return {**result, "placement": "cpu", "vram_mb": (extra - buffers_in_ram) // MB,
+                "ram_mb": (weights + kv + host_cpu + buffers_in_ram) // MB, "gpu_layer_share": 0.0}
     on_gpu = int(per_layer * gpu_layers)
     return {**result, "placement": "partial", "vram_mb": (on_gpu + kv + extra) // MB, "ram_mb": (weights - on_gpu + host_cpu) // MB,
             "gpu_layers": gpu_layers, "gpu_layer_share": round(gpu_layers / layers, 2)}
@@ -182,11 +184,12 @@ def estimate(dep: Dict[str, Any], vram_budget_mb: Optional[int] = None, machine:
                                "headline": "Could not read the model file, so there is no estimate yet. It is measured after the first start."}
     else:
         cpu_only = settings.get("gpu_layers") == 0
-        placed = place(info, context, kv_type, 0 if cpu_only else None if vram_budget_mb is None else vram_budget_mb - projector_mb,
-                       gpu_runtime=discrete_gpu(machine))
         if cpu_only:
             projector_mb = 0
-            placed["vram_mb"] = 0
+            vram_budget_mb = 0
+        placement_budget = None if vram_budget_mb is None else vram_budget_mb - projector_mb
+        placed = place(info, context, kv_type, placement_budget,
+                       gpu_runtime=discrete_gpu(machine) and not cpu_only)
         if projector_mb:
             placed["vram_mb"] += projector_mb
             placed["projector_mb"] = projector_mb
@@ -195,7 +198,7 @@ def estimate(dep: Dict[str, Any], vram_budget_mb: Optional[int] = None, machine:
         verdict = "fits" if placed["placement"] in ("gpu", "moe-hybrid") else "tight" if placed["placement"] == "partial" else "slow"
         if ram_room and placed["ram_mb"] > ram_room:
             verdict = "wont_fit"
-        if dep.get("kind") == "decision" and cpu_only and verdict == "slow":
+        if dep.get("kind") == "decision" and verdict == "slow":
             verdict = "fits"  # a small decision model belongs on the CPU: it answers in about a second there
         out = {"basis": "gguf", "verdict": verdict, "context": context, "kv_type": kv_type, **placed,
                "speed": SPEED_CLASS[placed["placement"]], "model": {k: info.get(k) for k in ("arch", "quant", "params_b", "experts", "experts_used", "mtp_layers", "layers")},
