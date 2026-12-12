@@ -273,6 +273,31 @@ def test_small_models_fit_small_machines_without_a_gpu_runtime():
     assert estimator.place(INFO, 32768, "q8_0", 500)["ram_mb"] > estimator.place(INFO, 32768, "q8_0", 500, gpu_runtime=False)["ram_mb"]
 
 
+@pytest.mark.parametrize("ram_room, verdict", [(4700, "wont_fit"), (4800, "fits")])
+def test_explicit_cpu_placement_accounts_for_compute_buffers(monkeypatch, ram_room, verdict):
+    from types import SimpleNamespace
+
+    info = {
+        "tensor_bytes": 4096 * 1024**2,
+        "layers": 32,
+        "kv_elems_per_token": 2048,
+        "vocab_size": 150000,
+        "embedding_length": 4096,
+    }
+    engine = SimpleNamespace(model_info=lambda dep: info, default_settings=lambda dep, info: {})
+    monkeypatch.setattr("localdeploy.hub.engines.get", lambda engine_id: engine)
+    monkeypatch.setattr(estimator, "_measured", lambda dep: None)
+    machine = {"ram_total_mb": ram_room + 1300, "ram_reserve_mb": 1300, "vram_total_mb": 0}
+    dep = {"id": "test", "engine": "llamacpp", "context": 8192, "kv": "f16", "kind": "decision"}
+
+    automatic = estimator.estimate(dep, machine=machine)
+    forced = estimator.estimate({**dep, "settings": {"gpu_layers": 0}}, machine=machine)
+
+    assert automatic["ram_mb"] == forced["ram_mb"] == 4724
+    assert automatic["vram_mb"] == forced["vram_mb"] == 0
+    assert automatic["verdict"] == forced["verdict"] == verdict
+
+
 def test_kv_cost_follows_cache_type():
     assert estimator.kv_bytes_per_token(INFO, "f16") == pytest.approx(20480)
     assert estimator.kv_bytes_per_token(INFO, "q8_0") == pytest.approx(10240 * 34 / 32)
