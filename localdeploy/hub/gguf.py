@@ -175,6 +175,50 @@ def _arch_value(meta: Dict[str, Any], arch: str, key: str) -> Any:
     return meta.get(f"{arch}.{key}")
 
 
+def _sliding_window(meta: Dict[str, Any], arch: str, layers: int, kv_heads: List[int],
+                    key_len: int, val_len: int) -> Dict[str, Any]:
+    """Split the cache by KV elements, not just layer count. Keep uncertain layouts at full context."""
+    prefix = f"{arch}.attention."
+    window = meta.get(prefix + "sliding_window")
+    pattern = meta.get(prefix + "sliding_window_pattern")
+    if not window and pattern is None and arch != "gpt-oss":
+        return {}
+    unknown = {"source": "fallback", "window": window if type(window) is int and window > 0 else None}
+    if (not unknown["window"] or not layers or len(kv_heads) != layers or min(kv_heads) < 0
+            or meta.get(prefix + "kv_lora_rank") or meta.get(f"{arch}.full_attention_interval")):
+        return unknown
+
+    # llama.cpp load_swa_pattern reads a per-layer mask or a period. Some model loaders ignore this
+    # field altogether, so only apply the discount where the layout is known.
+    dense_first = {"cohere2moe", "laguna", "modern-bert", "smallthinker"}
+    if arch not in dense_first and arch not in {
+        "afmoe", "cohere2", "ergo", "exaone4", "exaone-moe", "gemma2", "gemma3", "gemma3n", "gemma4",
+        "gemma-embedding", "gemma-embedding2", "gpt-oss", "limite", "llama4", "mellum", "muse-glimmer",
+        "olmo2", "plamo3", "quark", "ricursive",
+    }:
+        return unknown
+    source = "gguf"
+    if pattern is None and arch == "gpt-oss":
+        # src/models/openai-moe.cpp defaults to sliding, full, sliding, full, ...
+        pattern, source = 2, "gpt-oss"
+    if isinstance(pattern, list) and len(pattern) == layers and all(type(x) in (int, bool) and x in (0, 1) for x in pattern):
+        mask = pattern
+    elif type(pattern) is int and pattern >= 0 and arch != "gemma4":
+        # A zero period selects all layers. A period of one selects none.
+        offset = 0 if arch in dense_first else 1
+        mask = [pattern == 0 or (i + offset) % pattern != 0 for i in range(layers)]
+    else:
+        return unknown
+    key_swa = meta.get(prefix + "key_length_swa", key_len)
+    val_swa = meta.get(prefix + "value_length_swa", val_len)
+    if not all(type(x) is int and x > 0 for x in (key_len, val_len, key_swa, val_swa)):
+        return unknown
+    sliding_heads = sum(n for n, sliding in zip(kv_heads, mask) if sliding)
+    return {"source": source, "window": window, "layers": sum(bool(n and sliding) for n, sliding in zip(kv_heads, mask)),
+            "elems_per_token": sliding_heads * (key_swa + val_swa),
+            "full_elems_per_token": (sum(kv_heads) - sliding_heads) * (key_len + val_len)}
+
+
 def summarize(parsed: Dict[str, Any], filename: str = "") -> Dict[str, Any]:
     meta = parsed["meta"]
     arch = str(meta.get("general.architecture") or "unknown")
@@ -214,6 +258,9 @@ def summarize(parsed: Dict[str, Any], filename: str = "") -> Dict[str, Any]:
         kv_elems_per_token = (int(mla_rank) + rope_dim) * layers
     else:
         kv_elems_per_token = sum(h * (key_len + val_len) for h in kv_per_layer)
+    swa = _sliding_window(meta, arch, layers, kv_per_layer, key_len, val_len)
+    if "elems_per_token" in swa:
+        kv_elems_per_token = swa["full_elems_per_token"] + swa["elems_per_token"]
     file_type = meta.get("general.file_type")
     quant = _FILE_TYPES.get(int(file_type)) if isinstance(file_type, int) else None
     name_quant = quant_from_name(filename)
@@ -231,6 +278,7 @@ def summarize(parsed: Dict[str, Any], filename: str = "") -> Dict[str, Any]:
         "vocab_size": int(vocab_size or _arch_value(meta, arch, "vocab_size") or 0),
         "attention_layers": sum(1 for h in kv_per_layer if h) if not mla_rank else layers,
         "kv_elems_per_token": int(kv_elems_per_token),
+        **({"swa": swa} if swa else {}),
         "experts": int(_arch_value(meta, arch, "expert_count") or 0),
         "experts_used": int(_arch_value(meta, arch, "expert_used_count") or 0),
         "mtp_layers": int(_arch_value(meta, arch, "nextn_predict_layers") or 0),

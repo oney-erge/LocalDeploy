@@ -1,12 +1,13 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useSearchParams } from "react-router";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { ExternalLink, Gauge, Search } from "lucide-react";
 import { api, ok, type CatalogCard, type Estimate, type Pick, type Variant } from "../lib/api";
-import { bytes, count, gb, params, seconds, tps, USE_CASES, verdictTone } from "../lib/format";
+import { bytes, cn, count, gb, params, seconds, tps, USE_CASES, verdictTone } from "../lib/format";
 import { Badge, Button, Card, CardTitle, Dialog, Field, Input, Select, Spinner, Tabs } from "../components/ui";
 import { Empty, ErrorNote, PageHeader, Working } from "../components/common";
 import { GetAndRun } from "../components/GetAndRun";
+import { CacheNote, contextSize, placementLabel } from "../components/MemoryDetails";
 
 const SOURCES = [
   { id: "", label: "Every source" },
@@ -41,47 +42,117 @@ function variantLabel(variant: Variant): string {
 }
 
 // Hugging Face and Ollama listings carry a quick guess from the file size alone ("fits", "hybrid", "cpu", "too big");
-// Check fit reads the model's header for the exact figure.
+// Check fit reads the model's header to include cache and buffer estimates.
 const SIZE_GUESS: Record<string, string> = { fits: "fits", hybrid: "partial", cpu: "cpu", "too big": "wont_fit" };
 
-function VariantRow({ variant, useCase, onGet }: { variant: Variant; useCase: string; onGet: (v: Variant) => void }) {
-  const known = variant.fit && typeof variant.fit === "object" && variant.fit.verdict ? (variant.fit as Estimate) : null;
-  const guess = typeof variant.fit === "string" ? SIZE_GUESS[variant.fit] : undefined;
-  const [estimate, setEstimate] = useState<Estimate | null>(known);
-  const check = useMutation({
-    mutationFn: () =>
-      api.get<{ success: boolean; error?: string; estimate: Estimate }>(`/hub/discover-estimate?ref=${encodeURIComponent(variant.ref)}&use_case=${useCase}`).then(ok),
-    onSuccess: (data) => setEstimate(data.estimate),
-  });
+const MEMORY_COLUMNS = [
+  ["kv_mb", "KV cache"],
+  ["full_gpu_vram_mb", "Full GPU"],
+  ["vram_mb", "VRAM"],
+  ["ram_mb", "RAM"],
+] as const;
+
+function ContextEstimates({ selected, rows }: { selected: Estimate; rows: Estimate[] }) {
   return (
-    <tr className="border-t border-line align-top">
-      <td className="py-2 font-mono text-xs" title={variant.ref}>
-        {variantLabel(variant)}
-      </td>
-      <td className="py-2">{variant.engine}</td>
-      <td className="py-2">{bytes(variant.size_bytes)}</td>
-      <td className="py-2">
-        {estimate ? (
-          <div className="flex flex-col gap-0.5">
-            <FitBadge estimate={estimate} />
-            <span className="text-xs text-muted">{estimate.headline || `${gb(estimate.vram_mb)} VRAM + ${gb(estimate.ram_mb)} RAM`}</span>
-          </div>
-        ) : (
+    <div className="rounded-lg border border-line bg-panel-2 p-2 text-xs">
+      <table className="w-full tabular-nums max-sm:block" data-testid="context-estimates">
+        <caption className="pb-2 text-left max-sm:block">
+          <span className="font-semibold">Estimated memory in MiB</span>
+          {selected.weights_mb != null && ` · ${selected.weights_mb.toLocaleString()} weights`}
+          {selected.overhead_mb != null && ` · ${selected.overhead_mb.toLocaleString()} overhead`}
+          {selected.kv_type && ` · ${selected.kv_type} KV cache`}
+        </caption>
+        <thead className="text-left text-muted max-sm:sr-only">
+          <tr>
+            <th scope="col" className="p-1 font-medium">Context</th>
+            {MEMORY_COLUMNS.map(([key, label]) => <th scope="col" key={key} className="p-1 text-right font-medium">{label}</th>)}
+            <th scope="col" className="pl-3 font-medium">Placement</th>
+            <th scope="col" className="p-1 font-medium">Fit</th>
+          </tr>
+        </thead>
+        <tbody className="max-sm:block">
+          {rows.map((row) => (
+            <tr key={row.context} className={cn("border-t border-line max-sm:grid max-sm:grid-cols-2 max-sm:items-center", row.context === selected.context && "bg-accent/5")}>
+              <th scope="row" className="p-1 text-left font-semibold">
+                <span>{contextSize(row.context)}</span>
+                {row.context === selected.context && <span className="ml-1 text-accent">selected</span>}
+              </th>
+              {MEMORY_COLUMNS.map(([key, label]) => (
+                <td key={key} className="p-1 sm:text-right">
+                  <span className="block text-muted sm:hidden" aria-hidden>{label}</span>
+                  {row[key]?.toLocaleString() ?? "–"}
+                </td>
+              ))}
+              <td className="max-sm:col-span-2 max-sm:p-1 sm:pl-3">{placementLabel(row)}</td>
+              <td className="p-1 max-sm:col-start-2 max-sm:row-start-1 max-sm:text-right"><FitBadge estimate={row} /></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="mt-2 text-muted">Full GPU assumes all weights, KV cache and buffers stay on the GPU. VRAM and RAM show the estimated split on this machine.</p>
+      <CacheNote estimate={selected} />
+    </div>
+  );
+}
+
+function VariantRow({ variant, useCase, onGet }: { variant: Variant; useCase: string; onGet: (v: Variant) => void }) {
+  const known = variant.fit && typeof variant.fit === "object" && variant.fit.verdict ? variant.fit : null;
+  const guess = typeof variant.fit === "string" ? SIZE_GUESS[variant.fit] : undefined;
+  const [expanded, setExpanded] = useState(false);
+  const detailsId = useId();
+  const check = useMutation({
+    mutationFn: () => {
+      const query = new URLSearchParams({ ref: variant.ref, use_case: useCase, engine: variant.engine });
+      return api.get<{ success: boolean; error?: string; estimate: Estimate; estimates?: Estimate[] }>(`/hub/discover-estimate?${query}`).then(ok);
+    },
+    onSuccess: () => setExpanded(true),
+  });
+  const estimate = check.data?.estimate || known;
+  const rows = check.data?.estimates;
+  return (
+    <>
+      <tr className="border-t border-line align-top max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_auto_auto] max-sm:items-center max-sm:gap-x-2">
+        <td className="wrap-anywhere py-2 font-mono text-xs" title={variant.ref}>
+          {variantLabel(variant)}
+        </td>
+        <td className="py-2">{variant.engine}</td>
+        <td className="py-2">{bytes(variant.size_bytes)}</td>
+        <td className="py-2 max-sm:col-span-2" aria-live="polite">
           <div className="flex flex-wrap items-center gap-1.5">
-            {guess && <FitBadge estimate={{ verdict: guess, headline: "From the file size. Check fit reads the model's header for the exact figure." }} />}
-            <Button size="sm" variant="ghost" busy={check.isPending} onClick={() => check.mutate()} title="Reads only the model file's header">
-              <Gauge className="h-3.5 w-3.5" aria-hidden /> Check fit
-            </Button>
+            {estimate ? (
+              <>
+                <FitBadge estimate={estimate} />
+                <span className="text-xs text-muted">
+                  {estimate.headline || `${gb(estimate.vram_mb)} VRAM + ${gb(estimate.ram_mb)} RAM`}
+                </span>
+              </>
+            ) : guess && <FitBadge estimate={{ verdict: guess, headline: "From file size alone. Check fit includes the cache and buffers." }} />}
+            {rows?.length ? (
+              <Button size="sm" variant="ghost" aria-expanded={expanded} aria-controls={detailsId} onClick={() => setExpanded(!expanded)}>
+                {expanded ? "Hide estimates" : "Show estimates"}
+              </Button>
+            ) : (!estimate || (!check.data && variant.engine === "llamacpp")) && (
+              <Button size="sm" variant="ghost" busy={check.isPending} onClick={() => check.mutate()} title="Reads only the model file's header">
+                <Gauge className="h-3.5 w-3.5" aria-hidden /> Check fit
+              </Button>
+            )}
           </div>
-        )}
-        {check.error && <span className="text-xs text-bad">{(check.error as Error).message}</span>}
-      </td>
-      <td className="py-2 text-right">
-        <Button size="sm" variant="primary" onClick={() => onGet(variant)}>
-          Get &amp; run
-        </Button>
-      </td>
-    </tr>
+          {check.error && <span role="alert" className="text-xs text-bad">{check.error.message}</span>}
+        </td>
+        <td className="py-2 text-right">
+          <Button size="sm" variant="primary" onClick={() => onGet(variant)}>
+            Get &amp; run
+          </Button>
+        </td>
+      </tr>
+      {estimate && !!rows?.length && (
+        <tr id={detailsId} className={expanded ? "max-sm:block" : "hidden"}>
+          <td colSpan={5} className="pb-3 max-sm:block">
+            <ContextEstimates selected={estimate} rows={rows} />
+          </td>
+        </tr>
+      )}
+    </>
   );
 }
 
@@ -98,7 +169,7 @@ function ModelDetail({ card, useCase, onClose }: { card: CatalogCard; useCase: s
   const model = detail.data || card;
   const variants = detail.data?.variants || card.variants || [];
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()} wide title={model.name} description={model.description || `${model.source} · ${params(model.params_b, model.active_params_b, model.params_min_b)}`}>
+    <Dialog open onOpenChange={(open) => !open && onClose()} wide title={<span className="wrap-anywhere">{model.name}</span>} description={model.description || `${model.source} · ${params(model.params_b, model.active_params_b, model.params_min_b)}`}>
       <div className="mb-3 flex flex-wrap gap-2">
         <Badge>{model.source}</Badge>
         {model.params_b ? <Badge>{params(model.params_b, model.active_params_b, model.params_min_b)}</Badge> : null}
@@ -127,9 +198,9 @@ function ModelDetail({ card, useCase, onClose }: { card: CatalogCard; useCase: s
             <Empty>No downloadable variants were found for this model.</Empty>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-sm" data-testid="variants">
+              <table className="w-full text-sm max-sm:block" data-testid="variants">
                 <caption className="sr-only">Variants</caption>
-                <thead className="text-left text-xs text-muted">
+                <thead className="text-left text-xs text-muted max-sm:sr-only">
                   <tr>
                     <th className="py-1 font-medium">Quant</th>
                     <th className="font-medium">Engine</th>
@@ -138,7 +209,7 @@ function ModelDetail({ card, useCase, onClose }: { card: CatalogCard; useCase: s
                     <th />
                   </tr>
                 </thead>
-                <tbody>
+                <tbody className="max-sm:block">
                   {variants.map((v) => (
                     <VariantRow key={`${v.engine}-${v.ref}`} variant={v} useCase={useCase} onGet={setChosen} />
                   ))}

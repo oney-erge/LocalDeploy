@@ -99,7 +99,7 @@ def _header_for(ref: str) -> Optional[Dict[str, Any]]:
                 raise CatalogError(f"No model file for {tag} in Ollama's registry.")
             return _slim(gguf.read_remote(url))
 
-        return cached(f"header:{ref}", 30 * 24 * 3600, remote)
+        return cached(f"header:{ref}", 30 * 24 * 3600, remote, version=2)
     if ref.startswith("hf:"):
         from . import paths
 
@@ -109,7 +109,7 @@ def _header_for(ref: str) -> Optional[Dict[str, Any]]:
         repo, path = "/".join(ref[3:].split("/")[:2]), "/".join(ref[3:].split("/")[2:])
         from .catalog.huggingface import header
 
-        return cached(f"header:{ref}", 30 * 24 * 3600, lambda: _slim(header(repo, path)))
+        return cached(f"header:{ref}", 30 * 24 * 3600, lambda: _slim(header(repo, path)), version=2)
     return None
 
 
@@ -295,8 +295,11 @@ def _evaluate(card: Dict[str, Any], variant: Dict[str, Any], use_case: str, hw: 
         # A llama.cpp chat model from Hugging Face comes with its vision projector, which loads on the GPU too.
         projector = _projector(ref, exact) if engine == "llamacpp" and use_case not in ("embed", "rerank", "decision") else None
         projector_mb = int(projector["size"] / estimator.MB) + 256 if projector and hw["vram_mb"] else 0
-        placed = estimator.place(info, ctx, "q8_0", max(0, vram_budget - projector_mb) if hw["vram_mb"] else 0,
-                                 gpu_runtime=bool(hw["vram_mb"]) and not hw.get("unified_memory"))
+        kind = use_case if use_case in ("embed", "rerank", "decision") else "chat"
+        kv_type = estimator.default_kv_type(engine, kind)
+        placed = estimator.place(info, ctx, kv_type, max(0, vram_budget - projector_mb) if hw["vram_mb"] else 0,
+                                 gpu_runtime=bool(hw["vram_mb"]) and not hw.get("unified_memory"), engine=engine,
+                                 kind=kind)
         if projector_mb:
             placed["vram_mb"] = (placed.get("vram_mb") or 0) + projector_mb
             placed["projector_mb"] = projector_mb

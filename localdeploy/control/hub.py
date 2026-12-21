@@ -624,14 +624,27 @@ def discover_detail(source: str, key: str) -> Dict[str, Any]:
 
 
 @router.get("/discover-estimate")
-def discover_estimate(ref: str, use_case: str = "chat", context: Optional[int] = None) -> Dict[str, Any]:
-    """Exact fit for one variant (reads only the model file's header, locally or remotely)."""
+def discover_estimate(ref: str, use_case: str = "chat", context: Optional[int] = None,
+                      engine: Optional[str] = None) -> Dict[str, Any]:
+    """Estimate GPU and system memory at several context lengths from a single GGUF header."""
     def work() -> Dict[str, Any]:
+        if context is not None and context <= 0:
+            raise ValueError("Context length must be positive.")
         info = recommender._header_for(ref)  # noqa: SLF001
         if not info:
             raise ValueError("No GGUF header for this reference (Strata and safetensors models are sized by their engine).")
-        ctx = int(context or recommender.CONTEXT.get(use_case, 16384))
-        return {"estimate": estimator.estimate_remote(info, ctx),
+        limit = int(info.get("context_length") or 0)
+        default = recommender.CONTEXT.get(use_case, 16384)
+        selected = context or (min(default, limit) if limit else default)
+        # Keep the requested result for existing clients. Only suggest comparisons within the trained context.
+        contexts = {selected}
+        contexts.update(n for n in (8192, 32768, 131072) if n <= limit)
+        machine = estimator.budget()
+        runtime = engine or ("llamacpp" if ref.startswith("hf:") else "ollama")
+        kind = getrun.KIND_FOR_USE_CASE.get(use_case, "chat")
+        estimates = {n: estimator.estimate_remote(info, n, machine=machine, engine=runtime, kind=kind)
+                     for n in sorted(contexts)}
+        return {"estimate": estimates[selected], "estimates": list(estimates.values()),
                 "model": {k: info.get(k) for k in ("arch", "quant", "params_b", "layers", "experts", "experts_used", "mtp_layers", "context_length")}}
 
     return _safe(work)

@@ -264,6 +264,54 @@ def test_a_setup_fix_that_installs_shows_its_progress_where_it_was_started(ui):
     page.get_by_role("button", name=fix["label"]).wait_for()  # a failed fix can be tried again
 
 
+def test_discover_compares_one_file_across_contexts(ui):
+    variant = {"ref": "hf:org/repo/gpt-oss-20b-MXFP4.gguf", "engine": "llamacpp", "quant": "MXFP4", "size_bytes": 12109565632}
+    card = {**CARD, "name": "GPT-OSS 20B", "variants": [variant]}
+    ui.fake_json("**/hub/recommend*", {"success": True, "picks": [], "considered": 0})
+    ui.fake_json("**/hub/discover?*", {"success": True, "results": [card], "errors": {}, "sources": ["curated"]})
+    ui.fake_json("**/hub/discover/curated/**", {"success": True, "model": card})
+    rows = [{"context": ctx, "kv_type": "q8_0", "kv_mb": kv, "weights_mb": 11536, "overhead_mb": 908,
+             "full_gpu_vram_mb": 12444 + kv, "vram_mb": 12444 + kv, "ram_mb": 512, "placement": "gpu",
+             "verdict": "fits", "kv_cache": {"mode": "sliding", "source": "gpt-oss", "sliding_layers": 12, "window": 128}}
+            for ctx, kv in [(8192, 112), (32768, 418), (131072, 1642)]]
+    ui.fake_json("**/hub/discover-estimate*", {"success": True, "estimate": rows[1], "estimates": rows})
+    page = ui.open("discover")
+    page.get_by_label("Search models").fill("gpt-oss")
+    page.get_by_role("button", name="Search").click()
+    page.get_by_test_id("results").get_by_text("GPT-OSS 20B").click()
+    variants = page.get_by_test_id("variants")
+    variants.get_by_role("button", name="Check fit").press("Enter")
+    table = variants.get_by_test_id("context-estimates")
+    table.get_by_role("cell", name="418", exact=True).wait_for(timeout=5000)
+    assert table.locator("tbody tr").count() == 3
+    assert "Sliding window" in variants.inner_text()
+    variants.get_by_role("button", name="Hide estimates").press("Enter")
+    assert not table.is_visible()
+    page.set_viewport_size({"width": 320, "height": 720})
+    page.emulate_media(color_scheme="dark", reduced_motion="reduce")
+    variants.get_by_role("button", name="Show estimates").press("Enter")
+    table.get_by_text("128K", exact=True).wait_for(timeout=5000)
+    assert table.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+
+
+def test_run_distinguishes_measured_memory_from_estimates(ui):
+    est = {"basis": "measured", "measured_at": 1797000000, "vram_mb": 3100, "ram_mb": None,
+           "estimated_vram_mb": 3550, "estimated_ram_mb": 16384, "context": 32768,
+           "measurement": {"engine": "llamacpp", "gpu": "GTX 1650", "gpu_layers": 10, "cpu_moe": True,
+                           "context": 32768, "kv_type": "q8_0", "source": "process"}}
+    dep = {"id": "llamacpp-coder", "engine": "llamacpp", "model": "hf:org/repo/coder-Q4_K_M.gguf", "kind": "chat",
+           "source": "hub", "settings": {}, "running": None, "estimate": est}
+    ui.fake_json("**/hub/deployments", {"success": True, "deployments": [dep], "names": {}, "groups": {},
+                                        "budget": {"vram_total_mb": 4096, "vram_free_mb": 3700, "ram_total_mb": 16384,
+                                                   "ram_available_mb": 15000}}, method="GET")
+    page = ui.open("run")
+    saved = page.get_by_test_id("saved-memory")
+    saved.get_by_text("Measured here").wait_for(timeout=5000)
+    assert all(word in saved.inner_text() for word in ("GTX 1650", "32K", "RAM unavailable"))
+    saved.locator("summary").press("Enter")
+    assert all(word in saved.inner_text() for word in ("GPU layers 10", "CPU experts on", "Estimated", "q8_0"))
+
+
 def test_discover_searches_opens_a_model_and_gets_and_runs_it(ui):
     ui.fake_json("**/hub/recommend*", {"success": True, "picks": [PICK], "considered": 5})
     ui.fake_json("**/hub/discover?*", {"success": True, "results": [CARD], "errors": {}, "sources": ["curated"]})

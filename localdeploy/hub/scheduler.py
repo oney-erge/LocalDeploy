@@ -17,7 +17,7 @@ import time
 from contextlib import contextmanager
 from typing import Any, Dict, Iterator, List, Optional
 
-from . import config, estimator, state, system
+from . import config, estimator, measurement, state, system
 from .engines import EngineError, get as get_engine, settings_hash
 
 _LOCK = threading.RLock()
@@ -280,7 +280,8 @@ def plan(dep: Dict[str, Any], current: Optional[List[Dict[str, Any]]] = None, ma
     current = [r for r in (current if current is not None else residents()) if r["dep_id"] != dep["id"]]
     est = estimator.estimate(dep, machine=machine)
     need_vram = int(est.get("vram_mb") or 0)
-    need_ram = int(est.get("ram_mb") or 0)
+    # A GPU reading may be available without a process RAM reading for that launch.
+    need_ram = int((est.get("estimated_ram_mb") if est.get("ram_mb") is None else est["ram_mb"]) or 0)
     # Never below zero: a model that needs no VRAM fits on a machine without a GPU (or with unified memory).
     free_vram = max(0, (machine.get("vram_free_mb") or 0) - machine["vram_reserve_mb"])
     reserve_ram = machine["ram_reserve_mb"]
@@ -324,12 +325,12 @@ def plan(dep: Dict[str, Any], current: Optional[List[Dict[str, Any]]] = None, ma
         freed_ram += int(candidate.get("ram_mb") or 0)
     fits_vram = need_vram <= free_vram + freed_vram
     fits_ram = need_ram <= free_ram + freed_ram
-    partial_ok = dep["engine"] in ("llamacpp", "ollama") and est.get("basis") != "measured"
+    partial_ok = dep["engine"] in ("llamacpp", "ollama") and est.get("basis") == "gguf"
     if not fits_vram and partial_ok and fits_ram:
         # llama.cpp --fit and Ollama place what does not fit in RAM; accept a slower start over refusing.
-        reduced = estimator.place(estimator_info(dep), int(est.get("context") or 8192), str(est.get("kv_type") or "q8_0"),
-                                  max(0, free_vram + freed_vram)) if estimator_info(dep) else None
-        if reduced and reduced["ram_mb"] <= free_ram + freed_ram:
+        # Change only the budget. The cache layout, projector and launch settings still apply.
+        reduced = estimator.estimate(dep, vram_budget_mb=max(0, free_vram + freed_vram), machine=machine)
+        if reduced.get("basis") == "gguf" and reduced["ram_mb"] <= free_ram + freed_ram:
             return {"fits": True, "estimate": est, "evict": evict, "degraded": reduced,
                     "reason": f"Runs with {reduced['placement']} placement ({estimator.SPEED_CLASS[reduced['placement']]})."}
     if not (fits_vram and fits_ram):
@@ -354,10 +355,6 @@ def plan(dep: Dict[str, Any], current: Optional[List[Dict[str, Any]]] = None, ma
         return {"fits": False, "estimate": est, "evict": evict, "use_reserve": use_reserve,
                 "reason": "Not enough memory. " + "; ".join(short) + "."}
     return {"fits": True, "estimate": est, "evict": evict, "reason": "fits" if not evict else f"after stopping {', '.join(r['dep_id'] for r in evict)}"}
-
-
-def estimator_info(dep: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    return get_engine(dep["engine"]).model_info(dep)
 
 
 # --- start / stop --------------------------------------------------------------------------------------
@@ -486,9 +483,10 @@ def start(dep_id: str, job: Any = None, reason: str = "requested", protect: Opti
         state.event("starting", f"{dep_id} starting on {engine.title} ({reason})", dep_id)
         _log(job, f"starting {dep_id} on {engine.title}" + (f" port {port}" if port else ""))
         invalidate()
+        digest = settings_hash(dep)
         launched = engine.launch(dep, port, job)
         run = state.save_run(dep_id, engine=dep["engine"], status="starting", started_at=started_at, last_used=started_at,
-                             settings_hash=settings_hash(dep), **launched)
+                             settings_hash=digest, **launched)
         deadline = time.time() + READY_TIMEOUT
         while not engine.ready(dep, run):
             if job is not None:
@@ -512,23 +510,21 @@ def start(dep_id: str, job: Any = None, reason: str = "requested", protect: Opti
         after = system.gpu_memory() or {}
         measured = engine.footprint(dep, run)
         vram = measured.get("vram_mb")
+        source = "process" if dep["engine"] == "llamacpp" else "engine"
         if vram is None and before and after:
             vram = max(0, after["used_mb"] - before["used_mb"])
+            source = "gpu_delta"
         ram = measured.get("ram_mb")
-        digest = settings_hash(dep)
         full = int((decision.get("estimate") or {}).get("full_gpu_vram_mb") or 0)
         cpu_by_design = (dep.get("settings") or {}).get("gpu_layers") == 0
         if not engine.loads_at_start:
             vram = ram = None  # nothing is loaded yet; a start-time number would understate the footprint
-        if vram is not None and full and engine.managed_process and not cpu_by_design and vram < full * 0.6:
+        partial = bool(vram is not None and full and engine.managed_process and not cpu_by_design and vram < full * 0.6)
+        measurement.record(dep, digest, launched, source, vram, ram, partial, observed_context=measured.get("context"))
+        if partial:
             # llama.cpp --fit placed part of the model in RAM because VRAM was short; that number describes this
             # start, not the deployment, so it must not replace the estimate for later decisions.
-            state.record(dep_id, digest, "partial_vram_mb", vram)
             _log(job, f"{dep_id} started partly on the CPU ({vram} MB on the GPU of {full} MB for a full load)")
-        elif vram is not None:
-            state.record(dep_id, digest, "footprint_vram_mb", vram)
-        if ram is not None:
-            state.record(dep_id, digest, "footprint_ram_mb", ram)
         state.record(dep_id, digest, "load_seconds", load_seconds)
         run = state.save_run(dep_id, status="running", ready_at=time.time(), vram_mb=vram, ram_mb=ram,
                              extra={**(run.get("extra") or {}), **(extra or {})})

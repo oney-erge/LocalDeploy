@@ -10,8 +10,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
-from . import state, system
-from .engines import base as engine_base
+from . import measurement, system
 
 KV_BYTES = {"f32": 4.0, "f16": 2.0, "bf16": 2.0, "q8_0": 34 / 32, "int8": 34 / 32, "fp8": 1.0, "q5_1": 24 / 32,
             "q5_0": 22 / 32, "q4_1": 20 / 32, "q4_0": 18 / 32, "iq4_nl": 18 / 32}
@@ -42,20 +41,98 @@ def overhead_mb(info: Dict[str, Any], ubatch: int = 512, gpu_runtime: bool = Tru
     return int((GPU_RUNTIME_MB if gpu_runtime else 0) + compute)
 
 
+def _llama_batch(settings: Dict[str, Any], context: int) -> tuple[int, int, bool, str]:
+    """Mirror llama.cpp command defaults and final overrides without exposing command arguments."""
+    # The launcher sends -ub only alongside -b, defaulting to the requested batch in that case.
+    batch = settings.get("batch")
+    values = {"batch": batch or 2048, "ubatch": (settings.get("ubatch") or batch) if batch else 512,
+              "parallel": settings.get("parallel", 1)}
+    numeric = {"-ub": "ubatch", "--ubatch-size": "ubatch", "-b": "batch", "--batch-size": "batch",
+               "-np": "parallel", "--parallel": "parallel"}
+    unified = False
+    reason = ""
+    if settings.get("flavor") not in (None, "llama.cpp") or settings.get("binary"):
+        reason = "The selected llama.cpp build may allocate a full cache."
+    args = settings.get("extra_args") or []
+    try:
+        if not isinstance(args, (list, tuple)):
+            raise ValueError
+        for i, arg in enumerate(args):
+            flag, sep, value = str(arg).partition("=")
+            if flag in numeric:
+                values[numeric[flag]] = value if sep else args[i + 1]
+            elif flag in ("--kv-unified", "-kvu", "--no-kv-unified", "-no-kvu"):
+                unified = flag in ("--kv-unified", "-kvu")
+            elif flag == "--swa-full":
+                reason = "The --swa-full option reserves the full context for every layer."
+            elif flag in ("--override-kv", "-c", "--ctx-size", "-ctk", "-ctv", "--cache-type-k", "--cache-type-v",
+                          "--kv-unified-per-slot"):
+                reason = "Runtime overrides make the sliding cache size uncertain."
+        batch, ubatch, parallel = (int(values[k]) for k in ("batch", "ubatch", "parallel"))
+        if min(batch, ubatch, parallel) < 1:
+            raise ValueError
+    except (IndexError, TypeError, ValueError, OverflowError):
+        return min(context, 512), 1, False, "The batch size or parallel sequence count is uncertain."
+    return min(ubatch, batch, context), parallel, unified, reason
+
+
+def _cache(info: Dict[str, Any], context: int, kv_type: str, engine: Optional[str],
+           kind: str, settings: Optional[Dict[str, Any]]) -> tuple[int, Dict[str, Any]]:
+    swa = info.get("swa") or {}
+    ubatch, parallel, unified = 512, 1, False
+    reason = "The runtime may allocate a full cache."
+    full_tokens = context
+    if engine == "llamacpp":
+        from .engines import get as get_engine
+
+        defaults = get_engine(engine).default_settings({"kind": kind}, info)
+        ubatch, parallel, unified, reason = _llama_batch({**defaults, **(settings or {})}, context)
+        # llama-context.cpp pads the pool before splitting slots and padding each slot again.
+        full_tokens = (context + 255) // 256 * 256
+        if not unified:
+            full_tokens = (full_tokens // parallel + 255) // 256 * 256 * parallel
+            full_tokens = max(context, full_tokens)
+    full = int(kv_bytes_per_token(info, kv_type) * full_tokens)
+    layers = int(info.get("attention_layers", info.get("layers")) or 0)
+    details = {"mode": "full", "source": "default", "reason": "All attention layers use the full context.",
+               "window": swa.get("window"), "window_tokens": full_tokens, "sliding_layers": 0, "full_layers": layers,
+               "ubatch": ubatch, "parallel": parallel, "unified": unified, "full_mb": round(full / MB)}
+    if not swa:
+        return full, details
+    if swa.get("source") not in ("gguf", "gpt-oss") or not swa.get("window"):
+        reason = "The GGUF does not identify a reliable window and layer pattern."
+    if reason:
+        return full, {**details, "source": "fallback", "reason": reason}
+    if not swa["layers"]:
+        return full, details
+
+    # llama-kv-cache-iswa.cpp: a unified pool shares one micro-batch, otherwise each stream gets one.
+    streams = 1 if unified else parallel
+    cells = swa["window"] * (parallel if unified else 1) + ubatch
+    tokens = min(full_tokens, (cells + 255) // 256 * 256 * streams)
+    elems = swa["full_elems_per_token"] * full_tokens + swa["elems_per_token"] * tokens
+    size = int(elems * KV_BYTES.get(kv_type.lower(), 2.0))
+    reason = ("llama.cpp alternates sliding and full attention for GPT-OSS." if swa["source"] == "gpt-oss"
+              else "The GGUF specifies which layers use sliding attention.")
+    return size, {**details, "mode": "sliding", "source": swa["source"], "reason": reason, "window_tokens": tokens,
+                  "sliding_layers": swa["layers"], "full_layers": layers - swa["layers"]}
+
+
 def place(info: Dict[str, Any], context: int, kv_type: str, vram_budget_mb: Optional[int],
-          gpu_runtime: bool = True) -> Dict[str, Any]:
+          gpu_runtime: bool = True, *, engine: Optional[str] = None, kind: str = "chat",
+          settings: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Where the weights go for a given VRAM budget, and what that costs in VRAM and RAM. ``gpu_runtime`` False is a
     machine without a discrete GPU (CPU only, or Apple's unified memory): no CUDA context, and a small process."""
     weights = int(info.get("tensor_bytes") or 0)
     experts = int(info.get("expert_bytes") or 0)
     dense = weights - experts
-    kv = int(kv_bytes_per_token(info, kv_type) * max(1, context))
-    extra = overhead_mb(info, gpu_runtime=gpu_runtime) * MB
+    kv, cache = _cache(info, max(1, context), kv_type, engine, kind, settings)
+    extra = overhead_mb(info, ubatch=cache["ubatch"], gpu_runtime=gpu_runtime) * MB
     host_gpu = HOST_MB["gpu"] if gpu_runtime else HOST_MB_NO_GPU_RUNTIME
     host_cpu = (HOST_MB["cpu"] if gpu_runtime else HOST_MB_NO_GPU_RUNTIME) * MB
     full = weights + kv + extra
-    result: Dict[str, Any] = {"weights_mb": weights // MB, "experts_mb": experts // MB, "kv_mb": kv // MB, "overhead_mb": extra // MB,
-                              "full_gpu_vram_mb": full // MB}
+    result: Dict[str, Any] = {"weights_mb": weights // MB, "experts_mb": experts // MB, "kv_mb": round(kv / MB), "overhead_mb": extra // MB,
+                              "full_gpu_vram_mb": full // MB, "kv_cache": cache}
     budget = None if vram_budget_mb is None else int(vram_budget_mb) * MB
     if budget is None or full <= budget:
         return {**result, "placement": "gpu", "vram_mb": full // MB, "ram_mb": host_gpu, "gpu_layer_share": 1.0}
@@ -135,6 +212,10 @@ def context_for(dep: Dict[str, Any], info: Optional[Dict[str, Any]]) -> int:
         from .ollama_settings import effective_context
 
         return effective_context(info)
+    if dep.get("engine") == "llamacpp":
+        # Without -c the server starts from the trained context. Automatic fitting may reduce it.
+        return int((dep.get("tuned") or {}).get("default_context") or (dep.get("settings") or {}).get("default_context")
+                   or (info or {}).get("context_length") or 8192)
     return int(min((info or {}).get("context_length") or 8192, 32768))
 
 
@@ -157,15 +238,19 @@ def estimate(dep: Dict[str, Any], vram_budget_mb: Optional[int] = None, machine:
                "ram_mb": ram_need, "verdict": "fits" if strata.get("severity") != "hard" else "wont_fit",
                "headline": strata.get("headline"), "exclusive": True, "strata": strata}
         if measured:
-            out.update(measured)
+            out.update({"estimated_vram_mb": out["vram_mb"], "estimated_ram_mb": out["ram_mb"], **measured})
         return out
     info = engine.model_info(dep)
     settings = {**engine.default_settings(dep, info), **(dep.get("settings") or {}), **(dep.get("tuned") or {})}
-    kv_type = str(dep.get("kv") or settings.get("kv") or ("q8_0" if dep["engine"] in ("llamacpp", "ollama") else "f16"))
     if dep["engine"] == "ollama":
         from .ollama_settings import effective_kv
 
         kv_type = effective_kv()
+    elif dep["engine"] == "llamacpp":
+        # Chat defaults already incorporate dep["kv"]. With no cache flags the server uses f16.
+        kv_type = str(settings.get("kv") or "f16")
+    else:
+        kv_type = str(settings.get("kv") or dep.get("kv") or "f16")
     context = int(dep.get("context") or settings.get("default_context") or 0) or context_for(dep, info)
     projector_mb = 0
     if dep["engine"] == "llamacpp" and dep.get("kind", "chat") == "chat":
@@ -189,7 +274,8 @@ def estimate(dep: Dict[str, Any], vram_budget_mb: Optional[int] = None, machine:
             vram_budget_mb = 0
         placement_budget = None if vram_budget_mb is None else vram_budget_mb - projector_mb
         placed = place(info, context, kv_type, placement_budget,
-                       gpu_runtime=discrete_gpu(machine) and not cpu_only)
+                       gpu_runtime=discrete_gpu(machine) and not cpu_only, engine=dep["engine"],
+                       kind=dep.get("kind", "chat"), settings=settings)
         if projector_mb:
             placed["vram_mb"] += projector_mb
             placed["projector_mb"] = projector_mb
@@ -206,26 +292,36 @@ def estimate(dep: Dict[str, Any], vram_budget_mb: Optional[int] = None, machine:
     measured = _measured(dep)
     if measured:
         out.update({"estimated_vram_mb": out.get("vram_mb"), "estimated_ram_mb": out.get("ram_mb"), **measured})
-        out["headline"] = f"Measured here: {measured['vram_mb'] / 1024:.1f} GB VRAM + {(measured.get('ram_mb') or 0) / 1024:.1f} GB RAM"
+        ram = measured.get("ram_mb")
+        ram_text = f"{ram / 1024:.1f} GB RAM" if ram is not None else "RAM unavailable"
+        out["headline"] = f"Measured here: {measured['vram_mb'] / 1024:.1f} GB VRAM + {ram_text}"
     return out
 
 
 def _measured(dep: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    digest = engine_base.settings_hash(dep)
-    vram = state.latest(dep["id"], "footprint_vram_mb", digest)
-    if not vram:
-        return None
-    ram = state.latest(dep["id"], "footprint_ram_mb", digest)
-    return {"basis": "measured", "vram_mb": int(vram["value"]), "ram_mb": int(ram["value"]) if ram else None, "measured_at": vram["at"]}
+    return measurement.lookup(dep)
 
 
-def estimate_remote(info: Dict[str, Any], context: Optional[int] = None, kv_type: str = "q8_0") -> Dict[str, Any]:
+def default_kv_type(engine: Optional[str], kind: str, settings: Optional[Dict[str, Any]] = None) -> str:
+    """Cache precision used before a deployment exists, for both Discover and recommendations."""
+    if engine == "ollama":
+        from .ollama_settings import effective_kv
+
+        return effective_kv()
+    return str((settings or {}).get("kv") or ("f16" if kind == "decision" else "q8_0"))
+
+
+def estimate_remote(info: Dict[str, Any], context: Optional[int] = None, kv_type: Optional[str] = None, *,
+                    machine: Optional[Dict[str, Any]] = None, engine: Optional[str] = None,
+                    kind: str = "chat", settings: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Fit check for a file that is not downloaded yet (header read over HTTP)."""
-    machine = budget()
+    machine = machine or budget()
+    kv_type = kv_type or default_kv_type(engine, kind, settings)
     ctx = int(context or min(info.get("context_length") or 8192, 32768))
-    placed = fold_unified(place(info, ctx, kv_type, _vram_budget(machine), gpu_runtime=discrete_gpu(machine)), machine)
-    ram_room = (machine.get("ram_total_mb") or 0) - machine["ram_reserve_mb"]
+    placed = fold_unified(place(info, ctx, kv_type, _vram_budget(machine), gpu_runtime=discrete_gpu(machine),
+                                engine=engine, kind=kind, settings=settings), machine)
+    ram_room = (machine.get("ram_total_mb") or 0) - machine.get("ram_reserve_mb", 0)
     verdict = "fits" if placed["placement"] in ("gpu", "moe-hybrid") else "tight" if placed["placement"] == "partial" else "slow"
     if ram_room and placed["ram_mb"] > ram_room:
         verdict = "wont_fit"
-    return {"verdict": verdict, "context": ctx, **placed, "speed": SPEED_CLASS[placed["placement"]]}
+    return {"verdict": verdict, "context": ctx, "kv_type": kv_type, **placed, "speed": SPEED_CLASS[placed["placement"]]}

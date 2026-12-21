@@ -464,7 +464,9 @@ class LlamaCppEngine(Engine):
         A server in WSL is not a Windows process: None there, and the scheduler falls back to the whole-GPU change."""
         pid = run.get("pid")
         in_wsl = self._settings(dep).get("runtime") == "wsl"
-        return {"vram_mb": None if in_wsl else system.process_gpu_mb(pid), "ram_mb": system.process_rss_mb(pid)}
+        if in_wsl:
+            return {"vram_mb": None, "ram_mb": None}  # The Windows PID belongs to the launcher.
+        return {"vram_mb": system.process_gpu_mb(pid), "ram_mb": system.process_rss_mb(pid)}
 
     def command(self, dep: Dict[str, Any], port: int) -> List[str]:
         settings = self._settings(dep)
@@ -593,7 +595,9 @@ class LlamaCppEngine(Engine):
         if not info or machine.get("unified_memory"):
             return ["-ngl", "999"]
         free_vram = max(0, int(machine.get("vram_free_mb") or 0) - int(machine.get("vram_reserve_mb") or 0))
-        placed = estimator.place(info, int(context or 8192), str(settings.get("kv") or "q8_0"), free_vram)
+        ctx = int(context or estimator.context_for(dep, info))
+        placed = estimator.place(info, ctx, str(settings.get("kv") or "f16"), free_vram,
+                                 engine="llamacpp", kind=dep.get("kind", "chat"), settings=settings)
         if placed["placement"] == "gpu":
             return ["-ngl", "999"]
         if placed["placement"] == "moe-hybrid" and has("--n-cpu-moe"):
@@ -612,26 +616,30 @@ class LlamaCppEngine(Engine):
         gpu = system.gpu_memory()
         if not info or not gpu:
             return None
-        from ..estimator import place
+        from ..estimator import context_for, place
 
         reserve = int(settings.get("fit_target_mb") or 1024)
-        placed = place(info, int(context or 8192), str(settings.get("kv") or "f16"), gpu["free_mb"] - reserve)
+        placed = place(info, int(context or context_for(dep, info)), str(settings.get("kv") or "f16"), gpu["free_mb"] - reserve,
+                       engine="llamacpp", kind=dep.get("kind", "chat"), settings=settings)
         return "none" if placed["placement"] == "gpu" else None
 
     def launch(self, dep: Dict[str, Any], port: int, job: Any = None) -> Dict[str, Any]:
+        from ..measurement import llama_settings
+
         cmd = self.command(dep, port)
+        memory_settings = llama_settings(cmd)
         log_path = paths.logs_dir() / f"{dep['id']}.log"
         if job:
-            job.log("$ " + " ".join(cmd))
+            job.log("llama-server: " + ", ".join(f"{k}={v}" for k, v in memory_settings.items()))
         if self._settings(dep).get("runtime") == "wsl":
             from . import wsl
 
             started = wsl.spawn(dep["id"], cmd, log_path, self._settings(dep))
             return {"pid": started["pid"], "port": port, "base_url": f"http://127.0.0.1:{port}", "log_path": str(log_path),
-                    "extra": {"command": cmd, "pidfile": started["pidfile"]}}
+                    "extra": {"memory_settings": memory_settings, "pidfile": started["pidfile"]}}
         pid = system.spawn(cmd, log_path)
         return {"pid": pid, "port": port, "base_url": f"http://127.0.0.1:{port}", "log_path": str(log_path),
-                "extra": {"command": cmd}}
+                "extra": {"memory_settings": memory_settings}}
 
     def ready(self, dep: Dict[str, Any], run: Dict[str, Any]) -> bool:
         return http_ok(f"{self.base_url(dep, run)}/health")

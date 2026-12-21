@@ -176,7 +176,7 @@ class OllamaEngine(Engine):
         models, err = _ollama.list_running()
         if err:
             return []
-        return [{"model": m.get("name"), "vram_mb": int((m.get("size_vram") or 0) / 1048576),
+        return [{"model": m.get("name"), "context": m.get("context_length"), "vram_mb": int((m.get("size_vram") or 0) / 1048576),
                  "ram_mb": int(max(0, (m.get("size") or 0) - (m.get("size_vram") or 0)) / 1048576)} for m in models]
 
     def ready(self, dep: Dict[str, Any], run: Dict[str, Any]) -> bool:
@@ -191,7 +191,7 @@ class OllamaEngine(Engine):
     def footprint(self, dep: Dict[str, Any], run: Dict[str, Any]) -> Dict[str, Optional[int]]:
         for m in self.running():
             if m["model"] == dep.get("model"):
-                return {"vram_mb": m["vram_mb"], "ram_mb": m["ram_mb"]}
+                return {"vram_mb": m["vram_mb"], "ram_mb": m["ram_mb"], "context": m.get("context")}
         return {"vram_mb": None, "ram_mb": None}
 
     def base_url(self, dep: Dict[str, Any], run: Dict[str, Any]) -> str:

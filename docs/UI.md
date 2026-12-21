@@ -43,6 +43,14 @@ llama.cpp is optional: install it from **Settings → Engines** (or point `LLAMA
 
 **Activity** in the navigation shows active background jobs and the five latest jobs to finish. Open it from any page or after a browser refresh to see progress, logs, or request cancellation. This view covers jobs since the gateway started. Leaving a graded benchmark suite cancels the browser's stream. Finished and saved runs appear in History.
 
+## Estimated and measured memory
+
+In **Discover**, open a GGUF model and select **Check fit** next to a file. The table compares the GPU and system memory estimates at different context lengths. For example, a file can fit in GPU memory at 8K and require some layers to run on the CPU at 32K.
+
+For models such as GPT-OSS, some layers keep only the recent tokens in the KV cache. The estimate accounts for these layers when the window size, layer pattern and llama.cpp settings are known. The context length stays the same.
+
+In **Run**, expand **Measured here** to see when the measurement was taken, the GPUs detected and the launch settings available for that run. With automatic placement, llama.cpp can change the number of layers on the GPU. LocalDeploy uses the estimate when the previous measurement cannot be matched to the hardware and settings.
+
 ## Themes and keyboard
 
 The UI follows the system's light or dark setting until you pick one with the button at the bottom of the menu; the choice is kept in the browser. Every control is a button, link or form field, so the keyboard reaches all of them (Tab, Enter, Space). In Chat, Enter sends and Shift+Enter starts a new line.
