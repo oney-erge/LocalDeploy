@@ -107,6 +107,7 @@ def list_running() -> Tuple[List[Dict[str, Any]], Optional[str]]:
                 "name": item.get("name"),
                 "size": item.get("size"),
                 "size_vram": item.get("size_vram"),
+                "context_length": item.get("context_length"),
                 "expires_at": item.get("expires_at"),
             }
         )

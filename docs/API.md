@@ -59,7 +59,7 @@ Everything the web UI's pages use.
 | `POST` | `/hub/deployments/{dep_id}/stop` |  |
 | `POST` | `/hub/deployments/{dep_id}/tune` |  |
 | `GET` | `/hub/discover` |  |
-| `GET` | `/hub/discover-estimate` | Exact fit for one variant (reads only the model file's header, locally or remotely). |
+| `GET` | `/hub/discover-estimate` | Estimate GPU and system memory at several context lengths from a single GGUF header. |
 | `GET` | `/hub/discover/{source}/{key:path}` |  |
 | `GET` | `/hub/doctor` |  |
 | `POST` | `/hub/doctor/fix` |  |

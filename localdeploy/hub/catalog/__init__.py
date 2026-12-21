@@ -48,7 +48,7 @@ def cache_dir() -> Path:
     return path
 
 
-def cached(key: str, ttl_seconds: float, fetch: Callable[[], Any]) -> Any:
+def cached(key: str, ttl_seconds: float, fetch: Callable[[], Any], *, version: int = 1) -> Any:
     """Return a fresh cached value, fetch a new one, or fall back to a stale copy when offline or the fetch fails."""
     name = hashlib.sha1(key.encode()).hexdigest()[:20] + ".json"
     path = cache_dir() / name
@@ -56,7 +56,7 @@ def cached(key: str, ttl_seconds: float, fetch: Callable[[], Any]) -> Any:
     if path.exists():
         try:
             entry = json.loads(path.read_text(encoding="utf-8"))
-            if time.time() - entry["at"] < ttl_seconds:
+            if entry.get("version", 1) == version and time.time() - entry["at"] < ttl_seconds:
                 return entry["value"]
             stale = entry["value"]
         except (ValueError, KeyError, OSError):
@@ -71,7 +71,7 @@ def cached(key: str, ttl_seconds: float, fetch: Callable[[], Any]) -> Any:
         if stale is not None:
             return stale
         raise CatalogError(f"Could not reach the catalog: {exc}") from exc
-    path.write_text(json.dumps({"at": time.time(), "key": key, "value": value}), encoding="utf-8")
+    path.write_text(json.dumps({"at": time.time(), "key": key, "version": version, "value": value}), encoding="utf-8")
     return value
 
 

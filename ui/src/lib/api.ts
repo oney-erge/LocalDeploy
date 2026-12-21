@@ -262,11 +262,46 @@ export type Resident = {
 };
 
 export type Estimate = {
+  basis?: string;
   verdict?: string;
   headline?: string;
   vram_mb?: number;
-  ram_mb?: number;
+  ram_mb?: number | null;
+  context?: number;
+  full_gpu_vram_mb?: number;
+  weights_mb?: number;
+  overhead_mb?: number;
+  kv_mb?: number;
+  kv_type?: string;
+  kv_cache?: {
+    mode: "full" | "sliding";
+    source: "gguf" | "gpt-oss" | "fallback" | "default";
+    reason?: string;
+    sliding_layers?: number;
+    window?: number;
+    full_mb?: number;
+  };
   placement?: string;
+  gpu_layers?: number;
+  cpu_moe_layers?: number;
+  estimated_vram_mb?: number | null;
+  estimated_ram_mb?: number | null;
+  measured_at?: number;
+  measurement?: {
+    engine: string;
+    gpu?: string;
+    context?: number;
+    kv_type?: string;
+    gpu_layers?: number;
+    cpu_moe?: boolean;
+    n_cpu_moe?: number;
+    parallel?: number;
+    batch?: number;
+    ubatch?: number;
+    fit?: boolean;
+    swa_full?: boolean;
+    source: "process" | "engine" | "gpu_delta";
+  };
   speed?: string;
   model?: { arch?: string; quant?: string; params_b?: number };
 };
@@ -318,7 +353,7 @@ export type Variant = {
   quant?: string;
   size_bytes?: number | null;
   // An estimate, or (Hugging Face listings) a guess from the file size: "fits", "hybrid", "too big", "unknown".
-  fit?: { verdict?: string; headline?: string } | string | null;
+  fit?: Estimate | string | null;
   quantize?: string; // Get & run makes this quantization once from the downloaded file (decision models)
   note?: string;
 };

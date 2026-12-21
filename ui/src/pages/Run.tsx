@@ -5,6 +5,7 @@ import { api, ok, type Deployment, type DeploymentsResponse, type Engine, type J
 import { cn, gb, tps, verdictTone } from "../lib/format";
 import { Badge, Button, Card, CardTitle, Dialog, Field, Input, Select, Spinner, Switch, Textarea } from "../components/ui";
 import { CodeBlock, Empty, ErrorNote, JobView, MemoryBars, Note, PageHeader } from "../components/common";
+import { CacheNote, contextSize, SavedMemory } from "../components/MemoryDetails";
 
 type JobResponse = { success: boolean; error?: string; job?: { id: string } };
 
@@ -118,7 +119,7 @@ function DeploymentRow({ dep, names, onLogs, onSpeedups, isDefault }: { dep: Dep
   return (
     <div className={cn("rounded-lg border border-line p-3", dep.enabled === false && "opacity-60")} data-testid={`deployment-${dep.id}`}>
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 basis-80">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-semibold">{dep.title || dep.id}</span>
             {running ? <Badge tone="good">running</Badge> : <Badge>stopped</Badge>}
@@ -132,15 +133,18 @@ function DeploymentRow({ dep, names, onLogs, onSpeedups, isDefault }: { dep: Dep
           <p className="mt-1 truncate text-xs text-muted" title={dep.model}>
             {dep.id !== (dep.title || dep.id) ? `${dep.id} · ` : ""}
             {dep.model}
-            {dep.context ? ` · ${Math.round(dep.context / 1024)}K context` : ""}
+            {dep.context ? ` · ${contextSize(dep.context)} context` : ""}
           </p>
-          {est?.headline && (
-            <p className="mt-1 text-xs">
-              <Badge tone={verdictTone(est.verdict) === "muted" ? "muted" : verdictTone(est.verdict)} className="mr-1">
-                {est.verdict}
-              </Badge>
-              {est.headline}
-            </p>
+          {est?.basis === "measured" ? (
+            <SavedMemory estimate={est} />
+          ) : est?.headline && (
+            <>
+              <p className="mt-1 text-xs">
+                {est.verdict && <Badge tone={verdictTone(est.verdict)} className="mr-1">{est.verdict}</Badge>}
+                {est.vram_mb != null && "Estimated · "}{est.headline}
+              </p>
+              <CacheNote estimate={est} />
+            </>
           )}
           {(qc.decode_tps || qc.items_per_s) && (
             <p className="mt-1 text-xs text-muted">

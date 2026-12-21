@@ -108,7 +108,7 @@ def latest(dep_id: str, kind: str, settings_hash: Optional[str] = None) -> Optio
         query += " AND settings_hash=?"
         args.append(settings_hash)
     with _db() as conn:
-        return _row(conn.execute(query + " ORDER BY at DESC LIMIT 1", args).fetchone())
+        return _row(conn.execute(query + " ORDER BY at DESC, id DESC LIMIT 1", args).fetchone())
 
 
 def count(dep_id: str, kind: str, since: float) -> int:

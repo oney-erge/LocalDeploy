@@ -102,6 +102,11 @@ class Engine:
 def settings_hash(dep: Dict[str, Any]) -> str:
     """Identifies a deployment's memory-relevant configuration, so measurements are reused only when they still apply."""
     relevant = {k: dep.get(k) for k in ("engine", "model", "context", "kv", "kind", "settings", "tuned")}
+    if dep.get("engine") == "ollama":
+        from ..ollama_settings import current
+
+        # The server chooses its context, cache and parallelism outside the deployment settings.
+        relevant["server"] = current()
     try:  # the engine's own defaults change what runs too, so a new default invalidates old measurements
         from . import get as get_engine
 
