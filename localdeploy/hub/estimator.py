@@ -212,6 +212,10 @@ def context_for(dep: Dict[str, Any], info: Optional[Dict[str, Any]]) -> int:
         from .ollama_settings import effective_context
 
         return effective_context(info)
+    if dep.get("engine") == "llamacpp":
+        # Without -c the server starts from the trained context. Automatic fitting may reduce it.
+        return int((dep.get("tuned") or {}).get("default_context") or (dep.get("settings") or {}).get("default_context")
+                   or (info or {}).get("context_length") or 8192)
     return int(min((info or {}).get("context_length") or 8192, 32768))
 
 
@@ -238,11 +242,15 @@ def estimate(dep: Dict[str, Any], vram_budget_mb: Optional[int] = None, machine:
         return out
     info = engine.model_info(dep)
     settings = {**engine.default_settings(dep, info), **(dep.get("settings") or {}), **(dep.get("tuned") or {})}
-    kv_type = str(settings.get("kv") or dep.get("kv") or "f16")
     if dep["engine"] == "ollama":
         from .ollama_settings import effective_kv
 
         kv_type = effective_kv()
+    elif dep["engine"] == "llamacpp":
+        # Chat defaults already incorporate dep["kv"]. With no cache flags the server uses f16.
+        kv_type = str(settings.get("kv") or "f16")
+    else:
+        kv_type = str(settings.get("kv") or dep.get("kv") or "f16")
     context = int(dep.get("context") or settings.get("default_context") or 0) or context_for(dep, info)
     projector_mb = 0
     if dep["engine"] == "llamacpp" and dep.get("kind", "chat") == "chat":
@@ -294,18 +302,21 @@ def _measured(dep: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     return measurement.lookup(dep)
 
 
+def default_kv_type(engine: Optional[str], kind: str, settings: Optional[Dict[str, Any]] = None) -> str:
+    """Cache precision used before a deployment exists, for both Discover and recommendations."""
+    if engine == "ollama":
+        from .ollama_settings import effective_kv
+
+        return effective_kv()
+    return str((settings or {}).get("kv") or ("f16" if kind == "decision" else "q8_0"))
+
+
 def estimate_remote(info: Dict[str, Any], context: Optional[int] = None, kv_type: Optional[str] = None, *,
                     machine: Optional[Dict[str, Any]] = None, engine: Optional[str] = None,
                     kind: str = "chat", settings: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Fit check for a file that is not downloaded yet (header read over HTTP)."""
     machine = machine or budget()
-    if not kv_type:
-        if engine == "ollama":
-            from .ollama_settings import effective_kv
-
-            kv_type = effective_kv()
-        else:
-            kv_type = str((settings or {}).get("kv") or ("f16" if kind == "decision" else "q8_0"))
+    kv_type = kv_type or default_kv_type(engine, kind, settings)
     ctx = int(context or min(info.get("context_length") or 8192, 32768))
     placed = fold_unified(place(info, ctx, kv_type, _vram_budget(machine), gpu_runtime=discrete_gpu(machine),
                                 engine=engine, kind=kind, settings=settings), machine)

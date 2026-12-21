@@ -595,7 +595,8 @@ class LlamaCppEngine(Engine):
         if not info or machine.get("unified_memory"):
             return ["-ngl", "999"]
         free_vram = max(0, int(machine.get("vram_free_mb") or 0) - int(machine.get("vram_reserve_mb") or 0))
-        placed = estimator.place(info, int(context or 8192), str(settings.get("kv") or "q8_0"), free_vram,
+        ctx = int(context or estimator.context_for(dep, info))
+        placed = estimator.place(info, ctx, str(settings.get("kv") or "f16"), free_vram,
                                  engine="llamacpp", kind=dep.get("kind", "chat"), settings=settings)
         if placed["placement"] == "gpu":
             return ["-ngl", "999"]
@@ -615,10 +616,10 @@ class LlamaCppEngine(Engine):
         gpu = system.gpu_memory()
         if not info or not gpu:
             return None
-        from ..estimator import place
+        from ..estimator import context_for, place
 
         reserve = int(settings.get("fit_target_mb") or 1024)
-        placed = place(info, int(context or 8192), str(settings.get("kv") or "f16"), gpu["free_mb"] - reserve,
+        placed = place(info, int(context or context_for(dep, info)), str(settings.get("kv") or "f16"), gpu["free_mb"] - reserve,
                        engine="llamacpp", kind=dep.get("kind", "chat"), settings=settings)
         return "none" if placed["placement"] == "gpu" else None
 

@@ -110,3 +110,42 @@ def test_remote_cache_precision_uses_runtime_defaults(monkeypatch):
     assert estimator.estimate_remote(header(), machine=machine, engine="ollama")["kv_type"] == "q4_0"
     assert estimator.estimate_remote(header(), machine=machine, engine="llamacpp", kind="decision")["kv_type"] == "f16"
     assert estimator.estimate_remote(header(), machine=machine, engine="llamacpp", settings={"kv": "bf16"})["kv_type"] == "bf16"
+
+
+@pytest.mark.parametrize("overrides, expected, precision", [
+    ({}, 131072, "q8_0"),
+    ({"context": 32768}, 32768, "q8_0"),
+    ({"settings": {"default_context": 16384}}, 16384, "q8_0"),
+    ({"kind": "decision", "kv": "q8_0"}, 4096, "f16"),
+    ({"kind": "embed"}, 8192, "q8_0"),
+])
+def test_llama_placement_matches_launch_defaults(monkeypatch, overrides, expected, precision):
+    from localdeploy.hub.engines import llamacpp
+
+    engine = llamacpp.ENGINE
+    dep = {"id": "test-ctx", "engine": "llamacpp", "model": "example.gguf", **overrides}
+    info = dict(header(), context_length=131072, tensor_bytes=4 * 1024**3)
+    machine = {"vram_total_mb": 16384, "vram_free_mb": 16384}
+    monkeypatch.setattr(engine, "model_info", lambda dep: info)
+    monkeypatch.setattr(estimator, "_measured", lambda dep: None)
+    monkeypatch.setattr(estimator, "budget", lambda: machine)
+    result = estimator.estimate(dep, machine=machine)
+    assert (result["context"], result["kv_type"]) == (expected, precision)
+    if not overrides:
+        assert result["kv_mb"] == 1642
+
+    settings = engine._settings(dep)
+    context = dep.get("context") or settings.get("default_context")
+    original = estimator.place
+    calls = []
+
+    def checked_place(info, ctx, kv_type, *args, **kwargs):
+        calls.append((ctx, kv_type))
+        return original(info, ctx, kv_type, *args, **kwargs)
+
+    monkeypatch.setattr(estimator, "place", checked_place)
+    monkeypatch.setattr(llamacpp.sys, "platform", "win32")
+    monkeypatch.setattr(llamacpp.system, "gpu_memory", lambda: {"free_mb": 16384})
+    engine._explicit_placement(dep, settings, context, lambda _: True)
+    engine._auto_load_mode(dep, settings, context)
+    assert calls == [(expected, precision)] * 2
