@@ -15,7 +15,7 @@
 
 [![LocalDeploy searches every model source, shows which version fits the PC, gets and runs Qwen3.6 35B-A3B in one click, and streams an answer at 308 tokens per second.](https://raw.githubusercontent.com/oney-erge/LocalDeploy/main/docs/assets/hero.webp)](https://youtu.be/h2VFJcPMbJ0)
 
-<p align="center"><a href="https://youtu.be/h2VFJcPMbJ0">Watch the 81-second video</a></p>
+<p align="center"><a href="https://youtu.be/h2VFJcPMbJ0">Watch the 81-second video</a> · <a href="https://oneyerge.com/projects/localdeploy/">Project page</a></p>
 
 LocalDeploy checks your GPU, RAM and disk to estimate which model files fit before
 you download them. You can chat with a model on your computer and measure how fast
