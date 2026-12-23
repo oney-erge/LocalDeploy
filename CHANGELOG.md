@@ -31,6 +31,9 @@ upgrading: files older versions wrote into the installed package are moved to th
   their first message ("Prompt is too large": Claude Code sends 67,000 before you type anything), and answers were cut off at
   2,048 tokens. The model's context window is the limit now. If your `.env` still has the old values, Setup check offers to
   remove them; a limit you set yourself still applies, and the message names it.
+- **Claude Code and Codex work with models that take one system message.** Both send more than one, and Qwen3.5 and other
+  models answered "System message must be at the beginning". The ones that open a conversation are now joined, and a later
+  one is handed over inside the user's turn at its place, for every engine and API.
 
 ### Recommendations
 

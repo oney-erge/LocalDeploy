@@ -1,4 +1,4 @@
-"""Serves hub names over the OpenAI and Anthropic APIs by forwarding requests unchanged.
+"""Serves hub names over the OpenAI and Anthropic APIs by forwarding requests to the engine that runs the model.
 
 Every engine speaks the OpenAI protocol, so one pass-through covers chat (streaming, tools,
 reasoning), embeddings and rerank. The deployment is loaded on the first request for its name.
@@ -6,10 +6,11 @@ LocalDeploy's guardrails still apply: prompt-size limit, output clamp, API token
 """
 from __future__ import annotations
 
+import itertools
 import json
 import re
 import time
-from typing import Any, Callable, Dict, Iterator, Optional
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 import requests
 from fastapi.responses import JSONResponse, Response
@@ -32,6 +33,52 @@ def _text_size(value: Any) -> int:
     if isinstance(value, list):
         return sum(_text_size(v) for v in value)
     return 0
+
+
+def _text_of(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    return "\n\n".join(p["text"] for p in content or [] if isinstance(p, dict) and isinstance(p.get("text"), str))
+
+
+def _joined(first: Any, second: Any) -> Any:
+    if isinstance(first, str) and isinstance(second, str):
+        return f"{first}\n\n{second}"
+    return [part for content in (first, second) for part in
+            ([{"type": "text", "text": content}] if isinstance(content, str) else content or [])]
+
+
+def split_system(messages: List[Any]) -> Tuple[str, List[Any]]:
+    """(the system text the conversation opens with, the messages after it), in a form every chat template takes.
+
+    Agents send several system messages: Codex a "developer" one after its instructions, Claude Code one after the
+    user's first message. Many templates (Qwen3.5) refuse any that is not the very first, and some refuse two user
+    turns in a row. So the opening ones become one text, and a later one joins the user's turn at its place. It is not
+    moved to the start, because that would change the beginning of the prompt and with it what the engine has cached."""
+    def is_system(message: Any) -> bool:
+        return isinstance(message, dict) and message.get("role") in ("system", "developer")
+
+    opening = list(itertools.takewhile(is_system, messages))
+    out: List[Any] = []
+    holds_system = False  # the last turn holds system text, so a user message that follows belongs to it
+    for message in messages[len(opening):]:
+        later = is_system(message)
+        if later:
+            message = {"role": "user", "content": f"<system>\n{_text_of(message.get('content'))}\n</system>"}
+        same_turn = bool(out) and all(isinstance(m, dict) and m.get("role") == "user" for m in (out[-1], message))
+        if same_turn and (later or holds_system):
+            out[-1] = {**out[-1], "content": _joined(out[-1].get("content"), message.get("content"))}
+            holds_system = True
+        else:
+            out.append(message)
+            holds_system = later
+    return "\n\n".join(filter(None, (_text_of(m.get("content")) for m in opening))), out
+
+
+def one_system_message(messages: List[Any]) -> List[Any]:
+    """``split_system`` as a list of chat messages."""
+    system, rest = split_system(messages)
+    return [{"role": "system", "content": system}, *rest] if system else rest
 
 
 _TAIL = 8192  # the end of an answer, where engines put usage and timings
@@ -189,6 +236,12 @@ def forward(dep_id: str, api: str, body: Dict[str, Any]) -> Response:
             defaults = {**reasoning_fields(profile), **defaults}
         for key, value in defaults.items():
             upstream_body.setdefault(key, value)  # a client's own choice always wins
+        if api == "chat" and isinstance(upstream_body.get("messages"), list):
+            upstream_body["messages"] = one_system_message(upstream_body["messages"])
+        elif anthropic and isinstance(upstream_body.get("messages"), list):  # its opening system text has a field of its own
+            system, upstream_body["messages"] = split_system(upstream_body["messages"])
+            if system:
+                upstream_body["system"] = "\n\n".join(filter(None, (_text_of(upstream_body.get("system")), system)))
         if dep["engine"] == "ollama" and api in ("chat", "responses"):
             _thinking_off_for_ollama(upstream_body)
         clamped = None
