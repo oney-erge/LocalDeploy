@@ -90,6 +90,7 @@ Focused coverage lives in `tests/test_llamacpp_managed.py`, `tests/test_hub.py` 
 
 - **Processes:** LocalDeploy stops only processes it recorded (by PID) or whose command line it has checked; `scripts/stop.ps1` follows the same rule.
 - **Machine changes:** every change outside LocalDeploy's own files goes through `hub/system.py`. That covers processes, the user environment, Ollama restarts and writes to other apps' configs. Tests turn this off (`tests/conftest.py`), so a test run cannot touch the developer's machine, Ollama, Strata, Kilo or WSL.
+- **Looking starts nothing:** pages, scans and start-up read what is already running. Any command sent to WSL starts its virtual machine, so `hub/engines/wsl.py` answers reads from the last look while WSL is off (`installed: null` when nobody has looked), and only a person's action or a model start wakes it.
 - **Other programs' files:** they are only changed with a timestamped backup, and never when they cannot be parsed.
 - **Network:** catalog searches, downloads, update checks, and engine installation may contact their respective providers. `OFFLINE=true` disables these requests. Local runtimes can have their own network settings.
 

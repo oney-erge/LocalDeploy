@@ -224,7 +224,7 @@ def _download_repo_wsl(job: Any, repo: str) -> Dict[str, Any]:
     """Fetch a safetensors repo into the WSL Hugging Face cache with the hf CLI from an installed WSL engine."""
     from .engines import afterimage, vllm, wsl
 
-    candidates = [p for p in (vllm.find(), afterimage.find()) if p]
+    candidates = [p for p in (vllm.find(wake=True), afterimage.find(wake=True)) if p]
     if not candidates:
         raise RuntimeError("Neither vLLM nor Afterimage is installed in WSL to download this model with.")
     bin_dir = candidates[0].rsplit("/", 1)[0]

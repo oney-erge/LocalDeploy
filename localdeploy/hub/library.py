@@ -182,6 +182,11 @@ def items(refresh: bool = False, usage: bool = True) -> List[Dict[str, Any]]:
     return _scan()
 
 
+def forget() -> None:
+    """Scan again on the next request."""
+    _CACHE["items"] = None
+
+
 def _rescan_in_background() -> None:
     try:
         _scan()
@@ -328,7 +333,7 @@ def delete(item_id: str, confirm: bool = False, force: bool = False) -> Dict[str
         result = {"deleted": removed}
     else:
         raise EngineError(f"Cannot delete from store '{store}'.")
-    _CACHE["items"] = None
+    forget()
     from . import state
 
     state.event("deleted", f"deleted {item['id']} ({item.get('frees_bytes', 0) / 1e9:.1f} GB)")

@@ -455,7 +455,7 @@ def start(dep_id: str, job: Any = None, reason: str = "requested", protect: Opti
         if not dep:
             raise EngineError(f"Unknown deployment '{dep_id}'.")
         engine = get_engine(dep["engine"])
-        if not engine.detect().get("installed"):
+        if engine.detect().get("installed") is False:  # None: launching it looks where detect() may not
             raise EngineError(f"{engine.title} is not installed.")
         if not engine.model_present(dep):
             raise EngineError(f"The model for {dep_id} is not on this machine ({dep.get('model')}). Pull or download it first.")

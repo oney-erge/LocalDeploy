@@ -481,7 +481,7 @@ function NewDeployment() {
             {(engines.data?.engines || []).map((e) => (
               <option key={e.name} value={e.name}>
                 {e.title}
-                {e.installed ? "" : " (not installed)"}
+                {e.installed === false ? " (not installed)" : ""}
               </option>
             ))}
           </Select>

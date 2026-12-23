@@ -30,6 +30,9 @@ def remember(key: str, seconds: float, read: Callable[[], Any]) -> Any:
         return value
 
 
-def forget() -> None:
-    """Read everything again next time (tests, and after an engine or driver install)."""
-    _values.clear()
+def forget(key: str = "") -> None:
+    """Read ``key`` again next time, or everything (tests, and after an engine or driver install)."""
+    if key:
+        _values.pop(key, None)
+    else:
+        _values.clear()

@@ -340,7 +340,8 @@ export type Engine = {
   title: string;
   kinds: string[];
   managed: boolean;
-  installed: boolean;
+  /** null: finding out would start WSL, so nobody has looked yet. */
+  installed: boolean | null;
   running?: boolean;
   version?: string;
   path?: string;

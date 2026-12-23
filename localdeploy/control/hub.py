@@ -89,6 +89,17 @@ def install_engine(name: str, req: InstallRequest) -> Dict[str, Any]:
     return _job("install", f"Install {engine.title}", lambda job: engine.install(job, req.options), name)
 
 
+@router.post("/engines/{name}/look")
+def look_for_engine(name: str) -> Dict[str, Any]:
+    """Find out whether an engine is installed where GET /hub/engines may not look by itself: WSL is started for it."""
+    def look() -> Dict[str, Any]:
+        found = get_engine(name).look()
+        library.forget()  # models inside WSL can be read now
+        return {"engine": {"name": name, **found}}
+
+    return _safe(look)
+
+
 # --- library -------------------------------------------------------------------------------------------
 
 @router.get("/library")
