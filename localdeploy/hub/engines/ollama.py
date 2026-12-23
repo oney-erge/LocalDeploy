@@ -6,15 +6,18 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import requests
 
 from ...control import _ollama
+from ...machine import loopback
 from .. import gguf, paths, system
 from .base import Engine, EngineError
 
+START_SECONDS = 20  # how long a started Ollama gets to answer
 _MODEL = "application/vnd.ollama.image.model"
 _PROJECTOR = "application/vnd.ollama.image.projector"
 
@@ -103,7 +106,7 @@ class OllamaEngine(Engine):
         exe = _binary()
         info: Dict[str, Any] = {"installed": bool(exe), "path": exe}
         try:
-            resp = requests.get(f"{_ollama.base_url()}/api/version", timeout=(_ollama.CONNECT_SECONDS, 3))
+            resp = loopback.get(f"{_ollama.base_url()}/api/version", timeout=(_ollama.CONNECT_SECONDS, 3))
             info.update({"running": resp.ok, "version": resp.json().get("version") if resp.ok else None})
         except requests.RequestException:
             info["running"] = False
@@ -161,7 +164,24 @@ class OllamaEngine(Engine):
             return -1
         return f"{int(ttl or self.default_ttl_minutes)}m"
 
+    def ensure_running(self, job: Any = None) -> None:
+        """Start an installed Ollama that is not running, rather than ask a person to start it and try again."""
+        found = self.detect()
+        if found.get("running"):
+            return
+        if not found.get("installed"):
+            raise EngineError("Ollama is not installed. Install it from https://ollama.com/download, then try again.")
+        if job is not None:
+            job.update(message="Starting Ollama")
+        _start_daemon()
+        for _ in range(START_SECONDS * 4):
+            time.sleep(0.25)
+            if self.detect().get("running"):
+                return
+        raise EngineError(f"Ollama did not answer within {START_SECONDS} s of starting. Its log: {paths.logs_dir() / 'ollama-serve.log'}")
+
     def launch(self, dep: Dict[str, Any], port: int, job: Any = None) -> Dict[str, Any]:
+        self.ensure_running(job)
         base = _ollama.base_url()
         model = str(dep["model"])
         if dep.get("kind") == "embed":
@@ -213,6 +233,15 @@ def _brief(info: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     return out
 
 
+def _start_daemon(env: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+    exe = _binary()
+    if not exe:
+        raise EngineError("Ollama is not installed.")
+    tray = Path(exe).with_name("ollama app.exe")
+    cmd = [str(tray)] if tray.exists() else [exe, "serve"]
+    return {"started_pid": system.spawn(cmd, paths.logs_dir() / "ollama-serve.log", env=env), "command": cmd}
+
+
 def restart_daemon(env: Dict[str, str]) -> Dict[str, Any]:
     """Restart Ollama with ``env`` applied. Only processes running Ollama's own executable are stopped, by PID."""
     import psutil
@@ -230,10 +259,7 @@ def restart_daemon(env: Dict[str, str]) -> Dict[str, Any]:
         if path and path.startswith(exe_dir) and (proc.info.get("name") or "").lower().startswith("ollama"):
             system.kill_tree(proc.info["pid"])
             stopped.append(proc.info["pid"])
-    tray = Path(exe).with_name("ollama app.exe")
-    cmd = [str(tray)] if tray.exists() else [exe, "serve"]
-    pid = system.spawn(cmd, paths.logs_dir() / "ollama-serve.log", env=env)
-    return {"stopped_pids": stopped, "started_pid": pid, "command": cmd}
+    return {"stopped_pids": stopped, **_start_daemon(env)}
 
 
 ENGINE = OllamaEngine()

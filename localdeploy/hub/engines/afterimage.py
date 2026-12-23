@@ -18,7 +18,6 @@ CANDIDATES = [
     "~/Afterimage/.venv/bin/afterimage",
     "afterimage",
 ]
-_DETECTED: Dict[str, Optional[str]] = {}
 
 
 def _settings(dep: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -27,7 +26,8 @@ def _settings(dep: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     return {**engine_settings("afterimage"), **((dep or {}).get("settings") or {})}
 
 
-def find(settings: Optional[Dict[str, Any]] = None) -> Optional[str]:
+def find(settings: Optional[Dict[str, Any]] = None, wake: bool = False) -> Optional[str]:
+    """Where the program is. ``wake`` starts WSL to look, for something a person asked for."""
     settings = settings or _settings()
     if settings.get("command"):
         return str(settings["command"])
@@ -35,10 +35,7 @@ def find(settings: Optional[Dict[str, Any]] = None) -> Optional[str]:
         import shutil
 
         return shutil.which("afterimage")
-    key = wsl.distro(settings)
-    if key not in _DETECTED:
-        _DETECTED[key] = wsl.which(CANDIDATES, settings) if system.wsl_available() else None
-    return _DETECTED[key]
+    return wsl.find("afterimage", CANDIDATES, settings, wake)["path"]
 
 
 class AfterimageEngine(Engine):
@@ -51,10 +48,16 @@ class AfterimageEngine(Engine):
 
     def detect(self) -> Dict[str, Any]:
         exe = find()
+        if not exe and sys.platform == "win32" and not wsl.find("afterimage", CANDIDATES, _settings())["looked"]:
+            return {"installed": None, "notes": wsl.NOT_LOOKED}
         if not exe:
             return {"installed": False, "notes": "Not found. Install Afterimage (github.com/oney-erge/Afterimage) in WSL2, "
                                                   "or set hub.engines.afterimage.command."}
         return {"installed": True, "path": exe, "runtime": "wsl" if sys.platform == "win32" else "native"}
+
+    def look(self) -> Dict[str, Any]:
+        find(wake=True)
+        return self.detect()
 
     def _run(self, name: str, body: str, timeout: float = 120, change: bool = False) -> Dict[str, Any]:
         if sys.platform == "win32":
@@ -97,7 +100,10 @@ if os.path.isdir(stores):
         out.append({"kind": "store", "repo": name.replace("--", "/"), "path": os.path.join(stores, name), "size": size(os.path.join(stores, name))})
 print(json.dumps(out))
 PY"""
-        result = self._run("afterimage-library", script, timeout=300)
+        if sys.platform == "win32":
+            result = wsl.look("afterimage-library", script, _settings(), timeout=300)
+        else:
+            result = self._run("afterimage-library", script, timeout=300)
         try:
             rows = json.loads(result["out"].strip().splitlines()[-1])
         except (ValueError, IndexError):
@@ -125,7 +131,7 @@ PY"""
 
     def prepare(self, dep: Dict[str, Any], job: Any = None) -> Dict[str, Any]:
         """Compress the model into an Afterimage store once (no download when it is in the HF cache)."""
-        exe = find(_settings(dep))
+        exe = find(_settings(dep), wake=True)
         if not exe:
             raise EngineError("Afterimage is not installed.")
         model = str(dep["model"])
@@ -138,7 +144,7 @@ PY"""
 
     def launch(self, dep: Dict[str, Any], port: int, job: Any = None) -> Dict[str, Any]:
         settings = _settings(dep)
-        exe = find(settings)
+        exe = find(settings, wake=True)
         if not exe:
             raise EngineError("Afterimage is not installed.")
         cmd = [exe, "serve", "--host", "127.0.0.1", "--port", str(port)]

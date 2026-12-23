@@ -22,8 +22,6 @@ os.environ.setdefault("ENABLE_CORS", "false")
 os.environ.setdefault("ENABLE_WEB_UI", "true")
 os.environ.setdefault("API_TOKEN", "")
 os.environ.setdefault("OFFLINE", "false")
-os.environ.setdefault("GLOBAL_MAX_PROMPT_CHARS", "20000")
-os.environ.setdefault("GLOBAL_MAX_OUTPUT_TOKENS", "2048")
 os.environ.setdefault("GLOBAL_MAX_IMAGES", "8")
 os.environ.setdefault("GLOBAL_MAX_IMAGE_MB", "10")
 
@@ -53,7 +51,7 @@ def _isolate_from_this_machine(monkeypatch, tmp_path):
 def _isolate_hub(monkeypatch, tmp_path):
     """The hub must never start or stop processes, edit the registry, call WSL, read this machine's model stores,
     or write LocalDeploy's own .env/opencode.json during tests. Hardware is a fixed fake machine."""
-    from localdeploy.hub import paths, system
+    from localdeploy.hub import system
     from localdeploy.hub.engines import afterimage, llamacpp, ollama, vllm
 
     monkeypatch.setattr(system, "ALLOW_CHANGES", False)
@@ -65,16 +63,21 @@ def _isolate_hub(monkeypatch, tmp_path):
     monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "hf-cache"))
     monkeypatch.setenv("OPENCODE_CONFIG_DIR", str(tmp_path / "opencode"))
     monkeypatch.setenv("CONTINUE_CONFIG_PATH", str(tmp_path / "continue" / "config.yaml"))
-    monkeypatch.setattr(paths, "APP_DIR", tmp_path / "app")
+    monkeypatch.setenv("LOCALDEPLOY_HOME", str(tmp_path / "app"))
     (tmp_path / "app").mkdir(exist_ok=True)
-    monkeypatch.setattr(afterimage, "find", lambda settings=None: None)
-    monkeypatch.setattr(vllm, "find", lambda settings=None: None)
+    monkeypatch.setattr(afterimage, "find", lambda settings=None, wake=False: None)
+    monkeypatch.setattr(vllm, "find", lambda settings=None, wake=False: None)
     monkeypatch.setattr(llamacpp, "find_server", lambda binary=None: None)
     monkeypatch.setattr(ollama.OllamaEngine, "running", lambda self: [])
     monkeypatch.setattr(ollama.OllamaEngine, "detect", lambda self: {"installed": False})
     monkeypatch.setattr(system, "gpu_memory", lambda: {"total_mb": 32000, "used_mb": 2000, "free_mb": 30000})
     monkeypatch.setattr(system, "ram_memory", lambda: {"total_mb": 64000, "available_mb": 40000})
     monkeypatch.setattr(system, "get_user_env", lambda name: None)
+    from localdeploy import machine
     from localdeploy.hub import scheduler
 
+    monkeypatch.setattr(machine, "gpu_processes", lambda at_least_mb=0: [])
+    monkeypatch.setattr(machine, "ram_programs", lambda at_least_mb=512, without=(): [])
+
+    machine.forget()
     scheduler.invalidate()

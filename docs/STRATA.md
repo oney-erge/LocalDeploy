@@ -110,7 +110,7 @@ The 50 tok/s target is met with a wide margin, so the IQ3_XXS fallback is not ne
 LocalDeploy applies its own guardrails to Strata requests:
 
 - enabled profile;
-- prompt characters, `min(profile.max_prompt_chars, GLOBAL_MAX_PROMPT_CHARS)`;
+- prompt characters: the profile's `max_prompt_chars`, or `GLOBAL_MAX_PROMPT_CHARS` when it is set and lower;
 - image count and size;
 - API token;
 - loopback only.

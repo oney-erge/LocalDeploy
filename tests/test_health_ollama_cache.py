@@ -8,7 +8,8 @@ from localdeploy.backends import ollama
 
 
 @pytest.fixture(autouse=True)
-def _fresh_cache():
+def _fresh_cache(monkeypatch):
+    monkeypatch.setattr(ollama.loopback, "url_accepts", lambda url: True)  # the fake server below stands in for a running one
     ollama._probe_cache.clear()
     yield
     ollama._probe_cache.clear()

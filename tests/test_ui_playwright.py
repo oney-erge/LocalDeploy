@@ -77,10 +77,14 @@ def live_server(config_copy):
 @pytest.fixture(scope="module")
 def browser():
     with sync_api.sync_playwright() as p:
-        try:
-            b = p.chromium.launch()
-        except Exception as exc:  # browser binary not installed
-            pytest.skip(f"chromium not available: run 'python -m playwright install chromium' ({exc})")
+        for channel in (None, "msedge", "chrome"):  # Playwright's own Chromium, else a browser this machine has
+            try:
+                b = p.chromium.launch(channel=channel)
+                break
+            except Exception as exc:  # noqa: BLE001 - this one is not installed
+                problem = exc
+        else:
+            pytest.skip(f"no Chromium, Edge or Chrome: run 'python -m playwright install chromium' ({problem})")
         yield b
         b.close()
 
@@ -165,6 +169,26 @@ PICK = {"rank": 1, "score": 0.9, "model": {"id": "curated:qwen3.5-9b", "source":
         "variant": {"ref": "qwen3.5:9b", "engine": "ollama", "quant": "Q4_K_M"}, "engine": "ollama", "context": 32768, "installed": False,
         "estimate": {"placement": "gpu", "vram_mb": 7400, "ram_mb": 500}, "predicted_tps": 110.0, "measured_tps": None,
         "reason": "Fits entirely on this GPU with room for a 32K context.", "get_and_run": {"ref": "qwen3.5:9b", "engine": "ollama", "use_case": "chat"}}
+
+
+def test_discover_says_what_to_close_when_other_programs_hold_the_memory(ui):
+    message = "needs 3.2 GB more GPU memory than is free now (blender holds 3.2 GB of GPU memory)"
+    freeing = {"vram_mb": 3277, "ram_mb": 0, "message": message, "held_by": [{"name": "blender", "memory": "GPU", "mb": 3277}]}
+    blocked = {**PICK, "fits_now": False, "freeing": freeing, "reason": f"{PICK['reason'].rstrip('.')}; {message}."}
+    small = {**PICK, "fits_now": True, "freeing": None, "model": {**PICK["model"], "id": "curated:small", "name": "Small 2B"},
+             "variant": {**PICK["variant"], "ref": "small:2b"}}
+    ui.fake_json("**/hub/recommend*", {"success": True, "picks": [small], "better_if_freed": blocked, "considered": 5})
+    page = ui.open("discover")
+    hint = page.get_by_test_id("better-if-freed")
+    hint.wait_for()
+    assert "Qwen3.5 9B is the better choice" in hint.inner_text() and "blender holds 3.2 GB" in hint.inner_text()
+    hint.get_by_role("button", name="Look at it").click()
+    page.get_by_test_id("memory-needed").wait_for()
+
+    ui.fake_json("**/hub/recommend*", {"success": True, "picks": [blocked], "better_if_freed": blocked, "considered": 5})
+    page.reload(wait_until="networkidle")  # the same address alone would show the remembered answer
+    page.get_by_text("needs memory freed").wait_for()
+    assert page.get_by_test_id("better-if-freed").count() == 0, "said once, on the pick itself"
 
 
 def test_every_page_loads(ui):

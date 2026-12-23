@@ -340,7 +340,8 @@ export type Engine = {
   title: string;
   kinds: string[];
   managed: boolean;
-  installed: boolean;
+  /** null: finding out would start WSL, so nobody has looked yet. */
+  installed: boolean | null;
   running?: boolean;
   version?: string;
   path?: string;
@@ -397,10 +398,14 @@ export type Pick = {
   measured_tps?: number | null;
   measurement_source?: "local" | "reference" | null;
   reason: string;
+  fits_now?: boolean; // false: it fits this machine once other programs give memory back
+  freeing?: { vram_mb: number; ram_mb: number; message: string; held_by: Array<{ name: string; memory: "GPU" | "RAM"; mb: number }> } | null;
   device?: "cpu" | "gpu"; // decision models
   latency_ms?: number | null;
   get_and_run: { ref: string; engine: string; use_case: string; context?: number; device?: string; quantize?: string | null };
 };
+
+export type Recommendations = { success: boolean; error?: string; picks: Pick[]; better_if_freed?: Pick | null; considered: number };
 
 export type LibraryItem = {
   id: string;

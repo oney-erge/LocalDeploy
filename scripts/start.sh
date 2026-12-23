@@ -299,4 +299,4 @@ fi
 
 mkdir -p logs
 printf '%s\n' "$$" > logs/api_server.pid
-exec uvicorn api_server:app --host "$HOST" --port "$PORT"
+API_HOST="$HOST" API_PORT="$PORT" exec python api_server.py

@@ -15,7 +15,6 @@ from .base import Engine, EngineError, http_ok
 
 ENV_DIR = "~/.local/share/localdeploy/vllm-env"
 CANDIDATES = [f"{ENV_DIR}/bin/vllm", "~/.venv-vllm/bin/vllm", "vllm"]
-_DETECTED: Dict[str, Optional[str]] = {}
 
 
 def _settings(dep: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -24,7 +23,8 @@ def _settings(dep: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     return {**engine_settings("vllm"), **((dep or {}).get("settings") or {})}
 
 
-def find(settings: Optional[Dict[str, Any]] = None) -> Optional[str]:
+def find(settings: Optional[Dict[str, Any]] = None, wake: bool = False) -> Optional[str]:
+    """Where the program is. ``wake`` starts WSL to look, for something a person asked for."""
     settings = settings or _settings()
     if settings.get("command"):
         return str(settings["command"])
@@ -32,10 +32,7 @@ def find(settings: Optional[Dict[str, Any]] = None) -> Optional[str]:
         import shutil
 
         return shutil.which("vllm")
-    key = wsl.distro(settings)
-    if key not in _DETECTED:
-        _DETECTED[key] = wsl.which(CANDIDATES, settings) if system.wsl_available() else None
-    return _DETECTED[key]
+    return wsl.find("vllm", CANDIDATES, settings, wake)["path"]
 
 
 class VllmEngine(Engine):
@@ -60,9 +57,15 @@ class VllmEngine(Engine):
 
     def detect(self) -> Dict[str, Any]:
         exe = find()
+        if not exe and sys.platform == "win32" and not wsl.find("vllm", CANDIDATES, _settings())["looked"]:
+            return {"installed": None, "notes": wsl.NOT_LOOKED}
         if not exe:
             return {"installed": False, "notes": "Not installed. LocalDeploy can install it into WSL2 (several GB)."}
         return {"installed": True, "path": exe, "runtime": "wsl" if sys.platform == "win32" else "native"}
+
+    def look(self) -> Dict[str, Any]:
+        find(wake=True)
+        return self.detect()
 
     def install(self, job: Any, options: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         if sys.platform != "win32":
@@ -88,7 +91,7 @@ echo "VLLM_VERSION=$("$ENV/bin/python" -c 'import vllm; print(vllm.__version__)'
         job.log(result["out"][-3000:])
         if result["code"] != 0:
             raise EngineError(f"vLLM install failed: {result['out'][-500:]}")
-        _DETECTED.clear()
+        wsl.forget()
         version = next((line.split("=", 1)[1] for line in result["out"].splitlines() if line.startswith("VLLM_VERSION=")), None)
         return {"installed": True, "version": version}
 
@@ -104,7 +107,7 @@ echo "VLLM_VERSION=$("$ENV/bin/python" -c 'import vllm; print(vllm.__version__)'
 
     def launch(self, dep: Dict[str, Any], port: int, job: Any = None) -> Dict[str, Any]:
         settings = _settings(dep)
-        exe = find(settings)
+        exe = find(settings, wake=True)
         if not exe:
             raise EngineError("vLLM is not installed.")
         cmd: List[str] = [exe, "serve", str(dep["model"]), "--host", "127.0.0.1", "--port", str(port),

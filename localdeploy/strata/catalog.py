@@ -15,10 +15,10 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
+from ..utils import app_home
 from . import cli
 
 _HERE = Path(__file__).resolve().parent
-_APP_DIR = _HERE.parent.parent
 _cache: Dict[str, Any] = {}
 
 
@@ -30,7 +30,7 @@ def _read(path: Path) -> Dict[str, Any]:
 
 def local_catalog_path() -> Path:
     override = os.getenv("STRATA_CATALOG_PATH")
-    return Path(override) if override else _APP_DIR / "strata_catalog.local.json"
+    return Path(override) if override else app_home() / "strata_catalog.local.json"
 
 
 def load_catalog() -> Dict[str, Any]:

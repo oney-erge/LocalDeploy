@@ -6,12 +6,15 @@ not a server restart; the work they started (a download, a running server) does.
 """
 from __future__ import annotations
 
+import logging
 import threading
 import time
-import traceback
 import uuid
 from collections import deque
 from typing import Any, Callable, Deque, Dict, List, Optional
+
+
+_LOG = logging.getLogger(__name__)
 
 
 class JobCancelled(Exception):
@@ -86,9 +89,9 @@ def submit(kind: str, label: str, target: Callable[[Job], Any], profile: Optiona
             job.update(state="cancelled", message="Cancelled.")
             job.log("cancelled")
         except Exception as exc:  # noqa: BLE001 - a job must always end in a terminal state
-            job.update(state="failed", error=str(exc) or exc.__class__.__name__)
+            _LOG.warning("%s failed", job.label, exc_info=True)  # where in the code: for the server's log, not its user
             job.log(f"FAILED: {exc}")
-            job.log(traceback.format_exc(limit=3))
+            job.update(state="failed", error=str(exc) or exc.__class__.__name__)  # last: its log is complete by then
         finally:
             job.update(finished=time.time())
 

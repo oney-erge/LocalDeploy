@@ -26,7 +26,7 @@ def _cases(n):
 
 
 def test_run_profile_breaks_on_not_pulled(monkeypatch):
-    monkeypatch.setattr(benchmark, "nvidia_smi_used_mb", lambda: None)
+    monkeypatch.setattr(benchmark, "gpu_used_mb", lambda: None)
     monkeypatch.setattr(
         benchmark, "call_chat", lambda *a, **k: {"success": False, "error": "model not found, run ollama pull"}
     )
@@ -36,7 +36,7 @@ def test_run_profile_breaks_on_not_pulled(monkeypatch):
 
 
 def test_run_profile_flags_oom(monkeypatch):
-    monkeypatch.setattr(benchmark, "nvidia_smi_used_mb", lambda: None)
+    monkeypatch.setattr(benchmark, "gpu_used_mb", lambda: None)
     monkeypatch.setattr(
         benchmark, "call_chat", lambda *a, **k: {"success": False, "error": "CUDA out of memory"}
     )
@@ -46,7 +46,7 @@ def test_run_profile_flags_oom(monkeypatch):
 
 
 def test_run_profile_aborts_after_four_failures(monkeypatch):
-    monkeypatch.setattr(benchmark, "nvidia_smi_used_mb", lambda: None)
+    monkeypatch.setattr(benchmark, "gpu_used_mb", lambda: None)
     monkeypatch.setattr(
         benchmark, "call_chat", lambda *a, **k: {"success": False, "error": "generic failure"}
     )
@@ -56,7 +56,7 @@ def test_run_profile_aborts_after_four_failures(monkeypatch):
 
 
 def test_run_profile_passes_and_grades(monkeypatch):
-    monkeypatch.setattr(benchmark, "nvidia_smi_used_mb", lambda: None)
+    monkeypatch.setattr(benchmark, "gpu_used_mb", lambda: None)
     monkeypatch.setattr(
         benchmark, "call_chat", lambda *a, **k: {"success": True, "response": '["a", "b", "c"]'}
     )

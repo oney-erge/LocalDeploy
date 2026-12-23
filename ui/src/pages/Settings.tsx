@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, KeyRound, RefreshCw } from "lucide-react";
+import { Download, KeyRound, RefreshCw, Search } from "lucide-react";
 import { api, getToken, ok, setToken, type Budget, type Engine, type HubEvent } from "../lib/api";
 import { ago, cn } from "../lib/format";
 import { Badge, Button, Card, CardTitle, Field, Input, Select, Switch } from "../components/ui";
 import { Empty, ErrorNote, JobView, MemoryBars, Note, PageHeader } from "../components/common";
 
 function Engines() {
+  const queryClient = useQueryClient();
   const engines = useQuery({ queryKey: ["engines"], queryFn: () => api.get<{ engines: Engine[] }>("/hub/engines") });
   const [build, setBuild] = useState("");
   const [jobId, setJobId] = useState<string | null>(null);
@@ -15,16 +16,20 @@ function Engines() {
       api.post<{ success: boolean; error?: string; job: { id: string } }>(`/hub/engines/${name}/install`, { options: name === "llamacpp" && build ? { backend: build } : {} }).then(ok),
     onSuccess: (data) => setJobId(data.job.id),
   });
+  const look = useMutation({
+    mutationFn: (name: string) => api.post<{ success: boolean; error?: string }>(`/hub/engines/${name}/look`, {}).then(ok),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["engines"] }),
+  });
   return (
     <Card>
       <CardTitle title="Engines" hint="What runs the models. LocalDeploy installs the official llama.cpp build for this machine and vLLM in WSL; Ollama and Strata have their own installers." />
-      <ErrorNote error={engines.error || install.error} />
+      <ErrorNote error={engines.error || install.error || look.error} />
       <ul className="flex flex-col gap-2" data-testid="engines">
         {(engines.data?.engines || []).map((e) => (
           <li key={e.name} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line px-3 py-2">
             <div className="min-w-0 text-sm">
               <p className="font-medium">
-                {e.title} {e.name === "external" ? <Badge>built in</Badge> : e.installed ? <Badge tone="good">{e.version || "installed"}</Badge> : <Badge>not installed</Badge>} {e.running && <Badge tone="accent">running</Badge>}
+                {e.title} {e.name === "external" ? <Badge>built in</Badge> : e.installed ? <Badge tone="good">{e.version || "installed"}</Badge> : <Badge>{e.installed === null ? "not checked" : "not installed"}</Badge>} {e.running && <Badge tone="accent">running</Badge>}
               </p>
               {e.name === "strata" && !e.installed ? (
                 <a href="https://github.com/oney-erge/LocalDeploy/blob/main/docs/STRATA.md" className="text-xs text-accent underline">Strata setup guide</a>
@@ -34,7 +39,12 @@ function Engines() {
                 </p>
               )}
             </div>
-            {(e.name === "llamacpp" || e.name === "vllm") && (
+            {e.installed === null && (
+              <Button size="sm" busy={look.isPending && look.variables === e.name} onClick={() => look.mutate(e.name)}>
+                <Search className="h-3.5 w-3.5" aria-hidden /> Look in WSL
+              </Button>
+            )}
+            {(e.name === "llamacpp" || (e.name === "vllm" && e.installed !== null)) && (
               <div className="flex items-center gap-2">
                 {e.name === "llamacpp" && (
                   <Select value={build} onChange={(ev) => setBuild(ev.target.value)} aria-label="llama.cpp build">

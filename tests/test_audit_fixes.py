@@ -9,7 +9,7 @@ except ImportError:
     pytest.skip("FastAPI TestClient requires httpx", allow_module_level=True)
 
 from api_server import app
-from localdeploy.control import hardware
+from localdeploy.machine import inventory as hardware
 from localdeploy.control import models
 
 client = TestClient(app)
@@ -19,10 +19,10 @@ client = TestClient(app)
 
 def test_apple_silicon_reported_as_gpu(monkeypatch) -> None:
     """On an Apple Silicon Mac with no nvidia-smi, the GPU must NOT read CPU-only."""
-    monkeypatch.setattr(hardware, "_query_nvidia_smi", lambda: None)
+    monkeypatch.setattr(hardware, "_query_nvidia", lambda: [])
     monkeypatch.setattr(hardware.platform, "system", lambda: "Darwin")
     monkeypatch.setattr(hardware.platform, "machine", lambda: "arm64")
-    monkeypatch.setattr(hardware.shutil, "which", lambda _: None)  # no sysctl → generic name
+    monkeypatch.setattr(hardware.tools, "find", lambda _: None)  # no sysctl → generic name
 
     hw = hardware.detect_hardware()
     assert hw["gpu_available"] is True
@@ -34,7 +34,7 @@ def test_apple_silicon_reported_as_gpu(monkeypatch) -> None:
 
 
 def test_non_apple_non_nvidia_is_cpu_only(monkeypatch) -> None:
-    monkeypatch.setattr(hardware, "_query_nvidia_smi", lambda: None)
+    monkeypatch.setattr(hardware, "_query_nvidia", lambda: [])
     monkeypatch.setattr(hardware.platform, "system", lambda: "Linux")
     monkeypatch.setattr(hardware.platform, "machine", lambda: "x86_64")
 
@@ -48,7 +48,7 @@ def test_nvidia_takes_precedence_over_apple(monkeypatch) -> None:
     """An NVIDIA GPU is reported as-is even on a hypothetical Darwin host."""
     fake_gpu = [{"name": "RTX 4090", "vram_total_mb": 24576, "vram_free_mb": 24000,
                  "vram_used_mb": 576, "driver_version": "550"}]
-    monkeypatch.setattr(hardware, "_query_nvidia_smi", lambda: fake_gpu)
+    monkeypatch.setattr(hardware, "_query_nvidia", lambda: fake_gpu)
     hw = hardware.detect_hardware()
     assert hw["gpus"][0]["name"] == "RTX 4090"
     assert "unified_memory" not in hw["gpus"][0]

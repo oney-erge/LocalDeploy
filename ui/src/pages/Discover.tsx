@@ -2,10 +2,10 @@ import { useId, useState } from "react";
 import { useSearchParams } from "react-router";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { ExternalLink, Gauge, Search } from "lucide-react";
-import { api, ok, type CatalogCard, type Estimate, type Pick, type Variant } from "../lib/api";
+import { api, ok, type CatalogCard, type Estimate, type Pick, type Recommendations, type Variant } from "../lib/api";
 import { bytes, cn, count, gb, params, seconds, tps, USE_CASES, verdictTone } from "../lib/format";
 import { Badge, Button, Card, CardTitle, Dialog, Field, Input, Select, Spinner, Tabs } from "../components/ui";
-import { Empty, ErrorNote, PageHeader, Working } from "../components/common";
+import { BetterIfFreed, Empty, ErrorNote, PageHeader, Working } from "../components/common";
 import { GetAndRun } from "../components/GetAndRun";
 import { CacheNote, contextSize, placementLabel } from "../components/MemoryDetails";
 
@@ -228,8 +228,8 @@ function Shelf({ useCase }: { useCase: string }) {
   const [chosen, setChosen] = useState<Pick | null>(null);
   const recs = useQuery({
     queryKey: ["recommend", useCase, prefer],
-    queryFn: () => api.get<{ success: boolean; error?: string; picks: Pick[]; considered: number }>(`/hub/recommend?use_case=${useCase}&prefer=${prefer}&limit=3`).then(ok),
-    staleTime: 10 * 60 * 1000,
+    queryFn: () => api.get<Recommendations>(`/hub/recommend?use_case=${useCase}&prefer=${prefer}&limit=3`).then(ok),
+    staleTime: 60 * 1000, // what fits changes with the programs that are open
   });
   return (
     <div className="flex flex-col gap-3">
@@ -254,7 +254,7 @@ function Shelf({ useCase }: { useCase: string }) {
                     <p className="text-xs text-muted">#{p.rank}</p>
                     <p className="font-semibold leading-tight">{p.model.name}</p>
                   </div>
-                  {p.installed ? <Badge tone="good">on disk</Badge> : <Badge>{p.engine}</Badge>}
+                  {p.fits_now === false ? <Badge tone="warn">needs memory freed</Badge> : p.installed ? <Badge tone="good">on disk</Badge> : <Badge>{p.engine}</Badge>}
                 </div>
                 <p className="text-sm">{p.reason}</p>
                 <p className="text-xs text-muted">
@@ -269,6 +269,7 @@ function Shelf({ useCase }: { useCase: string }) {
             ))}
           </div>
           {recs.data && recs.data.picks.length === 0 && <Empty>No model fits this machine for this use case.</Empty>}
+          <BetterIfFreed better={recs.data?.better_if_freed} picks={recs.data?.picks || []} onOpen={setChosen} />
         </>
       )}
       {chosen && (

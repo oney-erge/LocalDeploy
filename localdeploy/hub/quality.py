@@ -13,7 +13,8 @@ from typing import Any, Dict, List, Optional
 
 import requests
 
-from . import config, paths, scheduler
+from ..utils import app_home
+from . import config, scheduler
 from .engines import get as get_engine
 
 
@@ -59,7 +60,7 @@ def run(job: Any, reference: str, candidate: str, limit: int = 8, max_tokens: in
         "same_answers": sum(r["same_answer"] for r in rows), "rows": rows, "at": time.strftime("%Y-%m-%d %H:%M:%S"),
         "note": "Greedy decoding on both sides. A small test count measures large losses, not fine differences.",
     }
-    out = paths.APP_DIR / "reports" / f"quality-{reference}-vs-{candidate}-{time.strftime('%Y%m%d-%H%M%S')}.json".replace("/", "_")
+    out = app_home() / "reports" / f"quality-{reference}-vs-{candidate}-{time.strftime('%Y%m%d-%H%M%S')}.json".replace("/", "_")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, indent=2), encoding="utf-8")
     report["report_path"] = str(out)

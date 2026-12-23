@@ -29,4 +29,4 @@ if [ -n "${PULL_MODELS:-}" ]; then
 fi
 
 echo "[entrypoint] starting API + UI on ${API_HOST:-0.0.0.0}:${API_PORT:-8000} (UI at /ui)"
-exec uvicorn api_server:app --host "${API_HOST:-0.0.0.0}" --port "${API_PORT:-8000}"
+API_HOST="${API_HOST:-0.0.0.0}" API_PORT="${API_PORT:-8000}" exec python api_server.py

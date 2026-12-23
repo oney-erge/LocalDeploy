@@ -2,8 +2,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Check, Copy, Info } from "lucide-react";
-import { cancelJob, getJob, jobDone, type Budget, type Job } from "../lib/api";
-import { bytes, cn, gb } from "../lib/format";
+import { cancelJob, getJob, jobDone, type Budget, type Job, type Pick } from "../lib/api";
+import { bytes, cn, gb, tps } from "../lib/format";
 import { Badge, Button, Progress, Spinner } from "./ui";
 
 export function PageHeader({ title, hint, actions }: { title: string; hint?: ReactNode; actions?: ReactNode }) {
@@ -35,6 +35,30 @@ export function Note({ children, className }: { children: ReactNode; className?:
       <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
       <div className="min-w-0">{children}</div>
     </div>
+  );
+}
+
+/** A recommended model that does not fit next to what is open now: what to close, before anything downloads. */
+export function MemoryNeeded({ pick }: { pick?: Pick }) {
+  if (!pick || pick.fits_now !== false || !pick.freeing) return null;
+  return (
+    <Note className="border-warn/40">
+      <span data-testid="memory-needed">It {pick.freeing.message}. Close what you can before you start it.</span>
+    </Note>
+  );
+}
+
+/** A stronger model than the first pick, out of reach only because other programs hold the memory. */
+export function BetterIfFreed({ better, picks, onOpen }: { better?: Pick | null; picks: Pick[]; onOpen: (pick: Pick) => void }) {
+  if (!better?.freeing || picks.some((p) => p.variant.ref === better.variant.ref && p.fits_now === false)) return null;
+  const speed = better.measured_tps || better.predicted_tps;
+  return (
+    <Note>
+      <span data-testid="better-if-freed">
+        With more memory free, {better.model.name} is the better choice{speed ? ` (about ${tps(speed)})` : ""}. It {better.freeing.message}.{" "}
+        <button type="button" className="font-medium text-accent underline" onClick={() => onOpen(better)}>Look at it</button>
+      </span>
+    </Note>
   );
 }
 

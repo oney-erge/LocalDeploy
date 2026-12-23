@@ -358,9 +358,9 @@ def benchmark_run(req: RunRequest):
             peak_vram_by_profile: Dict[str, int] = {}
 
             def _track_peak_vram(profile_name: str) -> None:
-                # Best-effort (nvidia-smi only, same as the CLI's VRAM sampling);
+                # Best-effort (same as the CLI's VRAM sampling);
                 # a missing/failed reading just means no peak_vram_mb is reported.
-                used = bench.nvidia_smi_used_mb()
+                used = bench.gpu_used_mb()
                 if used is not None:
                     peak_vram_by_profile[profile_name] = max(peak_vram_by_profile.get(profile_name, 0), used)
 
@@ -523,7 +523,7 @@ def benchmark_context_sweep(req: ContextSweepRequest):
                     "tests": len(results),
                     "mean_tokens_per_second": round(sum(rates) / len(rates), 2) if rates else None,
                     "mean_ttft_ms": round(sum(ttft_values) / len(ttft_values), 1) if ttft_values else None,
-                    "vram_used_mb": bench.nvidia_smi_used_mb(),
+                    "vram_used_mb": bench.gpu_used_mb(),
                 }
             )
         yield sse({"event": "sweep_end", "profile": req.profile})

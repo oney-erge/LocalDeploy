@@ -10,6 +10,7 @@ from typing import Any, Dict, List
 import requests
 
 from . import llamacpp_managed
+from ..machine import loopback
 from ..utils import (
     BackendCallError,
     get_backend_base_url,
@@ -167,8 +168,7 @@ def llama_health(base_url: str) -> Dict[str, Any]:
     base_url = strip_trailing_slash(base_url)
     for path in ("/health", "/v1/models"):
         try:
-            # connect 0.5 s: a llama-server that is running accepts at once; an absent one costs two seconds on Windows
-            response = requests.get(f"{base_url}{path}", timeout=(0.5, 2))
+            response = loopback.get(f"{base_url}{path}", timeout=(0.5, 2))
             if response.ok:
                 return {"reachable": True, "endpoint": f"{base_url}{path}"}
         except requests.ConnectionError:

@@ -68,6 +68,7 @@ Everything the web UI's pages use.
 | `POST` | `/hub/downloads/{item_id}/{action}` |  |
 | `GET` | `/hub/engines` |  |
 | `POST` | `/hub/engines/{name}/install` |  |
+| `POST` | `/hub/engines/{name}/look` | Find out whether an engine is installed where GET /hub/engines may not look by itself: WSL is started for it. |
 | `GET` | `/hub/events` |  |
 | `GET` | `/hub/external` | OpenAI-compatible servers you run yourself (LM Studio, Docker Model Runner, ...) found on this machine. |
 | `POST` | `/hub/get-and-run` |  |

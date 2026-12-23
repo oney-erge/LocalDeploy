@@ -12,8 +12,9 @@ class BackendCallError(Exception):
     pass
 
 
-# Repo root when running from a source checkout (this file is localdeploy/utils.py).
-_SOURCE_ROOT = Path(__file__).resolve().parent.parent
+# The folder the package is in: the repo root of a source checkout, site-packages for an install. State never belongs
+# in it by itself; ask app_home().
+INSTALL_ROOT = Path(__file__).resolve().parent.parent
 
 
 def app_home() -> Path:
@@ -27,8 +28,8 @@ def app_home() -> Path:
     configured = os.getenv("LOCALDEPLOY_HOME")
     if configured and configured.strip():
         return Path(configured).expanduser()
-    if (_SOURCE_ROOT / "config.example.json").is_file():
-        return _SOURCE_ROOT
+    if (INSTALL_ROOT / "config.example.json").is_file():
+        return INSTALL_ROOT
     return Path.home() / ".localdeploy"
 
 
@@ -52,6 +53,12 @@ def env_int(name: str, default: int) -> int:
         return int(value)
     except ValueError:
         return default
+
+
+def prompt_guard_chars(context: int) -> int:
+    """How many characters a model with this context window is sent at most. A guard against absurd bodies only: the
+    window itself is the real limit, and the engine says so when a prompt does not fit."""
+    return max(int(context) * 8, 1_000_000)
 
 
 def env_float(name: str, default: float) -> float:

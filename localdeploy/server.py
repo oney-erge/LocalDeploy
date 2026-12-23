@@ -1320,9 +1320,8 @@ def _host_is_loopback(host: str) -> bool:
 
 def check_lan_exposure() -> None:
     """Warn (or hard-fail under REQUIRE_TOKEN_ON_LAN) when API_HOST is bound to
-    a non-loopback address without an API_TOKEN set. Runs at import time so it
-    covers both `python api_server.py` and Docker's `uvicorn api_server:app`
-    entry points, neither of which share a single call site otherwise.
+    a non-loopback address without an API_TOKEN set. Runs at import time, so it
+    also covers someone starting the app with `uvicorn api_server:app`.
     """
     host = os.getenv("API_HOST", "127.0.0.1")
     if _host_is_loopback(host):
@@ -2379,14 +2378,17 @@ if env_bool("ENABLE_MCP", True):
 
 
 def serve() -> None:
-    """Run the API with uvicorn (used by `python api_server.py` and the shim)."""
+    """Run the API with uvicorn on API_HOST and API_PORT: the one way every launcher starts the gateway, so its address
+    is always written down for the clients on this machine (discovery.py)."""
     import uvicorn
 
-    uvicorn.run(
-        app,
-        host=os.getenv("API_HOST", "127.0.0.1"),
-        port=env_int("API_PORT", 8000),
-    )
+    from localdeploy import discovery
+    from localdeploy.hub.paths import bring_files_home
+
+    bring_files_home()
+    host, port = os.getenv("API_HOST", "127.0.0.1"), env_int("API_PORT", 8000)
+    with discovery.announced(host, port):
+        uvicorn.run(app, host=host, port=port)
 
 
 if __name__ == "__main__":

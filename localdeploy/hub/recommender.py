@@ -14,22 +14,10 @@ import shutil
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Optional
 
-from . import estimator, gguf, state, system
+from . import estimator, gguf, pressure, state, system
 from .catalog import USE_CASES, CatalogError, cached
 from .catalog import curated as curated_source
 
-# Peak memory bandwidth in GB/s by GPU name (decode speed is bandwidth-bound). Unknown GPUs fall back to an estimate
-# from their VRAM size.
-GPU_BANDWIDTH = {
-    "5090": 1792, "5080": 960, "5070 ti": 896, "5070": 672, "5060 ti": 448, "5060": 448,
-    "4090": 1008, "4080": 717, "4070 ti": 504, "4070": 504, "4060 ti": 288, "4060": 272,
-    "3090": 936, "3080": 760, "3070": 448, "3060": 360, "a6000": 768, "a100": 1555, "h100": 3350,
-}
-# Apple Silicon (unified memory) by chip, most specific first. Published peak figures; not measured here.
-APPLE_BANDWIDTH = {
-    "m4 max": 546, "m4 pro": 273, "m4": 120, "m3 ultra": 819, "m3 max": 400, "m3 pro": 150, "m3": 100,
-    "m2 ultra": 800, "m2 max": 400, "m2 pro": 200, "m2": 100, "m1 ultra": 800, "m1 max": 400, "m1 pro": 200, "m1": 68,
-}
 UNIFIED_GPU_SHARE = 0.7  # macOS lets the GPU use about this much of unified memory by default
 RAM_BANDWIDTH = 60  # GB/s, dual-channel DDR5; experts read from RAM are bound by this
 EFFICIENCY = 0.7    # share of peak bandwidth llama.cpp reaches when decoding (measured 0.75 on an RTX 5090)
@@ -47,20 +35,14 @@ def hardware() -> Dict[str, Any]:
     from .engines import get as get_engine
 
     hw = detect_hardware()
-    gpu = (hw.get("gpus") or [{}])[0] if hw.get("gpus") else {}
-    name = str(gpu.get("name") or "").lower()
+    gpu = (hw.get("gpus") or [{}])[0]
     system_info = hw.get("system") or {}
     ram_mb = int(system_info.get("ram_total_mb") or 0)
     unified = bool(gpu.get("unified_memory"))
-    if unified:
-        # The GPU's memory is part of RAM: placement uses its share, and the RAM check counts both parts.
-        vram_mb = int(ram_mb * UNIFIED_GPU_SHARE)
-        bandwidth = next((bw for key, bw in APPLE_BANDWIDTH.items() if key in name), 100)
-    else:
-        vram_mb = int(gpu.get("vram_total_mb") or 0)
-        bandwidth = next((bw for key, bw in GPU_BANDWIDTH.items() if key in name), None)
-        if bandwidth is None and vram_mb:
-            bandwidth = max(200, int(vram_mb / 1024 * 30))
+    # Unified: the GPU's memory is part of RAM. Placement uses its share, and the RAM check counts both parts.
+    vram_mb = int(ram_mb * UNIFIED_GPU_SHARE) if unified else int((hw.get("gpu_summary") or {}).get("best_pool_total_mb") or gpu.get("vram_total_mb") or 0)
+    # Decode speed is bound by it. Cards whose driver does not report it get an estimate from their size.
+    bandwidth = gpu.get("bandwidth_gbs") or (100 if unified else max(200, int(vram_mb / 1024 * 30)) if vram_mb else 0)
     machine = estimator.budget()
     ollama = get_engine("ollama").detect()
     vram_available, ram_available = _available_with_unloadable(machine, vram_mb, ram_mb)
@@ -75,9 +57,9 @@ def hardware() -> Dict[str, Any]:
     return {"gpu": gpu.get("name"), "vram_mb": vram_mb, "ram_mb": ram_mb, "unified_memory": unified,
             "vram_available_mb": vram_available, "ram_available_mb": ram_available,
             "vram_reserve_mb": machine.get("vram_reserve_mb", 1536), "ram_reserve_mb": machine.get("ram_reserve_mb", 0),
-            "ollama_ready": bool(ollama.get("running")),
+            "ollama_installed": bool(ollama.get("installed") or ollama.get("running")),
             "model_disk_free": free_space(paths.models_dir()), "ollama_disk_free": free_space(paths.ollama_models_dir()),
-            "bandwidth_gbs": bandwidth or 0, "cpu_cores": system_info.get("physical_cores"),
+            "bandwidth_gbs": bandwidth, "cpu_cores": system_info.get("physical_cores"),
             "wsl": system.wsl_available()}
 
 
@@ -193,7 +175,7 @@ def _measured_tps(ref: str, card: Dict[str, Any], hw: Dict[str, Any]) -> tuple[O
                 return float(row["value"]), "local"
     gpu = str(hw.get("gpu") or "").lower()
     for machine, tps in (card.get("measured_tps") or {}).items():
-        if machine.lower() in gpu:
+        if gpu.endswith(machine.lower()):  # the same card: not its laptop version or its Ti
             return float(tps), "reference"
     return None, None
 
@@ -254,6 +236,65 @@ def _available_with_unloadable(machine: Dict[str, Any], vram_total_mb: int, ram_
     return vram_free, ram_free
 
 
+def _budgets(hw: Dict[str, Any]) -> tuple[int, int]:
+    """(VRAM, RAM) in MB a model may take: what is available less what LocalDeploy keeps free."""
+    available_vram, available_ram = hw.get("vram_available_mb"), hw.get("ram_available_mb")
+    vram = (available_vram if available_vram is not None else hw["vram_mb"]) - hw.get("vram_reserve_mb", 1536)
+    ram = (available_ram if available_ram is not None else hw["ram_mb"]) - hw.get("ram_reserve_mb", estimator.default_ram_reserve_mb(hw["ram_mb"]))
+    return max(0, vram), max(0, ram)
+
+
+def _all_freed(hw: Dict[str, Any]) -> Dict[str, Any]:
+    """The same machine with other programs closed."""
+    return {**hw, "vram_available_mb": hw["vram_mb"], "ram_available_mb": hw["ram_mb"]}
+
+
+def _shortage(estimate: Dict[str, Any], hw: Dict[str, Any]) -> Dict[str, int]:
+    """How much more memory a placement needs than there is now."""
+    vram_budget, ram_budget = _budgets(hw)
+    vram, ram = int(estimate.get("vram_mb") or 0), int(estimate.get("ram_mb") or 0)
+    if hw.get("unified_memory"):
+        vram, ram = 0, vram + ram
+    return {"vram_mb": max(0, vram - vram_budget), "ram_mb": max(0, ram - ram_budget)}
+
+
+def _merge(now: List[Dict[str, Any]], freed: List[Dict[str, Any]], hw: Dict[str, Any], usable, beats) -> tuple:
+    """One ranking out of two: models that fit now, and models that fit once other programs give their memory back.
+
+    Asking only what fits now left a person with ComfyUI open without a single suggestion, although their machine runs
+    a dozen models. A model that fits now comes first, unless it is too slow for the use case (``usable``) and one that
+    is not would fit. Returns the ranking and the best model worth freeing memory for: one that outranks (``beats``)
+    the first pick when that one fits now. It may be a model that runs now too, only slower."""
+    for option in now:
+        option["short"] = {"vram_mb": 0, "ram_mb": 0}
+    for option in freed:
+        option["short"] = _shortage(option["placement"], hw)
+    ready = {option["card"]["id"] for option in now if usable(option)}
+    freed = [option for option in freed if any(option["short"].values())]
+    better = freed[0] if ready and freed and usable(freed[0]) and beats(freed[0], now[0]) else None
+    freed = [option for option in freed if option["card"]["id"] not in ready]
+    worth_freeing = {option["card"]["id"] for option in freed if usable(option)}
+    merged = ([o for o in now if usable(o)] + [o for o in freed if usable(o)]
+              + [o for o in now if not usable(o) and o["card"]["id"] not in worth_freeing] + [o for o in freed if not usable(o)])
+    return merged, better
+
+
+def _with_memory(pick: Dict[str, Any], short: Dict[str, int]) -> Dict[str, Any]:
+    """Says on a pick whether it fits now, and if not, how much is missing and which programs hold it."""
+    pick["fits_now"] = not any(short.values())
+    pick["freeing"] = None
+    if not pick["fits_now"]:
+        held_by = pressure.holders(short["vram_mb"], short["ram_mb"])
+        needs = " and ".join(f"{mb / 1024:.1f} GB more {label}" for mb, label in
+                             ((short["vram_mb"], "GPU memory"), (short["ram_mb"], "RAM")) if mb)
+        message = f"needs {needs} than is free now"
+        if held_by:
+            message += f" ({pressure.sentence(held_by)})"
+        pick["freeing"] = {**short, "held_by": held_by, "message": message}
+        pick["reason"] = f"{pick['reason'].rstrip('.')}; {message}."
+    return pick
+
+
 def _evaluate(card: Dict[str, Any], variant: Dict[str, Any], use_case: str, hw: Dict[str, Any], installed: Dict[str, str],
               exact: bool) -> Optional[Dict[str, Any]]:
     engine = variant["engine"]
@@ -263,12 +304,9 @@ def _evaluate(card: Dict[str, Any], variant: Dict[str, Any], use_case: str, hw: 
     disk_free = hw.get("ollama_disk_free" if ollama_source else "model_disk_free")
     if not is_installed and disk_free is not None and variant.get("size_bytes") and variant["size_bytes"] > disk_free:
         return None
-    needs_ollama = (engine == "ollama" or (ollama_source and not is_installed)) and hw.get("ollama_ready") is False
+    needs_ollama = (engine == "ollama" or (ollama_source and not is_installed)) and hw.get("ollama_installed") is False
     ctx = min(CONTEXT.get(use_case, 16384), int(variant.get("context") or card.get("context") or 32768))
-    available_vram = hw.get("vram_available_mb")
-    available_ram = hw.get("ram_available_mb")
-    vram_budget = max(0, (available_vram if available_vram is not None else hw["vram_mb"]) - hw.get("vram_reserve_mb", 1536))
-    ram_budget = max(0, (available_ram if available_ram is not None else hw["ram_mb"]) - hw.get("ram_reserve_mb", estimator.default_ram_reserve_mb(hw["ram_mb"])))
+    vram_budget, ram_budget = _budgets(hw)
     projector: Optional[Dict[str, Any]] = None
     if engine == "strata":
         from ..strata import cli as strata_cli
@@ -325,7 +363,9 @@ SPEED_SCALE = {"balanced": 60.0, "quality": 60.0, "speed": 300.0}
 def _score(c: Dict[str, Any], use_case: str, prefer: str, speed_scale: Optional[float] = None) -> float:
     card = c["card"]
     rank = (card.get("rank") or {}).get(use_case)
-    quality = 1.0 / (1 + 0.15 * (rank - 1)) if rank else 0.55 + 0.04 * math.log1p(card.get("params_b") or 1)
+    # Outside the curated list only the size speaks for a model. It grows fast enough that a 0.8B model someone once
+    # downloaded does not come before the curated 2B one.
+    quality = 1.0 / (1 + 0.15 * (rank - 1)) if rank else 0.35 + 0.1 * math.log1p(card.get("params_b") or 1)
     fit = {"gpu": 1.0, "strata": 1.0, "moe-hybrid": 0.85, "partial": 0.5, "cpu": 0.3}[c["placement"]["placement"]]
     if use_case in ("embed", "rerank") and c["placement"]["placement"] == "cpu":
         fit = 0.95  # small models run well on the CPU
@@ -333,7 +373,7 @@ def _score(c: Dict[str, Any], use_case: str, prefer: str, speed_scale: Optional[
     speed_factor = min(1.0, speed / (speed_scale or SPEED_SCALE[prefer]))
     weights = {"quality": (0.75, 0.25), "speed": (0.35, 0.65), "balanced": (0.6, 0.4)}[prefer]
     bonus = 0.05 if c["installed"] else 0.0
-    return round((weights[0] * quality + weights[1] * speed_factor) * fit + bonus, 4)
+    return round((weights[0] * quality + weights[1] * speed_factor + bonus) * fit, 4)
 
 
 def _order(c: Dict[str, Any], use_case: str, prefer: str) -> tuple:
@@ -367,7 +407,7 @@ def _reason(c: Dict[str, Any], hw: Dict[str, Any], use_case: str) -> str:
     if c["installed"]:
         parts.append("already downloaded")
     if c.get("needs_ollama"):
-        parts.append("requires Ollama to be running")
+        parts.append("requires Ollama, which is not installed")
     if measured_note and not c["measured_tps"]:
         parts.append(f"Reference on {measured_note[0]}: {measured_note[1]}")
     return "; ".join(parts) + "."
@@ -429,35 +469,44 @@ def recommend(use_case: str = "coding", prefer: str = "balanced", limit: int = 3
                     cards.append(detail)
         except Exception:  # noqa: BLE001 - the curated list still answers offline
             pass
-    evaluated: List[Dict[str, Any]] = []
-    for c in cards:
-        # The best variant of a model is the largest one that still fits and is fast enough.
-        options = []
-        for variant in sorted(c["variants"], key=lambda v: -(v.get("size_bytes") or 0)):
-            result = _evaluate(c, variant, use_case, hw, installed, exact=False)
-            if result:
-                options.append(result)
-        if options:
-            evaluated.append(min(options, key=lambda r: _order(r, use_case, prefer)))
-    evaluated.sort(key=lambda r: _order(r, use_case, prefer))
-    # The exact check reads each candidate's GGUF header over HTTP the first time: read them side by side.
-    candidates = evaluated[: limit + 3]
-    with ThreadPoolExecutor(max_workers=max(1, len(candidates))) as pool:
-        exacts = list(pool.map(lambda r: _evaluate(r["card"], r["variant"], use_case, hw, installed, exact=online), candidates))
-    top = [e for e in exacts if e]
-    top.sort(key=lambda r: _order(r, use_case, prefer))
-    picks = []
-    for i, r in enumerate(top[:limit], 1):
-        picks.append({
-            "rank": i, "score": _score(r, use_case, prefer), "model": {k: r["card"].get(k) for k in ("id", "source", "name", "description", "params_b", "active_params_b", "capabilities", "license", "url")},
+    def ranked(view: Dict[str, Any]) -> List[Dict[str, Any]]:
+        evaluated: List[Dict[str, Any]] = []
+        for c in cards:
+            # The best variant of a model is the largest one that still fits and is fast enough.
+            options = [result for variant in sorted(c["variants"], key=lambda v: -(v.get("size_bytes") or 0))
+                       if (result := _evaluate(c, variant, use_case, view, installed, exact=False))]
+            if options:
+                evaluated.append(min(options, key=lambda r: _order(r, use_case, prefer)))
+        evaluated.sort(key=lambda r: _order(r, use_case, prefer))
+        # The exact check reads each candidate's GGUF header over HTTP the first time: read them side by side.
+        candidates = evaluated[: limit + 3]
+        with ThreadPoolExecutor(max_workers=max(1, len(candidates))) as pool:
+            exacts = list(pool.map(lambda r: _evaluate(r["card"], r["variant"], use_case, view, installed, exact=online), candidates))
+        considered.update(r["card"]["id"] for r in evaluated)
+        return sorted((e for e in exacts if e), key=lambda r: _order(r, use_case, prefer))
+
+    considered: set = set()
+    now, everything = ranked(hw), _all_freed(hw)
+    freed = ranked(everything) if _budgets(everything) != _budgets(hw) else []
+    merged, better = _merge(now, freed, hw, usable=lambda r: not r["slow"],
+                            beats=lambda r, best: _order(r, use_case, prefer) < _order(best, use_case, prefer))
+
+    def pick(rank: int, r: Dict[str, Any]) -> Dict[str, Any]:
+        return _with_memory({
+            "rank": rank, "score": _score(r, use_case, prefer), "model": {k: r["card"].get(k) for k in _MODEL_FIELDS},
             "variant": r["variant"], "engine": r["variant"]["engine"], "context": r["context"], "installed": r["installed"],
             "projector": r.get("projector"),  # downloaded with it when not on disk: Get & run counts it in the download
             "estimate": {k: r["placement"].get(k) for k in ("placement", "vram_mb", "ram_mb")}, "exact_estimate": r["exact"],
             "predicted_tps": r["predicted_tps"], "measured_tps": r["measured_tps"], "measurement_source": r["measurement_source"], "reason": _reason(r, hw, use_case),
             "get_and_run": {"ref": r["variant"]["ref"], "engine": r["variant"]["engine"], "use_case": use_case, "context": r["context"]},
-        })
-    return {"use_case": use_case, "description": USE_CASES[use_case], "prefer": prefer, "hardware": hw, "picks": picks,
-            "considered": len(evaluated)}
+        }, r["short"])
+
+    return {"use_case": use_case, "description": USE_CASES[use_case], "prefer": prefer, "hardware": hw,
+            "picks": [pick(i, r) for i, r in enumerate(merged[:limit], 1)],
+            "better_if_freed": pick(0, better) if better else None, "considered": len(considered)}
+
+
+_MODEL_FIELDS = ("id", "source", "name", "description", "params_b", "active_params_b", "capabilities", "license", "url")
 
 
 def recommend_decision(prefer: str = "balanced", limit: int = 3) -> Dict[str, Any]:
@@ -466,47 +515,54 @@ def recommend_decision(prefer: str = "balanced", limit: int = 3) -> Dict[str, An
     from . import decisions
 
     hw = hardware()
-    machine = estimator.budget()
     installed = _installed_refs()
     threads = decisions.default_threads()
-    free_vram = max(0, int(machine.get("vram_free_mb") or 0) - int(machine.get("vram_reserve_mb") or 0))
-    free_ram = max(0, int(machine.get("ram_available_mb") or 0) - int(machine.get("ram_reserve_mb") or 0))
-    options = []
-    for card in curated_source.for_use_case("decision"):
-        variant = card["variants"][0]
-        size_mb = int((variant.get("size_bytes") or 0) / 2**20)
-        run_mb = int(size_mb * float(variant.get("run_size_ratio") or 1.0))  # a quantized copy is smaller than its source
-        device = decisions.choose_device("auto", card.get("params_b"), run_mb * 2**20, machine)
-        if device == "gpu" and run_mb + 1024 > free_vram:
-            continue
-        if device == "cpu" and run_mb + 512 > free_ram:
-            continue
-        latency = decisions.latency_ms(card.get("params_b"), variant.get("run_quant") or variant.get("quant"), device, threads)
-        estimate = ({"placement": "cpu", "vram_mb": 0, "ram_mb": run_mb + 300} if device == "cpu"
-                    else {"placement": "gpu", "vram_mb": run_mb + 600, "ram_mb": 300})
-        options.append({"card": card, "variant": variant, "device": device, "latency_ms": latency, "estimate": estimate,
-                        "installed": variant["ref"] in installed, "rank": (card.get("rank") or {}).get("decision", 9)})
-    if prefer == "speed":
-        options.sort(key=lambda o: (o["latency_ms"] or 10**9, o["rank"]))
-    elif prefer == "quality":
-        options.sort(key=lambda o: (o["rank"], o["latency_ms"] or 10**9))
-    else:  # balanced: the most accurate one that answers within about 1.5 s
-        options.sort(key=lambda o: ((o["latency_ms"] or 10**9) > 1500, o["rank"], o["latency_ms"] or 10**9))
-    picks = []
-    for i, o in enumerate(options[:limit], 1):
+    order = {
+        "speed": lambda o: (o["latency_ms"] or 10**9, o["rank"]),
+        "quality": lambda o: (o["rank"], o["latency_ms"] or 10**9),
+        # balanced: the most accurate one that answers within about 1.5 s
+        "balanced": lambda o: ((o["latency_ms"] or 10**9) > 1500, o["rank"], o["latency_ms"] or 10**9),
+    }[prefer]
+
+    def ranked(view: Dict[str, Any]) -> List[Dict[str, Any]]:
+        free_vram, free_ram = _budgets(view)
+        options = []
+        for card in curated_source.for_use_case("decision"):
+            variant = card["variants"][0]
+            size_mb = int((variant.get("size_bytes") or 0) / 2**20)
+            run_mb = int(size_mb * float(variant.get("run_size_ratio") or 1.0))  # a quantized copy is smaller than its source
+            device = decisions.choose_device("auto", card.get("params_b"), run_mb * 2**20, {
+                "vram_total_mb": view["vram_mb"], "vram_free_mb": free_vram, "vram_reserve_mb": 0})
+            if device == "gpu" and run_mb + 1024 > free_vram:
+                continue
+            if device == "cpu" and run_mb + 512 > free_ram:
+                continue
+            latency = decisions.latency_ms(card.get("params_b"), variant.get("run_quant") or variant.get("quant"), device, threads)
+            estimate = ({"placement": "cpu", "vram_mb": 0, "ram_mb": run_mb + 300} if device == "cpu"
+                        else {"placement": "gpu", "vram_mb": run_mb + 600, "ram_mb": 300})
+            options.append({"card": card, "variant": variant, "device": device, "latency_ms": latency, "placement": estimate,
+                            "installed": variant["ref"] in installed, "rank": (card.get("rank") or {}).get("decision", 9)})
+        return sorted(options, key=order)
+
+    now, freed = ranked(hw), ranked(_all_freed(hw))
+    merged, better = _merge(now, freed, hw, usable=lambda o: True, beats=lambda o, best: order(o) < order(best))
+
+    def pick(rank: int, o: Dict[str, Any]) -> Dict[str, Any]:
         where = f"on the CPU ({threads} threads)" if o["device"] == "cpu" else "on the GPU"
-        picks.append({
-            "rank": i, "score": None,
-            "model": {k: o["card"].get(k) for k in ("id", "source", "name", "description", "params_b", "active_params_b", "capabilities", "license", "url")},
+        return _with_memory({
+            "rank": rank, "score": None, "model": {k: o["card"].get(k) for k in _MODEL_FIELDS},
             "variant": o["variant"], "engine": o["variant"]["engine"], "context": CONTEXT["decision"], "installed": o["installed"],
-            "estimate": o["estimate"], "exact_estimate": False, "predicted_tps": None, "measured_tps": None, "measurement_source": None,
+            "estimate": o["placement"], "exact_estimate": False, "predicted_tps": None, "measured_tps": None, "measurement_source": None,
             "device": o["device"], "latency_ms": o["latency_ms"],
             "reason": f"About {o['latency_ms'] / 1000:.1f} s per question {where}." if o["latency_ms"] else f"Runs {where}.",
             "get_and_run": {"ref": o["variant"]["ref"], "engine": o["variant"]["engine"], "use_case": "decision",
                             "context": CONTEXT["decision"], "device": o["device"], "quantize": o["variant"].get("quantize")},
-        })
-    return {"use_case": "decision", "description": USE_CASES["decision"], "prefer": prefer, "hardware": hw, "picks": picks,
-            "considered": len(options)}
+        }, o["short"])
+
+    return {"use_case": "decision", "description": USE_CASES["decision"], "prefer": prefer, "hardware": hw,
+            "picks": [pick(i, o) for i, o in enumerate(merged[:limit], 1)],
+            "better_if_freed": pick(0, better) if better else None,
+            "considered": len({o["card"]["id"] for o in [*now, *freed]})}
 
 
 def _slug(text: str) -> str:

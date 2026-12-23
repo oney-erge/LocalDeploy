@@ -1,5 +1,6 @@
 """Every operation that changes the machine outside LocalDeploy's own files goes through here:
-starting and stopping processes, writing user environment variables, probing ports and the GPU.
+starting and stopping processes and writing user environment variables. What the machine has and uses is read by
+``localdeploy.machine``; the hub reaches it through this module, so its tests replace one thing.
 
 Tests replace ``ALLOW_CHANGES`` with False (see tests/conftest.py), so no test can start a server,
 stop a process or edit the registry on the developer's machine.
@@ -8,12 +9,13 @@ from __future__ import annotations
 
 import os
 import shutil
-import socket
 import subprocess
 import sys
 import time
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence
+
+from ..machine import accepts, gpu_memory, process_gpu_mb, ram_memory  # noqa: F401 - part of this module's interface
 
 ALLOW_CHANGES = True
 CHANGES: List[str] = []  # what would have happened, recorded when changes are not allowed
@@ -130,9 +132,7 @@ def run(cmd: Sequence[str], timeout: float = 60, env: Optional[Dict[str, str]] =
 
 
 def port_in_use(port: int, host: str = "127.0.0.1") -> bool:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.settimeout(0.3)
-        return sock.connect_ex((host, int(port))) == 0
+    return accepts(port, host)
 
 
 def find_free_port(start: int, end: int, taken: Sequence[int] = ()) -> int:
@@ -142,60 +142,11 @@ def find_free_port(start: int, end: int, taken: Sequence[int] = ()) -> int:
     raise RuntimeError(f"No free port between {start} and {end}.")
 
 
-def gpu_memory() -> Optional[Dict[str, int]]:
-    """Total/used/free VRAM of the first NVIDIA GPU in MB, or None without one."""
-    exe = shutil.which("nvidia-smi")
-    if not exe:
-        return None
-    try:
-        out = run([exe, "--query-gpu=memory.total,memory.used,memory.free", "--format=csv,noheader,nounits"], timeout=10)
-        total, used, free = (int(x.strip()) for x in out.stdout.strip().splitlines()[0].split(","))
-        return {"total_mb": total, "used_mb": used, "free_mb": free}
-    except Exception:  # noqa: BLE001
-        return None
-
-
-def process_gpu_mb(pid: Optional[int]) -> Optional[int]:
-    """GPU memory one process holds, in MB, where the system reports it per process: Windows' GPU performance counters
-    (nvidia-smi says N/A for every process under WDDM), nvidia-smi elsewhere. None when it is not known.
-
-    A start used to be measured as the change in the GPU's total use, which counts whatever other programs allocated or
-    freed meanwhile: on a shared GPU a 0.6B model measured 0.9 GB where it held 1.9 GB, and a 0.8B one 4.4 GB."""
-    if not pid:
-        return None
-    try:
-        if sys.platform == "win32":
-            out = run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-                       f"(Get-Counter '\\GPU Process Memory(pid_{int(pid)}_*)\\Dedicated Usage' -ErrorAction Stop).CounterSamples"
-                       " | Measure-Object -Property CookedValue -Sum | ForEach-Object { [long]$_.Sum }"], timeout=20)
-            value = out.stdout.strip().splitlines()[-1] if out.returncode == 0 and out.stdout.strip() else ""
-            return int(int(value) / 1048576) if value.isdigit() else None
-        exe = shutil.which("nvidia-smi")
-        if not exe:
-            return None
-        out = run([exe, "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"], timeout=10)
-        used = [int(parts[1]) for parts in (line.split(",") for line in out.stdout.splitlines())
-                if len(parts) == 2 and parts[0].strip() == str(int(pid)) and parts[1].strip().isdigit()]
-        return sum(used) if used else None
-    except Exception:  # noqa: BLE001 - the whole-GPU change is the fallback
-        return None
-
-
 def unified_memory() -> bool:
     """The GPU shares system RAM (Apple Silicon)."""
     import platform
 
     return sys.platform == "darwin" and platform.machine().lower() == "arm64"
-
-
-def ram_memory() -> Optional[Dict[str, int]]:
-    try:
-        import psutil
-
-        vm = psutil.virtual_memory()
-        return {"total_mb": int(vm.total / 1048576), "available_mb": int(vm.available / 1048576)}
-    except Exception:  # noqa: BLE001
-        return None
 
 
 def disk_free_gb(path: Path) -> Optional[float]:

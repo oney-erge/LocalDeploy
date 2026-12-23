@@ -18,6 +18,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from ..utils import api_token, app_home
 from . import clientfiles, config, paths
 
 PROVIDER = "localdeploy"
@@ -117,7 +118,7 @@ def claude_binary() -> Optional[Path]:
 
 def config_files() -> Dict[str, str]:
     out = {"Kilo Code": str(kilo_config_path()), "OpenCode": str(_opencode_path()),
-           "OpenCode (LocalDeploy folder)": str(paths.APP_DIR / "opencode.json")}
+           "OpenCode (LocalDeploy folder)": str(app_home() / "opencode.json")}
     return {k: v for k, v in out.items() if Path(v).is_file()}
 
 
@@ -219,8 +220,6 @@ def _provider(existing: Optional[Dict[str, Any]], standard_only: bool = False) -
     options = dict(provider.get("options") or {})
     # Loading a model on the first request and long reasoning must not time out; only a stalled stream does.
     options.update({"baseURL": f"{gateway_url()}/v1", "timeout": False, "headerTimeout": False, "chunkTimeout": 1_800_000})
-    from ..utils import api_token
-
     if api_token():
         options["apiKey"] = "{file:" + str(paths.token_file()).replace("\\", "/") + "}"
         write_token_file()
@@ -236,10 +235,10 @@ def _provider(existing: Optional[Dict[str, Any]], standard_only: bool = False) -
 
 
 def write_token_file() -> None:
-    from ..utils import api_token
-
     path = paths.token_file()
-    path.write_text(api_token(), encoding="utf-8")
+    with open(path, "w", encoding="utf-8", opener=lambda name, flags: os.open(name, flags, 0o600)) as handle:
+        handle.write(api_token())
+    path.chmod(0o600)  # a file from an earlier version may be readable by everyone
 
 
 def _merge_opencode_style(path: Path, set_default: Optional[str], standard_only: bool = False,
@@ -310,7 +309,7 @@ def status() -> List[Dict[str, Any]]:
     for client_id, title, path, installed in (
         ("kilo", "Kilo Code", kilo_config_path(), kilo_binary() is not None),
         ("opencode", "OpenCode", _opencode_path(), _opencode_path().parent.exists() or bool(shutil.which("opencode"))),
-        ("opencode-project", "OpenCode (LocalDeploy folder)", paths.APP_DIR / "opencode.json", (paths.APP_DIR / ".git").exists()),
+        ("opencode-project", "OpenCode (LocalDeploy folder)", app_home() / "opencode.json", (app_home() / ".git").exists()),
         ("continue", "Continue", _continue_path(), _continue_path().parent.exists()),
     ):
         entry: Dict[str, Any] = {"id": client_id, "title": title, "installed": installed, "config_path": paths.shown(path)}
@@ -347,7 +346,7 @@ def configure(client_id: str, set_default: Optional[str] = None, small_default: 
         return _merge_opencode_style(_opencode_path(), set_default, v2=_opencode_v2())
     if client_id == "opencode-project":
         # This file is shared through the repository, so only the standard names go in it.
-        return _merge_opencode_style(paths.APP_DIR / "opencode.json", set_default, standard_only=True)
+        return _merge_opencode_style(app_home() / "opencode.json", set_default, standard_only=True)
     if client_id == "continue":
         return _configure_continue()
     if client_id == "claude-code":
@@ -378,8 +377,6 @@ def _configure_continue() -> Dict[str, Any]:
     """Merge the names into Continue's config.yaml. Entries pointing at this gateway are LocalDeploy's and are
     replaced; every other model and setting is kept (comments are not, so a backup is made first)."""
     import yaml
-
-    from ..utils import api_token
 
     path = _continue_path()
     if not path.parent.exists():
@@ -428,8 +425,6 @@ def write_claude_launcher(model: str = "local/coder", small_model: str = "local/
             pass
     if os.name != "nt":
         import shlex
-
-        from ..utils import api_token
 
         script = paths.data_dir() / "claude-local.sh"
         token = f'$(cat {shlex.quote(str(paths.token_file()))})' if api_token() else "localdeploy"

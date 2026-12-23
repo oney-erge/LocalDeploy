@@ -8,7 +8,7 @@ Tests each enabled profile against five task categories:
     structured      JSON-schema-shaped output with field-level grading
 
 Captures: success, elapsed seconds, response length, approx tokens/sec, accuracy
-per test, and VRAM snapshots (via nvidia-smi) before/peak/after each profile.
+per test, and VRAM snapshots before/peak/after each profile.
 
 Writes:
     reports/benchmark_<UTC-timestamp>.json   detailed results
@@ -26,7 +26,6 @@ import ast
 import json
 import re
 import statistics
-import subprocess
 import sys
 import time
 from dataclasses import asdict, dataclass, field
@@ -40,9 +39,9 @@ from dotenv import load_dotenv
 from api_server import load_config
 from localdeploy.grader_sandbox import run_code_fraction
 
+from localdeploy.machine import detect_hardware, gpu_memory
 from localdeploy.utils import api_auth_headers, api_client_base_url, app_home
 
-APP_DIR = Path(__file__).resolve().parents[1]  # repo root in a checkout
 APP_HOME = app_home()
 load_dotenv(APP_HOME / ".env")
 
@@ -1118,19 +1117,10 @@ def _stats_block(values: List[float], digits: int = 3) -> Dict[str, Optional[flo
     }
 
 
-def nvidia_smi_used_mb() -> Optional[int]:
-    try:
-        output = subprocess.check_output(
-            ["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
-            stderr=subprocess.STDOUT,
-            timeout=5,
-        )
-    except (FileNotFoundError, subprocess.SubprocessError):
-        return None
-    try:
-        return int(output.decode("ascii", errors="ignore").strip().splitlines()[0].strip())
-    except (ValueError, IndexError):
-        return None
+def gpu_used_mb() -> Optional[int]:
+    """Memory in use on the GPUs models run on, or None without one."""
+    gpu = gpu_memory()
+    return gpu["used_mb"] if gpu else None
 
 
 _THINK_BLOCK = re.compile(r"<think>.*?</think>", flags=re.DOTALL | re.IGNORECASE)
@@ -1299,7 +1289,7 @@ def execute_test(
 
 def run_profile(base_url: str, profile_name: str, profile: Dict[str, Any], tests: List[TestCase], timeout: int) -> ProfileResult:
     print(f"\n=== {profile_name} ({profile.get('model_id')}) ===", flush=True)
-    vram_before = nvidia_smi_used_mb()
+    vram_before = gpu_used_mb()
     print(f"  VRAM before: {vram_before} MB" if vram_before is not None else "  VRAM before: unavailable", flush=True)
 
     result = ProfileResult(
@@ -1317,7 +1307,7 @@ def run_profile(base_url: str, profile_name: str, profile: Dict[str, Any], tests
     for test in tests:
         item = execute_test(base_url, profile_name, profile, test, timeout)
 
-        vram_now = nvidia_smi_used_mb()
+        vram_now = gpu_used_mb()
         if vram_now is not None and (result.vram_peak_mb is None or vram_now > result.vram_peak_mb):
             result.vram_peak_mb = vram_now
 
@@ -1346,7 +1336,7 @@ def run_profile(base_url: str, profile_name: str, profile: Dict[str, Any], tests
         else:
             consecutive_fail = 0
 
-    result.vram_after_mb = nvidia_smi_used_mb()
+    result.vram_after_mb = gpu_used_mb()
     print(f"  VRAM after:  {result.vram_after_mb} MB  peak: {result.vram_peak_mb} MB", flush=True)
     return result
 
@@ -1631,16 +1621,10 @@ def write_reports(results: List[ProfileResult], run_meta: Dict[str, Any]) -> Tup
 
 
 def gpu_info() -> Dict[str, Any]:
-    try:
-        output = subprocess.check_output(
-            ["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"],
-            stderr=subprocess.STDOUT,
-            timeout=5,
-        ).decode("ascii", errors="ignore").strip().splitlines()[0]
-        name, total = [x.strip() for x in output.split(",", 1)]
-        return {"gpu_name": name, "gpu_total_mb": int(total)}
-    except Exception:
+    gpus = detect_hardware()["gpus"]
+    if not gpus:
         return {"gpu_name": None, "gpu_total_mb": None}
+    return {"gpu_name": gpus[0]["name"], "gpu_total_mb": gpus[0].get("vram_total_mb")}
 
 
 # ---------------------------------------------------------------------------

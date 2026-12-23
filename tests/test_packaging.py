@@ -143,14 +143,15 @@ def test_unix_launcher_reads_addresses_from_dotenv(tmp_path):
     )
 
     curl_log = tmp_path / "curl-args.txt"
-    uvicorn_log = tmp_path / "uvicorn-args.txt"
+    # The launcher hands the address over in the environment and runs the same file on every platform.
+    (tmp_path / "api_server.py").write_text(
+        "import os, pathlib\n"
+        "pathlib.Path('served.txt').write_text(os.environ['API_HOST'] + ':' + os.environ['API_PORT'])\n",
+        encoding="utf-8",
+    )
     _write_executable(
         fake_bin / "curl",
         f'#!/usr/bin/env bash\nprintf "%s" "$*" > "{curl_log}"\n',
-    )
-    _write_executable(
-        fake_bin / "uvicorn",
-        f'#!/usr/bin/env bash\nprintf "%s" "$*" > "{uvicorn_log}"\n',
     )
     result = subprocess.run(
         ["bash", str(scripts_dir / "start.sh")],
@@ -164,7 +165,7 @@ def test_unix_launcher_reads_addresses_from_dotenv(tmp_path):
 
     assert "LocalDeploy UI:  http://127.0.0.1:8123/ui" in result.stdout
     assert curl_log.read_text(encoding="utf-8").endswith("http://127.0.0.1:19999/api/tags")
-    assert uvicorn_log.read_text(encoding="utf-8") == "api_server:app --host 0.0.0.0 --port 8123"
+    assert (tmp_path / "served.txt").read_text(encoding="utf-8") == "0.0.0.0:8123"
 
 
 @pytest.mark.skipif(os.name == "nt" or shutil.which("bash") is None, reason="Unix launcher test")
@@ -184,7 +185,7 @@ def test_unix_launcher_starts_and_stops_managed_ollama(tmp_path):
         fake_bin / "curl",
         f'#!/usr/bin/env bash\n[ -f "{ready_marker}" ]\n',
     )
-    _write_executable(fake_bin / "uvicorn", "#!/usr/bin/env bash\nexit 0\n")
+    (tmp_path / "api_server.py").write_text("", encoding="utf-8")
     _write_executable(
         fake_bin / "ollama",
         "#!/usr/bin/env bash\n"

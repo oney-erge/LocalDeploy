@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional
 
 import requests
 
+from ...machine import loopback
 from .. import system
 
 
@@ -29,8 +30,13 @@ class Engine:
 
     # --- discovery -------------------------------------------------------------------------------
     def detect(self) -> Dict[str, Any]:
-        """{installed, version, path, notes}. Must be cheap and never change the machine."""
+        """{installed, version, path, notes}. Must be cheap and never change the machine or start anything, so
+        ``installed`` is None when finding out would (WSL is off): ``look`` finds out."""
         return {"installed": False}
+
+    def look(self) -> Dict[str, Any]:
+        """``detect`` for a person who asked, allowed to start what it has to look in."""
+        return self.detect()
 
     def install(self, job: Any, options: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         raise EngineError(f"{self.title} cannot be installed from LocalDeploy.")
@@ -52,6 +58,11 @@ class Engine:
         return None
 
     # --- running -----------------------------------------------------------------------------------
+    def as_planned(self, dep: Dict[str, Any], placement: str, reserve_mb: int) -> Dict[str, Any]:
+        """The deployment for one start whose model does not fit on the GPU, set to what the scheduler planned.
+        Engines that place a model by themselves must be told, or they take memory kept free for other programs."""
+        return dep
+
     def launch(self, dep: Dict[str, Any], port: int, job: Any = None) -> Dict[str, Any]:
         """Start the deployment. Returns run fields: pid, port, base_url (the engine's root URL)."""
         raise NotImplementedError
@@ -118,6 +129,6 @@ def settings_hash(dep: Dict[str, Any]) -> str:
 
 def http_ok(url: str, timeout: float = 3.0) -> bool:
     try:
-        return requests.get(url, timeout=timeout).status_code == 200
+        return loopback.get(url, timeout=timeout).status_code == 200
     except requests.RequestException:
         return False

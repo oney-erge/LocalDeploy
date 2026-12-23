@@ -13,6 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import api_server
+from localdeploy.utils import app_home
 from localdeploy.hub import config, doctor, estimator, gguf, library, paths, proxy, scheduler, state, system
 from localdeploy.hub.engines import base as engine_base
 from localdeploy.hub.engines import llamacpp, ollama
@@ -28,7 +29,7 @@ def test_claude_launcher_is_written_to_user_data(monkeypatch, tmp_path):
     launcher = Path(result["path"])
     assert launcher == tmp_path / "ld-data" / ("claude-local.ps1" if os.name == "nt" else "claude-local.sh")
     assert launcher.is_file()
-    assert not (paths.APP_DIR / "scripts" / "claude-local.ps1").exists()
+    assert not (app_home() / "scripts" / "claude-local.ps1").exists()
 
 
 def test_claude_launcher_uses_available_name_and_context(monkeypatch, tmp_path):
@@ -224,6 +225,18 @@ def test_gguf_reads_sizes_experts_and_kv(tmp_path):
     assert info["layer_bytes"] == [32000, 32000]
     assert info["kv_elems_per_token"] == 2 * 2 * (16 + 16)  # layers * kv heads * (k + v head dim)
     assert info["vocab_size"] == 3
+
+
+def test_a_model_header_is_read_once_across_restarts(tmp_path, monkeypatch):
+    path = moe_gguf(tmp_path / "moe-Q4_K_M.gguf")
+    reads = []
+    real = gguf.read_file
+    monkeypatch.setattr(gguf, "read_file", lambda p: reads.append(p) or real(p))
+    first = gguf.read_cached(path)
+    gguf._CACHE.clear()  # what a restart does
+    assert gguf.read_cached(path) == first and len(reads) == 1
+    os.utime(path, (1, 1))  # another file took its place
+    assert gguf.read_cached(path) == first and len(reads) == 2
 
 
 def test_gguf_split_parts_and_quant_names(tmp_path):
@@ -458,6 +471,9 @@ class _Upstream:
         self.headers = {"content-type": "application/json"}
         self.content = json.dumps(payload).encode()
 
+    def json(self):
+        return json.loads(self.content)
+
     def close(self):
         pass
 
@@ -483,6 +499,84 @@ def test_gateway_routes_hub_names_to_the_engine(hub_config, monkeypatch):
     assert client.post("/v1/rerank", json={"model": "unknown", "query": "q", "documents": ["d"]}).status_code == 404
     models = [m["id"] for m in client.get("/v1/models").json()["data"]]
     assert "local/coder" in models and "gemma3_4b_ollama_safe" in models
+
+
+@pytest.mark.parametrize("path, body", [
+    ("/v1/messages", {"system": [{"type": "text", "text": "s" * 27_000}], "tools": [{"name": "f", "description": "t" * 40_000}]}),
+    ("/v1/chat/completions", {"tools": [{"type": "function", "function": {"name": "f", "description": "t" * 67_000}}]}),
+])
+def test_a_coding_agent_works_on_a_default_install(hub_config, monkeypatch, path, body):
+    """Claude Code's first message is 67,000 characters and asks for up to 32,000 tokens. The default limits of the
+    old profiles (20,000 characters, 2,048 tokens) refused it."""
+    sent = []
+    monkeypatch.setattr(proxy.requests, "post", lambda url, json=None, **k: sent.append(json) or _Upstream({"ok": True}))
+    monkeypatch.setattr(engine_base.Engine, "supports_anthropic", True)
+    monkeypatch.delenv("GLOBAL_MAX_PROMPT_CHARS", raising=False)
+    monkeypatch.delenv("GLOBAL_MAX_OUTPUT_TOKENS", raising=False)
+    request = {"model": "local/coder", "max_tokens": 32_000, "messages": [{"role": "user", "content": "hi"}], **body}
+    client = TestClient(api_server.app)
+    assert client.post(path, json=request).status_code == 200 and sent[-1]["max_tokens"] == 32_000
+    # A limit somebody set still applies, and the refusal says which one it is.
+    monkeypatch.setenv("GLOBAL_MAX_PROMPT_CHARS", "20000")
+    refused = client.post(path, json=request)
+    assert refused.status_code == 400 and "GLOBAL_MAX_PROMPT_CHARS in .env" in refused.json()["error"]["message"]
+    monkeypatch.setenv("GLOBAL_MAX_PROMPT_CHARS", "200000")
+    monkeypatch.setenv("GLOBAL_MAX_OUTPUT_TOKENS", "4096")
+    assert client.post(path, json=request).headers["X-LocalDeploy-Max-Tokens-Clamped"] == "4096"
+
+
+def _strict_template(messages):
+    """What strict chat templates accept (Qwen3.5: a system message only first; Gemma: no two user turns in a row)."""
+    roles = [m["role"] for m in messages]
+    assert "system" not in roles[1:] and "developer" not in roles, roles
+    assert not any(a == b == "user" for a, b in zip(roles, roles[1:])), roles
+
+
+@pytest.mark.parametrize("path, messages, expected", [
+    # Claude Code: a system message after the user's first one, next to the system field.
+    ("/v1/messages", [("user", [{"type": "text", "text": "hi"}]), ("system", "agents")],
+     [("user", [{"type": "text", "text": "hi"}, {"type": "text", "text": "<system>\nagents\n</system>"}])]),
+    # Codex: its instructions, then a developer message.
+    ("/v1/chat/completions", [("system", "a"), ("developer", [{"type": "text", "text": "b"}]), ("user", "hi")],
+     [("system", "a\n\nb"), ("user", "hi")]),
+    ("/v1/chat/completions", [("user", "hi"), ("assistant", "yes"), ("system", "s"), ("developer", "t"), ("user", "go")],
+     [("user", "hi"), ("assistant", "yes"), ("user", "<system>\ns\n</system>\n\n<system>\nt\n</system>\n\ngo")]),
+    ("/api/chat", [("system", "a"), ("user", "hi"), ("system", "s")], [("system", "a"), ("user", "hi\n\n<system>\ns\n</system>")]),
+])
+def test_system_messages_arrive_in_a_form_every_chat_template_takes(hub_config, monkeypatch, path, messages, expected):
+    sent = []
+    answer = {"choices": [{"message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}]}
+    monkeypatch.setattr(proxy.requests, "post", lambda url, json=None, **k: sent.append(json) or _Upstream(answer))
+    monkeypatch.setattr(engine_base.Engine, "supports_anthropic", True)
+    body = {"model": "local/coder", "max_tokens": 9, "stream": False, "messages": [{"role": r, "content": c} for r, c in messages]}
+    if path == "/v1/messages":
+        body["system"] = [{"type": "text", "text": "top"}]
+    assert TestClient(api_server.app).post(path, json=body).status_code == 200
+    assert [(m["role"], m["content"]) for m in sent[-1]["messages"]] == expected
+    _strict_template(sent[-1]["messages"])
+    assert sent[-1].get("system") == body.get("system"), "nothing to add to it, so it is passed on as it came"
+
+
+def test_an_ordinary_conversation_is_passed_on_as_it_came():
+    turns = [{"role": "system", "content": "s"}, {"role": "user", "content": "a", "name": "x"}, {"role": "user", "content": "b"},
+             {"role": "assistant", "content": None, "tool_calls": [{"id": "1"}]}, {"role": "tool", "tool_call_id": "1", "content": "c"}]
+    assert proxy.one_system_message(turns) == turns
+
+
+def test_doctor_offers_to_remove_the_old_request_limits(hub_config, monkeypatch, tmp_path):
+    env = tmp_path / "home" / ".env"
+    env.parent.mkdir()
+    env.write_text("API_PORT=8000\nGLOBAL_MAX_PROMPT_CHARS=20000\nGLOBAL_MAX_OUTPUT_TOKENS=2048\n", encoding="utf-8")
+    monkeypatch.setattr(doctor, "app_home", lambda: env.parent)
+    monkeypatch.setenv("GLOBAL_MAX_PROMPT_CHARS", "20000")
+    monkeypatch.setenv("GLOBAL_MAX_OUTPUT_TOKENS", "2048")
+    issue = doctor.check_request_limits()[0]
+    assert "GLOBAL_MAX_PROMPT_CHARS: 20000" in issue["detail"]
+    assert doctor.apply_fix("request-limits")["result"]["saved"]
+    assert doctor.check_request_limits() == [] and "API_PORT=8000" in env.read_text(encoding="utf-8")
+    assert list((env.parent / "logs" / "backups").glob(".env.*")), "a backup is kept"
+    monkeypatch.setenv("GLOBAL_MAX_PROMPT_CHARS", "400000")
+    assert doctor.check_request_limits() == [], "a limit agents can work with is the owner's choice"
 
 
 def test_a_forwarded_request_holds_its_deployment_until_the_answer_is_passed_on(hub_config, monkeypatch):
@@ -927,7 +1021,7 @@ def test_llamacpp_install_switches_a_release_to_the_build_asked_for(monkeypatch,
 
     monkeypatch.setattr(llamacpp, "_github_releases", lambda: [release])
     monkeypatch.setattr(llamacpp, "this_platform", lambda: ("win", "x64"))
-    monkeypatch.setattr(llamacpp, "_cuda_major", lambda: None)
+    monkeypatch.setattr(llamacpp, "cuda_major", lambda: None)
     monkeypatch.setattr(llamacpp, "gpu_vendors", lambda: set())
     monkeypatch.setattr(llamacpp.download, "fetch", fetch)
     monkeypatch.setattr(llamacpp.LlamaCppEngine, "_check_runs", lambda self, exe: None)
@@ -1045,9 +1139,26 @@ def test_library_answers_from_a_stale_scan_and_rescans_behind_it(monkeypatch):
     assert marked == [1, 1]  # each cached answer re-marked what is loaded and what uses it
 
 
+def test_an_installed_ollama_is_started_when_a_model_needs_it(monkeypatch):
+    from localdeploy.hub.engines import EngineError, ollama
+
+    answers = iter([{"installed": True, "running": False}] * 3 + [{"installed": True, "running": True}] * 2)
+    started = []
+    monkeypatch.setattr(ollama.OllamaEngine, "detect", lambda self: next(answers))
+    monkeypatch.setattr(ollama, "_start_daemon", lambda env=None: started.append(env))
+    monkeypatch.setattr(ollama.time, "sleep", lambda seconds: None)
+    ollama.ENGINE.ensure_running()
+    ollama.ENGINE.ensure_running()
+    assert started == [None], "started once, and left alone when it runs"
+    monkeypatch.setattr(ollama.OllamaEngine, "detect", lambda self: {"installed": False, "running": False})
+    with pytest.raises(EngineError, match="not installed"):
+        ollama.ENGINE.ensure_running()
+
+
 def test_an_ollama_pull_shows_one_bar_for_the_whole_model(monkeypatch, tmp_path):
     from localdeploy.control import _ollama
     from localdeploy.hub import catalog, downloads
+    monkeypatch.setattr("localdeploy.hub.engines.ollama.OllamaEngine.detect", lambda self: {"installed": True, "running": True})
 
     # Ollama announces each layer only when it starts it: 207 MB, then 812 MB. Discover showed 1.0 GB for the tag.
     events = [{"status": "pulling manifest"},
@@ -1125,6 +1236,7 @@ def test_cancelling_an_ollama_download_ends_the_pull(monkeypatch):
     # Measured: after Cancel, Ollama kept writing the model file; the pull's connection stayed open until the GC.
     from localdeploy.control import _ollama
     from localdeploy.hub import downloads
+    monkeypatch.setattr("localdeploy.hub.engines.ollama.OllamaEngine.detect", lambda self: {"installed": True, "running": True})
 
     closed = []
 
@@ -1205,27 +1317,6 @@ def test_llamacpp_reasoning_setting_sets_the_default_for_requests(tmp_path, monk
     assert "--reasoning" not in " ".join(llamacpp.ENGINE.command({**dep, "settings": {}}, 8101))
     monkeypatch.setattr(llamacpp, "server_help", lambda e: "--jinja\n--reasoning-budget N  budget\n")
     assert "--reasoning off" not in " ".join(llamacpp.ENGINE.command(dep, 8101)), "a build without the flag"
-
-
-def test_process_gpu_memory_is_read_per_process(monkeypatch):
-    import subprocess
-
-    calls = []
-
-    def fake_run(cmd, timeout=60, env=None, change=False):
-        calls.append(cmd)
-        if cmd[0] == "powershell.exe":
-            return subprocess.CompletedProcess(cmd, 0, stdout="2015363072\r\n", stderr="")
-        return subprocess.CompletedProcess(cmd, 0, stdout="4242, 1500\n77, 900\n4242, 20\n", stderr="")
-
-    monkeypatch.setattr(system, "run", fake_run)
-    monkeypatch.setattr(system.sys, "platform", "win32")
-    assert system.process_gpu_mb(77) == 1922, "Windows: the GPU Process Memory counters (nvidia-smi says N/A per process)"
-    assert "pid_77_*" in calls[-1][-1]
-    monkeypatch.setattr(system.sys, "platform", "linux")
-    monkeypatch.setattr(system.shutil, "which", lambda name: "/usr/bin/nvidia-smi")
-    assert system.process_gpu_mb(4242) == 1520, "nvidia-smi elsewhere: every context of that process"
-    assert system.process_gpu_mb(5) is None and system.process_gpu_mb(None) is None
 
 
 def test_llamacpp_footprint_is_its_own_process(monkeypatch, tmp_path):

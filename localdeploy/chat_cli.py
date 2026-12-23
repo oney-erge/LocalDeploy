@@ -6,27 +6,26 @@ import os
 import subprocess
 import sys
 import time
-from pathlib import Path
 from typing import Any, Dict, Optional
 
 import requests
 from dotenv import load_dotenv
 
 
-from localdeploy.utils import api_auth_headers, api_client_base_url, app_home
+from localdeploy import discovery
+from localdeploy.utils import app_home
 
-APP_DIR = Path(__file__).resolve().parents[1]  # repo root in a checkout
 APP_HOME = app_home()
 load_dotenv(APP_HOME / ".env")
 
 
 def default_base_url() -> str:
-    return api_client_base_url()
+    return discovery.connect().url
 
 
 def server_health(base_url: str) -> Optional[Dict[str, Any]]:
     try:
-        response = requests.get(f"{base_url.rstrip('/')}/health", headers=api_auth_headers(), timeout=5)
+        response = requests.get(f"{base_url.rstrip('/')}/health", headers=discovery.auth_headers(), timeout=5)
         if response.ok:
             return dict(response.json())
     except requests.RequestException:
@@ -38,16 +37,12 @@ def start_server(base_url: str) -> Optional[subprocess.Popen[Any]]:
     if server_health(base_url):
         return None
 
-    python_exe = APP_DIR / ".venv" / "Scripts" / "python.exe"
-    if not python_exe.exists():
-        python_exe = Path(sys.executable)
-
     logs_dir = APP_HOME / "logs"
-    logs_dir.mkdir(exist_ok=True)
+    logs_dir.mkdir(parents=True, exist_ok=True)
     stdout = (logs_dir / "chat_cli_api_server.out.log").open("a", encoding="utf-8")
     stderr = (logs_dir / "chat_cli_api_server.err.log").open("a", encoding="utf-8")
     process = subprocess.Popen(
-        [str(python_exe), "-m", "localdeploy.cli", "--no-browser"],
+        [sys.executable, "-m", "localdeploy.cli", "--no-browser"],
         cwd=str(APP_HOME),
         stdout=stdout,
         stderr=stderr,
@@ -63,7 +58,7 @@ def start_server(base_url: str) -> Optional[subprocess.Popen[Any]]:
 
 def print_profiles(base_url: str) -> int:
     try:
-        response = requests.get(f"{base_url.rstrip('/')}/profiles", headers=api_auth_headers(), timeout=10)
+        response = requests.get(f"{base_url.rstrip('/')}/profiles", headers=discovery.auth_headers(), timeout=10)
         response.raise_for_status()
         data = response.json()
     except requests.RequestException as exc:
@@ -104,7 +99,7 @@ def send_chat(
         response = requests.post(
             f"{base_url.rstrip('/')}/chat",
             json=payload,
-            headers=api_auth_headers(),
+            headers=discovery.auth_headers(),
             timeout=timeout,
         )
     except requests.Timeout:

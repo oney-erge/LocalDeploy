@@ -99,7 +99,7 @@ def test_find_draft_picks_the_smallest_compatible_model(monkeypatch):
 
 def test_vllm_speculation_and_loading_flags(monkeypatch, tmp_path):
     captured = {}
-    monkeypatch.setattr(vllm, "find", lambda settings=None: "/usr/bin/vllm")
+    monkeypatch.setattr(vllm, "find", lambda settings=None, wake=False: "/usr/bin/vllm")
     monkeypatch.setattr(vllm.sys, "platform", "linux")
     monkeypatch.setattr(vllm.system, "spawn", lambda cmd, log, env=None: captured.setdefault("cmd", cmd) and 123)
     monkeypatch.setattr(vllm.VllmEngine, "_gpu_fraction", lambda self, dep: 0.5)

@@ -10,6 +10,8 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
+from ..utils import prompt_guard_chars
+
 DEFAULT_PORT = 8080
 DEFAULT_CONTEXT = 131072
 
@@ -154,7 +156,7 @@ def build_profile(entry: Dict[str, Any], overrides: Optional[Dict[str, Any]] = N
         "max_images": 64 if str(block.get("vision", "off")).lower() != "off" else 0,
         "context_limit": context,
         "safe_context_limit": context,
-        "max_prompt_chars": max(int(context * 8), 1_000_000),  # a guard against absurd bodies; the context window is the real limit
+        "max_prompt_chars": prompt_guard_chars(context),
         "max_output_tokens": min(32768, max(2048, context // 4)),
         "temperature": None,
         "top_p": None,

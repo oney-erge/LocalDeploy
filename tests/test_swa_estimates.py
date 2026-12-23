@@ -99,6 +99,60 @@ def test_replanning_for_less_free_vram_keeps_the_cache_layout(monkeypatch):
     assert plan["degraded"]["placement"] == "partial"
 
 
+@pytest.mark.parametrize("free_mb, fits, placement", [(16384, True, None), (8192, True, "partial"), (1024, True, "cpu")])
+def test_a_model_that_ran_on_the_gpu_can_still_run_beside_other_programs(monkeypatch, free_mb, fits, placement):
+    """Its measured size is for a start with enough memory; a busy GPU refused it although the CPU had room."""
+    from localdeploy.hub import scheduler
+    from localdeploy.hub.engines import get
+
+    dep = {"id": "seen", "engine": "llamacpp", "context": 32768, "model": "example.gguf"}
+    monkeypatch.setattr(get("llamacpp"), "model_info", lambda dep: dict(header(), tensor_bytes=11 * 1024**3))
+    monkeypatch.setattr(estimator, "_measured", lambda dep: {"basis": "measured", "vram_mb": 12000, "ram_mb": 500})
+    machine = {"vram_total_mb": 16384, "vram_free_mb": free_mb, "vram_reserve_mb": 1024,
+               "ram_available_mb": 32768, "ram_total_mb": 65536, "ram_reserve_mb": 1024}
+    plan = scheduler.plan(dep, current=[], machine=machine)
+    assert plan["fits"] is fits and plan["estimate"]["vram_mb"] == 12000, plan["reason"]
+    assert (plan.get("degraded") or {}).get("placement") == placement
+
+
+@pytest.mark.parametrize("free_mb, settings, expected", [
+    (1361, {}, "-ngl 0 --device none --fit off"),        # a full GPU: nothing goes there
+    (8192, {}, "--fit on --fit-target 1024"),            # part of it fits: the reserve stays free
+    (16384, {}, "--fit on"),                             # it fits: llama.cpp's own margin
+    (1361, {"gpu_layers": 7}, "-ngl 7 --fit off"),       # its owner chose
+])
+def test_a_start_places_the_model_as_planned(monkeypatch, tmp_path, free_mb, settings, expected):
+    """llama.cpp given a free hand took 1 GB of the last 1.3 GB on a GPU another program was using."""
+    from localdeploy.hub import config, scheduler, state
+    from localdeploy.hub.engines import EngineError, get, llamacpp
+
+    engine = get("llamacpp")
+    dep = {"id": "d", "engine": "llamacpp", "kind": "chat", "context": 32768, "model": "example.gguf", "settings": settings}
+    machine = {"vram_total_mb": 16384, "vram_free_mb": free_mb, "vram_reserve_mb": 1024,
+               "ram_available_mb": 32768, "ram_total_mb": 65536, "ram_reserve_mb": 1024}
+    monkeypatch.setattr(config, "deployments", lambda include_disabled_profiles=False: {"d": dep})
+    monkeypatch.setattr(engine, "detect", lambda: {"installed": True})
+    monkeypatch.setattr(engine, "model_present", lambda dep: True)
+    monkeypatch.setattr(engine, "model_info", lambda dep: dict(header(), tensor_bytes=11 * 1024**3))
+    monkeypatch.setattr(engine, "resolve_model", lambda dep: {"model": tmp_path / "example.gguf", "mmproj": None})
+    monkeypatch.setattr(estimator, "_measured", lambda dep: None)
+    monkeypatch.setattr(estimator, "budget", lambda: dict(machine))
+    monkeypatch.setattr(llamacpp, "find_server", lambda binary=None: tmp_path / "llama-server")
+    monkeypatch.setattr(llamacpp, "server_help", lambda exe: "--fit [on|off]\n--fit-target MiB\n--device <dev>\n")
+    commands = []
+
+    def launch(dep, port, job=None):
+        commands.append(" ".join(engine.command(dep, port)))
+        raise EngineError("far enough")
+
+    monkeypatch.setattr(engine, "launch", launch)
+    with pytest.raises(EngineError, match="far enough"):
+        scheduler.start("d")
+    placed = commands[0][commands[0].index("-ctv q8_0") + len("-ctv q8_0 "):]
+    assert placed.startswith(expected) and ("--fit-target" in placed) == ("--fit-target" in expected), commands[0]
+    assert state.get_run("d") is None and dep["settings"] == settings, "only this start is changed, not the deployment"
+
+
 def test_standard_header_keeps_existing_cache_size():
     result = estimate(header("llama", sliding_window=0))
     assert result["kv_mb"] == 1536 and result["kv_cache"]["source"] == "default"

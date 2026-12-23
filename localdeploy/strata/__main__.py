@@ -89,7 +89,9 @@ def main(argv: Optional[list] = None) -> int:
 
     from dotenv import load_dotenv
 
-    load_dotenv(APP_DIR / ".env")
+    from localdeploy.utils import app_home
+
+    load_dotenv(app_home() / ".env")
     from localdeploy.hub import clients
     from localdeploy.strata import bench, cli, downloads, runtime
     from localdeploy.strata.install import install_terminal

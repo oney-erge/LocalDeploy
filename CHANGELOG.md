@@ -2,10 +2,80 @@
 
 All notable changes to this project should be documented here.
 
-## Unreleased
+## 0.10.0 - 2026-12-23
+
+The first run works on a busy machine. LocalDeploy reads the machine once instead of starting helper programs for every page,
+recommends a model even while other programs hold the memory, and its command line finds it on any port. Nothing to do when
+upgrading: files older versions wrote into the installed package are moved to the home folder at the first start.
+
+### Faster, and one answer about this machine
+
+- **Pages answer in a fraction of a second.** GPU, memory and port facts come from one place (`localdeploy.machine`),
+  read from the drivers' own libraries instead of by starting `nvidia-smi` or PowerShell for every request. Measured on
+  Windows with an RTX 3080 laptop: Home's 30 seconds of polling started 28 helper processes and now starts none;
+  the hardware page went from 2.1 s to 0.03 s, engines from 2.5 s to 0.2 s, a repeated recommendation from 5.2 s to
+  0.2 s, and the gateway is ready in about 3 s after the first start instead of 7.
+- **A program that is not running no longer costs 2 seconds** each time LocalDeploy looks for it: Windows retries a refused
+  local connection, and LocalDeploy now asks it not to.
+- **Starting LocalDeploy no longer starts WSL.** On Windows with WSL installed, looking for vLLM and Afterimage booted its
+  virtual machine at every start, which takes gigabytes of RAM. LocalDeploy now asks only a WSL that is already running and
+  otherwise repeats what it saw last time; Settings has **Look in WSL**. When Docker Desktop's own distribution is the
+  default, which cannot run these engines, the next one is used.
+- **Model files are read once.** What LocalDeploy learns from a GGUF header is kept across restarts.
+- **Laptops with integrated graphics:** the card with its own memory is always the one models are planned for. Free RAM
+  behind Intel or AMD integrated graphics could outrank it, and a 14 GB model "fit" an 8 GB card.
+
+### Coding agents
+
+- **Claude Code, OpenCode and Kilo work on a default install.** A limit of 20,000 characters, made for short questions, refused
+  their first message ("Prompt is too large": Claude Code sends 67,000 before you type anything), and answers were cut off at
+  2,048 tokens. The model's context window is the limit now. If your `.env` still has the old values, Setup check offers to
+  remove them; a limit you set yourself still applies, and the message names it.
+- **Claude Code and Codex work with models that take one system message.** Both send more than one, and Qwen3.5 and other
+  models answered "System message must be at the beginning". The ones that open a conversation are now joined, and a later
+  one is handed over inside the user's turn at its place, for every engine and API.
+
+### Recommendations
+
+- **Every use case gets an answer while other programs are open.** With an image generator holding 5 GB of GPU memory, coding,
+  vision, long and fast returned nothing. A model that fits now comes first; one that would fit says how much memory is
+  missing and which program holds it, in Discover, Home, the command line and MCP. A stronger model that is only out of
+  reach for that reason is named too. A start refused for lack of memory names the program as well.
+- **Speed predictions use the card's real memory bandwidth**, as its driver reports it. A laptop RTX 3080 was counted as
+  the desktop card, which doubled its predicted speed.
+- **A model planned for the CPU stays off the GPU.** With the GPU full, LocalDeploy said a small model "runs on the CPU", but
+  llama.cpp then placed it by its own margin and took 1 GB of the 1.3 GB left. A start now follows the plan: nothing on the GPU,
+  or, when part of the model fits, the memory you keep free for other programs stays free.
+- **A model you have used before still starts on a busy PC.** After its first start LocalDeploy knew its measured GPU memory and
+  refused it whenever that was not free, although it would have run on the CPU.
+- **Ollama is started when a model needs it**, instead of asking you to start it and try again.
+
+### Command line and other local tools
+
+- **LocalDeploy is found on any port.** The running gateway writes its address to `gateway.json` in its data folder, and the
+  command line and `localdeploy-mcp` read it. When another program held port 8000 and LocalDeploy moved to 8001, both
+  said it was not running. An API token is found the same way, by a file only you can read.
+- **Every command takes `--json`**, for scripts and agents: the answer on stdout, progress on stderr, exit code 1 on failure.
+- **Failures are one readable line.** With an API token set, `localdeploy status` ended in `KeyError: 'budget'`; `localdeploy names`
+  in a Windows pipe ended in `UnicodeEncodeError`; a model that could not start printed a Python traceback; an unknown name was
+  sent on as if it were a deployment. Hints name `localdeploy`, not a script only a source checkout has.
+- **Starting LocalDeploy twice opens the running one** instead of a second gateway managing the same models.
+- **Nothing is written into the installed package.** Hub logs, quality reports and your own Strata catalog went into
+  site-packages, where an upgrade loses them. They now live in the home folder, and the catalog and reports are moved there.
+
+### Memory estimates
+
+- **Check fit compares context lengths:** Discover shows what the same file needs at different contexts, and Run shows the
+  GPU, context and launch settings behind each measurement. Models with a sliding window (GPT-OSS, Gemma) are no longer
+  charged a full cache for every layer: 418 instead of 816 MiB for GPT-OSS 20B at 32K (#153).
+- **Models that run on the CPU count their compute buffers** as RAM, so one that barely "fit" is no longer started into
+  a shortage (#148).
 
 ### Fixes
 
+- **Installers refuse to clean up through links.** An unfinished `.venv` that is a link or junction is left alone, so what it
+  points to is never deleted (#157).
+- **Strata from an installed package** reads `.env` in the home folder; it looked in site-packages.
 - **Pick the best model for me and Discover no longer demote the best model while another one is loaded:** the
   ranking used only the memory free at that moment, so with an idle model holding GPU memory, Qwen3.8 27B "did not
   fit" on an RTX 5090 and an 8B model came first. Memory held by models LocalDeploy can unload (its own deployments,
