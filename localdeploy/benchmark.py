@@ -42,7 +42,6 @@ from localdeploy.grader_sandbox import run_code_fraction
 from localdeploy.machine import detect_hardware, gpu_memory
 from localdeploy.utils import api_auth_headers, api_client_base_url, app_home
 
-APP_DIR = Path(__file__).resolve().parents[1]  # repo root in a checkout
 APP_HOME = app_home()
 load_dotenv(APP_HOME / ".env")
 

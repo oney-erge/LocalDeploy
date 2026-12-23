@@ -29,7 +29,9 @@ On macOS or Linux, use `./run.sh --no-browser`.
 | `localdeploy downloads` | The download queue |
 | `localdeploy doctor [--fix all]` | Configuration problems, and their fixes |
 
-`LOCALDEPLOY_URL` points these commands at another address; `API_TOKEN` (or the one in `.env`) is sent when set.
+**For scripts and agents.** Every command takes `--json` and then prints the gateway's answer as JSON on stdout, with progress on stderr. A failure is one line on stderr and exit code 1.
+
+**Finding the gateway.** A running gateway writes its address to `gateway.json` in LocalDeploy's data folder (`%LOCALAPPDATA%\LocalDeploy` on Windows, `~/.local/share/localdeploy` elsewhere), so these commands work on any port and with an API token. `LOCALDEPLOY_URL` and `API_TOKEN` override what it says.
 
 ## Chat helper
 

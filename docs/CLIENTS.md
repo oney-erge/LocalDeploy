@@ -61,7 +61,7 @@ For clients that launch a command over stdio instead, run `localdeploy-mcp`; it 
 {"mcp":{"servers":{"localdeploy":{"type":"local","command":["localdeploy-mcp"]}}}}
 ```
 
-Use the executable's full path if it is not on the client application's PATH. Set `LOCALDEPLOY_URL` in its environment if the gateway uses a different port, and `API_TOKEN` if the gateway requires one. The URL must use a loopback address.
+Use the executable's full path if it is not on the client application's PATH. It finds the gateway on any port, also when LocalDeploy starts later. `LOCALDEPLOY_URL` (a loopback address) and `API_TOKEN` in its environment override that.
 
 The tools:
 

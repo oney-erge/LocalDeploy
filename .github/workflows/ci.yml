@@ -195,6 +195,9 @@ jobs:
       - name: Install the wheel and smoke-test the CLI
         run: python -m pip install dist/*.whl && localdeploy --version
 
+      - name: Use the installed command line, without a port or a token
+        run: python scripts/wheel_check.py "$(command -v python)"
+
       # Run away from the checkout so the import resolves from site-packages,
       # proving the web UI actually ships inside the wheel.
       - name: Verify web assets ship in the wheel

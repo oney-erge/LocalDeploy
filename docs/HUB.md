@@ -1,6 +1,6 @@
 # Model hub
 
-The hub makes LocalDeploy one place to find, deploy, run side by side and serve every local model, whatever engine runs it. It adds four tabs to the UI (**Models**, **Library**, **Clients**, **Settings**) and the `/hub/*` API. Profiles keep working as before.
+The hub makes LocalDeploy one place to find, deploy, run side by side and serve every local model, whatever engine runs it. The UI's pages and the `localdeploy` command line are clients of its `/hub/*` API. Profiles keep working as before.
 
 ## Four ideas
 
@@ -17,7 +17,7 @@ How profiles appear as deployments: a `"managed": true` llama.cpp profile runs o
 
 ## Start here
 
-1. **Settings → Doctor** lists configuration problems with one-click fixes. Examples: a default model that is not installed, two engines on one port, Ollama limited to one loaded model, duplicate profiles. Each fix keeps a backup of what it changes.
+1. **Home → Setup check** (`localdeploy doctor`) lists configuration problems with one-click fixes. Examples: a default model that is not installed, two engines on one port, Ollama limited to one loaded model, duplicate profiles. Each fix keeps a backup of what it changes.
 2. **Run → Setup wizard** proposes names, deployments and groups from the models you already have. It also proposes small downloads for embeddings and rerank when you have none. It sizes a group so it fits in VRAM together: it lowers the main model's context, and if that is not enough it moves the small embedding and rerank models to the CPU. Nothing changes until you apply it.
 3. **Clients** adds a `localdeploy` provider with your names to Kilo Code, OpenCode and Continue, and writes a Claude Code launcher in the LocalDeploy data directory.
 

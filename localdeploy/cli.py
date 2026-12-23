@@ -14,7 +14,7 @@ import sys
 import threading
 import webbrowser
 
-from . import __version__
+from . import __version__, discovery
 from .machine.loopback import accepts
 from .utils import api_client_base_url, app_home
 
@@ -71,6 +71,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--version", action="version", version=f"localdeploy {__version__}")
     args = parser.parse_args(args_in)
 
+    here = discovery.running()
+    if here and not (args.host or args.port or "API_PORT" in os.environ):
+        # A second gateway on the next free port would manage the same models and state as this one.
+        print(f"LocalDeploy {here['version']} is already running at {here['url']}/ui")
+        if not args.no_browser:
+            webbrowser.open(f"{here['url']}/ui")
+        return 0
     home = app_home()
     home.mkdir(parents=True, exist_ok=True)
     # CLI flags beat .env: they land in the environment before api_server's
@@ -80,16 +87,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.port:
         os.environ["API_PORT"] = str(args.port)
 
-    import uvicorn
-
-    from localdeploy.server import app  # noqa: PLC0415 - import after env is settled
+    from localdeploy.server import serve  # noqa: PLC0415 - import after env is settled
 
     host = os.getenv("API_HOST", "127.0.0.1")
     chosen = choose_port(host, int(os.getenv("API_PORT", "8000")), explicit=bool(args.port) or "API_PORT" in os.environ)
     if chosen is None:
         return 2
     port = chosen
-    os.environ["API_PORT"] = str(port)  # client scripts started from here read the port from the environment
+    os.environ["API_PORT"] = str(port)  # serve() and the client scripts started from here read it
     client_base = api_client_base_url(host, port)
     url = f"{client_base}/ui"
     print(f"LocalDeploy {__version__}")
@@ -101,7 +106,7 @@ def main(argv: list[str] | None = None) -> int:
           + "Keep this window open while you use LocalDeploy; press Ctrl+C to stop it.")
     if not args.no_browser:
         threading.Timer(1.5, lambda: webbrowser.open(url)).start()
-    uvicorn.run(app, host=host, port=port)
+    serve()
     return 0
 
 

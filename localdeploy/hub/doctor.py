@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+from ..utils import app_home
 from . import config, ollama_settings, paths, system
 from .engines import get as get_engine
 
@@ -82,7 +83,7 @@ def check_missing_models() -> List[Issue]:
 
 
 def check_opencode_project() -> List[Issue]:
-    path = paths.APP_DIR / "opencode.json"
+    path = app_home() / "opencode.json"
     if not path.is_file() or not config.names():
         return []  # before the first name exists there is nothing to point it at
     from .clients import kilo_binary
@@ -211,13 +212,13 @@ def _set_env_line(key: str, value: str) -> bool:
 
     if key in os.environ:
         os.environ[key] = value  # the running gateway sees the change at once
-    env = paths.APP_DIR / ".env"
+    env = app_home() / ".env"
     if not env.is_file():
         return False
     text = env.read_text(encoding="utf-8")
     if not re.search(rf"^{re.escape(key)}=", text, re.M):
         return False
-    backups = paths.APP_DIR / "logs" / "backups"
+    backups = app_home() / "logs" / "backups"
     backups.mkdir(parents=True, exist_ok=True)
     shutil.copy2(env, backups / f".env.{time.strftime('%Y%m%d-%H%M%S')}")
     env.write_text(re.sub(rf"^{re.escape(key)}=.*$", f"{key}={value}", text, flags=re.M), encoding="utf-8")
@@ -251,7 +252,7 @@ def fix_disable_missing() -> Dict[str, Any]:
 def fix_opencode_default() -> Dict[str, Any]:
     from . import clients
 
-    path = paths.APP_DIR / "opencode.json"
+    path = app_home() / "opencode.json"
     if "local/coder" in config.names():
         return clients.configure("opencode-project", set_default="local/coder")
     data = json.loads(path.read_text(encoding="utf-8"))

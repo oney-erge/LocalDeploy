@@ -93,10 +93,9 @@ If setup fails, [report an install problem](https://github.com/oney-erge/LocalDe
 ## Use it from your tools
 
 The quick chat creates the name `local/chat` by default. With LocalDeploy still open,
-try `localdeploy run local/chat "Hello"` in a second terminal. If the startup message
-shows a port other than 8000, set `LOCALDEPLOY_URL` in that terminal to the printed
-address up to the port (for example, `http://127.0.0.1:8001`). For an HTTP client,
-use that same address. This Bash example uses the default port.
+try `localdeploy run local/chat "Hello"` in a second terminal: it finds LocalDeploy on
+any port. An HTTP client needs the address the startup message shows. This Bash example
+uses the default port.
 
 ```bash
 curl http://localhost:8000/v1/chat/completions -H "Content-Type: application/json" \

@@ -2,7 +2,8 @@
 
 * ``/mcp`` on the gateway itself (streamable HTTP), added by :func:`mount`: a client adds one URL, such as
   ``http://127.0.0.1:8000/mcp``, and installs nothing.
-* ``localdeploy-mcp``: a stdio server for clients that launch a command; it reads a running gateway over loopback.
+* ``localdeploy-mcp``: a stdio server for clients that launch a command; it finds the running gateway (discovery.py)
+  and reads it over loopback.
 
 The tools only read unless ``LOCALDEPLOY_MCP_ALLOW_CHANGES=1`` is set (for ``/mcp`` in the gateway's environment,
 for the stdio server in its own). Then four more can download, start and stop models: an agent cannot do that
@@ -17,6 +18,7 @@ import os
 from contextlib import asynccontextmanager
 from typing import Any, Callable, Dict, List, Optional
 
+from . import discovery
 from .utils import env_bool, is_loopback_url
 
 # Reads of local state answer at once; searches and fit checks may ask remote catalogs through the gateway.
@@ -27,8 +29,8 @@ _REMOTE = 90
 class Gateway:
     """Calls a LocalDeploy gateway over loopback HTTP, or in-process through its ASGI app (for ``/mcp``)."""
 
-    def __init__(self, base_url: str, transport: Any = None, label: Optional[str] = None):
-        self.base_url = base_url
+    def __init__(self, base_url: Optional[str] = None, transport: Any = None, label: Optional[str] = None):
+        self.base_url = base_url  # None: looked up for every call, because the gateway may start or move after this server
         self.transport = transport
         self.label = label or base_url
 
@@ -37,18 +39,21 @@ class Gateway:
         """Call the gateway and return its JSON object; every failure becomes a message an agent can act on."""
         import httpx
 
-        token = os.getenv("API_TOKEN", "").strip()
+        where = discovery.connect() if self.base_url is None else None
+        base_url = where.url if where else self.base_url
+        label = self.label or base_url
+        token = where.token if where else os.getenv("API_TOKEN", "").strip()
         query = {key: value for key, value in (params or {}).items() if value is not None}
         try:
-            async with httpx.AsyncClient(base_url=self.base_url, transport=self.transport, timeout=timeout,
+            async with httpx.AsyncClient(base_url=base_url, transport=self.transport, timeout=timeout,
                                          follow_redirects=False) as client:
                 response = await client.request(method, path, params=query, json=body,
                                                 headers={"X-API-Token": token} if token else {})
         except httpx.ConnectError as exc:
-            raise RuntimeError(f"LocalDeploy is not running at {self.label}. Start it (`localdeploy`, or run.bat / "
+            raise RuntimeError(f"LocalDeploy is not running at {label}. Start it (`localdeploy`, or run.bat / "
                                "run.sh), then try again.") from exc
         except httpx.TimeoutException as exc:
-            raise RuntimeError(f"LocalDeploy at {self.label} did not answer within {timeout} seconds.") from exc
+            raise RuntimeError(f"LocalDeploy at {label} did not answer within {timeout} seconds.") from exc
         if response.status_code in (401, 403):
             raise RuntimeError("LocalDeploy refused the request. Set API_TOKEN in this MCP server's environment to "
                                "the gateway's token.")
@@ -377,10 +382,9 @@ def main() -> None:
         import mcp  # noqa: F401
     except ImportError as exc:
         raise SystemExit("Install MCP support with: pip install localdeploy") from exc
-    base = os.getenv("LOCALDEPLOY_URL", "http://127.0.0.1:8000").rstrip("/")
-    if not is_loopback_url(base):
+    if os.getenv("LOCALDEPLOY_URL") and not is_loopback_url(os.environ["LOCALDEPLOY_URL"]):
         raise SystemExit("LOCALDEPLOY_URL must point to a loopback address.")
-    build_server(Gateway(base)).run(transport="stdio")
+    build_server(Gateway()).run(transport="stdio")
 
 
 if __name__ == "__main__":

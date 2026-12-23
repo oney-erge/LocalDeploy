@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import os
+import shutil
 import sys
 from pathlib import Path
 
-APP_DIR = Path(__file__).resolve().parent.parent.parent
+from ..utils import INSTALL_ROOT, app_home
 
 
 def shown(path: object) -> str:
@@ -14,6 +15,22 @@ def shown(path: object) -> str:
     if text.lower().startswith(home.lower()) and text[len(home):len(home) + 1] in ("", "/", "\\"):
         return "~" + text[len(home):]
     return text
+
+
+def bring_files_home() -> None:
+    """Up to 0.9 an installed LocalDeploy kept the Strata catalog a person edits and the quality reports next to the
+    package, inside site-packages, where an upgrade loses them. Move them to the home folder; what is there stays."""
+    home = app_home()
+    if home == INSTALL_ROOT:
+        return
+    for old in (INSTALL_ROOT / "strata_catalog.local.json", *(INSTALL_ROOT / "reports").glob("quality-*-vs-*.json")):
+        new = home / old.relative_to(INSTALL_ROOT)
+        if old.is_file() and not new.exists():
+            try:
+                new.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(old), str(new))
+            except OSError:  # a read-only install: the old file stays where it is
+                pass
 
 
 def data_dir() -> Path:
@@ -52,7 +69,7 @@ def slots_dir() -> Path:
 
 
 def logs_dir() -> Path:
-    path = Path(os.getenv("LOCALDEPLOY_HUB_LOGS") or APP_DIR / "logs" / "hub")
+    path = Path(os.getenv("LOCALDEPLOY_HUB_LOGS") or app_home() / "logs" / "hub")
     path.mkdir(parents=True, exist_ok=True)
     return path
 

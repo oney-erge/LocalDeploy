@@ -4,6 +4,8 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Optional
 
+from ..utils import app_home
+
 # (pattern in the log, explanation, what to do). General patterns across llama.cpp, vLLM, Ollama and Strata.
 PATTERNS = [
     (r"out of memory|cudaMalloc failed|CUDA_ERROR_OUT_OF_MEMORY|failed to allocate|unable to allocate|torch\.OutOfMemoryError|insufficient memory",
@@ -68,7 +70,7 @@ def log_path_for(dep: Dict[str, Any], run: Dict[str, Any]) -> Optional[str]:
     if dep.get("engine") == "ollama":
         return str(Path(os.getenv("LOCALAPPDATA", "")) / "Ollama" / "server.log") if os.name == "nt" else str(Path.home() / ".ollama" / "logs" / "server.log")
     if dep.get("engine") == "strata":
-        candidate = paths.APP_DIR / "logs" / f"strata-launch-{dep.get('profile_name') or dep['id']}.log"
+        candidate = app_home() / "logs" / f"strata-launch-{dep.get('profile_name') or dep['id']}.log"
         return str(candidate)
     candidate = paths.logs_dir() / f"{dep['id']}.log"
     return str(candidate) if candidate.exists() else None

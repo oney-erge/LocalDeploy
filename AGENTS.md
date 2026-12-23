@@ -42,6 +42,13 @@ requested.
 ## Architecture and Safety Boundaries
 
 - `localdeploy/` contains package behavior and the bundled web frontend.
+- Each fact has one owner, listed in "One owner for each fact" in
+  `docs/ARCHITECTURE.md`: read GPUs, memory, processes and local ports from
+  `localdeploy.machine`, find the gateway through `localdeploy.discovery`, and keep
+  files under `app_home()`. Extend the owner instead of probing, guessing port 8000
+  or building a path from `__file__` elsewhere; tests fail when a module does.
+- When a fix would name one model, card, program or client in a condition, first look
+  for the general rule behind it and propose that.
 - `api_server.py` is the ASGI application; root companion modules are shipped
   console utilities.
 - `scripts/` owns launch, stop, smoke, install, and egress validation workflows.

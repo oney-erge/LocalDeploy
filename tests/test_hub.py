@@ -13,6 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import api_server
+from localdeploy.utils import app_home
 from localdeploy.hub import config, doctor, estimator, gguf, library, paths, proxy, scheduler, state, system
 from localdeploy.hub.engines import base as engine_base
 from localdeploy.hub.engines import llamacpp, ollama
@@ -28,7 +29,7 @@ def test_claude_launcher_is_written_to_user_data(monkeypatch, tmp_path):
     launcher = Path(result["path"])
     assert launcher == tmp_path / "ld-data" / ("claude-local.ps1" if os.name == "nt" else "claude-local.sh")
     assert launcher.is_file()
-    assert not (paths.APP_DIR / "scripts" / "claude-local.ps1").exists()
+    assert not (app_home() / "scripts" / "claude-local.ps1").exists()
 
 
 def test_claude_launcher_uses_available_name_and_context(monkeypatch, tmp_path):

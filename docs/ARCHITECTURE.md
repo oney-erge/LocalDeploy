@@ -22,6 +22,7 @@
 │   doctor.py · presets.py · clients.py · ollama_settings.py                              │
 │   engines/        ollama · llamacpp (+ WSL builds) · strata · afterimage (WSL) ·        │
 │                   vllm (WSL) · external                                                 │
+│ localdeploy/machine/  GPUs, RAM, processes and local ports, read once for everyone      │
 │ localdeploy/strata/   Strata's control plane (catalog, downloads, deploy, monitor,      │
 │                       bench)                                                            │
 │ localdeploy/control/  profile-era routes (fit-check, serve/switch/free, benchmark,       │
@@ -43,6 +44,18 @@
 | Group | `hub.groups` | `shared` (side by side) or `exclusive` |
 | Run | `hub.sqlite3` → `runs` | PID, port, status (`running`, `sleeping`, `crashed`, `failed`), footprint, last use |
 | Measurement | `hub.sqlite3` → `measurements` | keyed by deployment and a hash of its effective settings, so a changed setting is measured again |
+
+## One owner for each fact
+
+| Fact | Owner | Kept by |
+| --- | --- | --- |
+| GPUs, memory in use, which program holds it, whether a local port answers | `localdeploy/machine/`. Live readings come from the drivers' libraries and are always fresh; facts that do not change, and the few that need a separate program, are remembered for a limited time | `tests/test_machine.py` |
+| Where the gateway is (address, process, version, token file) | `localdeploy/discovery.py`: the gateway writes `gateway.json` while it runs, and the CLI, `localdeploy-mcp` and other local tools read it. A file whose process is gone is ignored | `tests/test_discovery.py` |
+| LocalDeploy's own files: `.env`, `config.json`, logs, reports | `utils.app_home()`, never the package folder | `tests/test_discovery.py`, `scripts/wheel_check.py` |
+| Hub state, managed models, engine builds, tokens | `hub/paths.py`, in the data folder | |
+| Which model servers run | `hub/scheduler.py` (below) | `tests/test_hub.py` |
+
+`gateway.json` for other tools: `{"format": 1, "url", "pid", "process_started", "version", "home", "token_file"}`. New fields may be added; `format` changes only when an existing one does. Check that `pid` still runs before trusting it.
 
 ## A request for a name
 

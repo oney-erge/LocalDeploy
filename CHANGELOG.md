@@ -27,8 +27,30 @@ All notable changes to this project should be documented here.
   the desktop card, which doubled its predicted speed.
 - **Ollama is started when a model needs it**, instead of asking you to start it and try again.
 
+### Command line and other local tools
+
+- **LocalDeploy is found on any port.** The running gateway writes its address to `gateway.json` in its data folder, and the
+  command line and `localdeploy-mcp` read it. When another program held port 8000 and LocalDeploy moved to 8001, both
+  said it was not running. An API token is found the same way, by a file only you can read.
+- **Every command takes `--json`**, for scripts and agents: the answer on stdout, progress on stderr, exit code 1 on failure.
+- **Failures are one readable line.** With an API token set, `localdeploy status` ended in `KeyError: 'budget'`; `localdeploy names`
+  in a Windows pipe ended in `UnicodeEncodeError`; an unknown name was sent on as if it were a deployment. Hints name
+  `localdeploy`, not a script only a source checkout has.
+- **Starting LocalDeploy twice opens the running one** instead of a second gateway managing the same models.
+- **Nothing is written into the installed package.** Hub logs, quality reports and your own Strata catalog went into
+  site-packages, where an upgrade loses them. They now live in the home folder, and the catalog and reports are moved there.
+
+### Memory estimates
+
+- **Check fit compares context lengths:** Discover shows what the same file needs at different contexts, and Run shows the
+  GPU, context and launch settings behind each measurement. Models with a sliding window (GPT-OSS, Gemma) are no longer
+  charged a full cache for every layer: 418 instead of 816 MiB for GPT-OSS 20B at 32K (#153).
+- **Models that run on the CPU count their compute buffers** as RAM, so one that barely "fit" is no longer started into
+  a shortage (#148).
+
 ### Fixes
 
+- **Strata from an installed package** reads `.env` in the home folder; it looked in site-packages.
 - **Pick the best model for me and Discover no longer demote the best model while another one is loaded:** the
   ranking used only the memory free at that moment, so with an idle model holding GPU memory, Qwen3.8 27B "did not
   fit" on an RTX 5090 and an 8B model came first. Memory held by models LocalDeploy can unload (its own deployments,
