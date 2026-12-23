@@ -2,6 +2,75 @@
 
 All notable changes to this project should be documented here.
 
+## Unreleased
+
+### Is there something better?
+
+- **Find out whether a newer model is worth it, for one name, on your machine.** Next to each name on Run, or with
+  `localdeploy better local/coder`: LocalDeploy ranks the model you use with the ones that fit, sets another one up next to it
+  and asks both the same questions. You see which answers were better, how fast each model writes and how much memory it
+  takes. Your apps keep the old model until you switch, with one click, and one click goes back.
+- **Your own questions decide.** Save them on that page, or with the bookmark next to a message in Chat, pictures included.
+  Give an expected text and the answer is graded; otherwise you choose the better one before you see which model wrote it.
+- **Going back works for every name**, whatever changed it: `localdeploy undo local/coder`, or the arrow next to the name.
+- **Agents can ask too:** the MCP tool `find_better_model`. It only reads.
+- **Compare and the quantization check** loaded two large models again for every question when they did not fit together, and
+  let Ollama models think although every other check switches that off. Each model now answers all questions in one go, the
+  same way everywhere.
+- **Two files with long, similar names** could get the same deployment, so that getting the second replaced the first.
+
+### Coding agents
+
+- **`localdeploy connect claude`** (or `codex`, `opencode`, `kilo`, `continue`) puts your models into a coding agent with one
+  command. Claude Code and Codex are started with them for one session, and their own settings stay as they are.
+- **Codex** is on the Clients page. Its grouped tools, its history and its tool results now survive the way to a local model
+  and back. The tools of apps connected to a ChatGPT account are left out: they can add hundreds of thousands of characters
+  to every request.
+- **A context window too small for an agent** is said before it starts: Claude Code and Codex send 16,000 to 19,000 tokens
+  before your first word.
+
+### Ollama
+
+- **A model runs with the context window you set.** Ollama takes no context with a request on its OpenAI and Anthropic APIs,
+  so a deployment set to 32,768 tokens ran with Ollama's own default (4,096 in our test) and refused a longer prompt, such as
+  a coding agent's first message. LocalDeploy now gives such a deployment a tag of its own in Ollama, which shares the
+  model's files. A repeat penalty works the same way.
+- **Two models made from the same files** (your own Modelfile on a model you also use) no longer wait for each other.
+- **Apps that speak Ollama's API get what other apps get.** Everything else in the gateway stood still while a model was loading
+  for one of them; a model could be replaced in the middle of its answer; the request limits and the Monitor's log did
+  not know about these requests; and a problem was an unexplained error 500.
+
+### Profiles
+
+- **Profiles take the same path as names, on every engine.** They had one of their own. For llama.cpp and servers you run
+  yourself it dropped pictures without saying so (the model answered without having seen them), sent a whole conversation as
+  one message, ignored `think`, and held a streamed answer back until it was complete. For Ollama it reported an answer cut
+  off at the token limit as finished, and could not stream on the Anthropic API.
+- **The Anthropic API works with every engine**, also for names on vLLM or on a server of your own, which answered "501".
+- **Structured output is more often right.** With `response_format`, engines force the shape of the answer without telling the
+  model about it. LocalDeploy now shows the model the schema, for every name and profile; only llama.cpp profiles got a
+  description before. On a small test (16 questions, Qwen3.5 0.8B) that raised the correct answers from 6 to 12.
+  `{"type": "text"}` no longer asks for JSON.
+- **A conversation that is too long is reported in the words agents know**, for names too, so they shorten it and go on.
+- **Ollama profiles, what is different:** a request's `context_limit`, `keep_alive` and `repeat_penalty` no longer change how
+  the model runs on the OpenAI API (the profile's values do; `/chat` still takes them), a `max_tokens` above the profile's
+  limit is shortened instead of refused, and answers no longer carry a `localdeploy` block.
+- **A limit on the length of answers also holds for a request that names none.** `GLOBAL_MAX_OUTPUT_TOKENS` only shortened
+  what a client asked for.
+
+### Installing
+
+- **LocalDeploy installs next to other Python packages.** It asked for one exact version of each dependency, which clashed with
+  anything else in the environment. It now accepts ranges, and CI runs the tests with the oldest, the exact and the newest
+  versions. The launchers and the Docker image keep the exact versions of `requirements.txt`.
+
+### For programs that use LocalDeploy
+
+- **A list of stable answers** (docs/API_OPTIONS.md, "Stable for other programs"), each checked by a test.
+- **Names can be chosen and stopped like profiles.** `/v1/models` now says for names such as `local/vision` which engine and
+  model serve them and whether they take images, and `/models/stop` accepts them. A program that looks for a vision model
+  found only profiles before.
+
 ## 0.10.0 - 2026-12-23
 
 The first run works on a busy machine. LocalDeploy reads the machine once instead of starting helper programs for every page,

@@ -12,7 +12,8 @@ import math
 import re
 import shutil
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Dict, List, Optional
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
 
 from . import estimator, gguf, pressure, state, system
 from .catalog import USE_CASES, CatalogError, cached
@@ -68,7 +69,7 @@ def _header_for(ref: str) -> Optional[Dict[str, Any]]:
     from .engines.ollama import ollama_blobs
 
     tag = ref[len("ollama:"):] if ref.startswith("ollama:") else ref
-    if ":" in tag and not tag.startswith(("hf:", "strata:")):
+    if ":" in tag and not tag.startswith(("hf:", "strata:")) and not tag.lower().endswith(".gguf"):
         blob = ollama_blobs(tag).get("model")
         if blob and blob.exists():
             return gguf.read_cached(blob)
@@ -82,6 +83,8 @@ def _header_for(ref: str) -> Optional[Dict[str, Any]]:
             return _slim(gguf.read_remote(url))
 
         return cached(f"header:{ref}", 30 * 24 * 3600, remote, version=2)
+    if ref.lower().endswith(".gguf") and not ref.startswith("hf:"):  # a file in a folder of the user's
+        return gguf.read_cached(Path(ref)) if Path(ref).is_file() else None
     if ref.startswith("hf:"):
         from . import paths
 
@@ -159,16 +162,14 @@ def _installed_refs() -> Dict[str, str]:
     return out
 
 
-def _measured_tps(ref: str, card: Dict[str, Any], hw: Dict[str, Any]) -> tuple[Optional[float], Optional[str]]:
+def _measured_tps(variant: Dict[str, Any], card: Dict[str, Any], hw: Dict[str, Any]) -> tuple[Optional[float], Optional[str]]:
     """Generation speed measured on this machine: a deployment of this model with its current settings, or the
     curated list's measurement when it was taken on the same GPU."""
     from . import config
     from .engines import settings_hash
 
     for dep in config.deployments(include_disabled_profiles=True).values():
-        model = str(dep.get("model") or "")
-        same = model == ref or f"ollama:{model}" == ref or model == ref.replace("ollama:", "")
-        if same:
+        if dep["id"] == variant.get("deployment") or plain_ref(dep.get("model")) == plain_ref(variant["ref"]):
             digest = settings_hash(dep)
             row = state.latest(dep["id"], "decode_tps", digest) or state.latest(dep["id"], "quick_decode_tps", digest)
             if row:
@@ -345,7 +346,7 @@ def _evaluate(card: Dict[str, Any], variant: Dict[str, Any], use_case: str, hw: 
         if uses_ram > ram_budget:
             return None
         tps = predict_tps(info, placed, hw, engine)
-    measured, measurement_source = _measured_tps(variant["ref"], card, hw)
+    measured, measurement_source = _measured_tps(variant, card, hw)
     speed = measured or tps
     # Too slow for the use case: kept only so a machine where nothing is fast enough still gets an answer.
     slow = speed is not None and speed < MIN_TPS.get(use_case, 10) and placed["placement"] != "strata"
@@ -413,35 +414,70 @@ def _reason(c: Dict[str, Any], hw: Dict[str, Any], use_case: str) -> str:
     return "; ".join(parts) + "."
 
 
+def _card_of(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """A model on disk as a catalog card with one variant; None when its size is not known."""
+    from .catalog import card, use_cases_for
+
+    info = item.get("info") or {}
+    if item.get("error") or item["store"] not in ("ollama", "localdeploy", "gguf-folder") or not info.get("params_b"):
+        return None
+    engine = "ollama" if item["store"] == "ollama" else "llamacpp"
+    caps = (["vision"] if item.get("vision") else []) + (["tools"] if (info.get("params_b") or 0) >= 3 else [])
+    uses = use_cases_for(caps, f"{item['name']} {info.get('arch') or ''}", info.get("params_b"))
+    if info.get("pooling") not in (None, 0):
+        uses = ["embed"]
+    return card("installed", item["id"], item["name"], params_b=info.get("params_b"), capabilities=caps, use_cases=uses,
+                context=info.get("context_length"), formats=["ollama" if engine == "ollama" else "gguf"], engines=[engine],
+                variants=[{"ref": item["name"] if engine == "ollama" else item.get("model_ref") or item.get("path"), "engine": engine,
+                           "quant": info.get("quant"), "size_bytes": item.get("size_bytes"), "context": info.get("context_length")}])
+
+
+def _current(dep: Dict[str, Any], cards: List[Dict[str, Any]]) -> Optional[Tuple[Dict[str, Any], Dict[str, Any]]]:
+    """(card, variant) of the model a deployment runs. The same model may be listed in another package (another
+    quantization, Ollama instead of a file): it is that card, or someone would be offered the model they have."""
+    from . import library
+
+    item = library.item_for(dep)
+    own = _card_of(item) if item else None
+    variant = own["variants"][0] if own else None
+    ref = variant["ref"] if variant else dep.get("model")
+    for card in cards:
+        listed = next((v for v in card["variants"] if plain_ref(v["ref"]) == plain_ref(ref)), None)
+        if listed:
+            return card, {**listed, "deployment": dep["id"]}
+    if not own or not variant:
+        return None
+    variant = {**variant, "deployment": dep["id"]}
+    name = gguf.model_name(ref)
+    same = next((c for c in cards if name in {gguf.model_name(c["name"]), *(gguf.model_name(v["ref"]) for v in c["variants"])}), None)
+    return same or own, variant
+
+
 def _installed_cards(use_case: str, known: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Models already on disk that the curated list does not cover, as candidates (no download needed)."""
     from . import library
-    from .catalog import card, use_cases_for
 
     covered = {v["ref"].replace("ollama:", "") for c in known for v in c["variants"]}
     out = []
     for item in library.items():
-        info = item.get("info") or {}
-        if item.get("error") or item["store"] not in ("ollama", "localdeploy", "gguf-folder") or not info.get("params_b"):
-            continue
-        ref = item["name"] if item["store"] == "ollama" else item.get("model_ref") or item.get("path")
-        if ref in covered:
-            continue
-        caps = (["vision"] if item.get("vision") else []) + (["tools"] if (info.get("params_b") or 0) >= 3 else [])
-        uses = use_cases_for(caps, f"{item['name']} {info.get('arch') or ''}", info.get("params_b"))
-        if info.get("pooling") not in (None, 0):
-            uses = ["embed"]
-        if use_case not in uses:
-            continue
-        engine = "ollama" if item["store"] == "ollama" else "llamacpp"
-        out.append(card("installed", item["id"], item["name"], params_b=info.get("params_b"), capabilities=caps, use_cases=uses,
-                        context=info.get("context_length"), formats=["ollama" if engine == "ollama" else "gguf"], engines=[engine],
-                        variants=[{"ref": ref, "engine": engine, "quant": info.get("quant"), "size_bytes": item.get("size_bytes"),
-                                   "context": info.get("context_length")}]))
+        found = _card_of(item)
+        if found and found["variants"][0]["ref"] not in covered and use_case in found["use_cases"]:
+            out.append(found)
     return out
 
 
-def recommend(use_case: str = "coding", prefer: str = "balanced", limit: int = 3, online: bool = True) -> Dict[str, Any]:
+def plain_ref(ref: Any) -> str:
+    """One spelling for a model, whichever part of LocalDeploy wrote it down: Ollama's prefix and its default tag are
+    optional, and a file may be written with either slash."""
+    text = str(ref or "").removeprefix("ollama:").removesuffix(":latest").replace("\\", "/")
+    return text.lower()
+
+
+def recommend(use_case: str = "coding", prefer: str = "balanced", limit: int = 3, online: bool = True,
+              current: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """The best models for a use case. With ``current`` (the deployment someone uses now) the answer also places its model
+    in the same ranking: ``current`` holds it as a pick, and every other pick says whether it comes before it
+    (``ahead``). None when nothing is known about that model."""
     if use_case not in USE_CASES:
         raise ValueError(f"Unknown use case '{use_case}'. Choose one of: {', '.join(USE_CASES)}.")
     if prefer not in ("balanced", "quality", "speed"):
@@ -491,8 +527,15 @@ def recommend(use_case: str = "coding", prefer: str = "balanced", limit: int = 3
     merged, better = _merge(now, freed, hw, usable=lambda r: not r["slow"],
                             beats=lambda r, best: _order(r, use_case, prefer) < _order(best, use_case, prefer))
 
+    yours = None
+    if current:
+        known = _current(current, cards)
+        if known:  # it runs here already, so it is judged as if other programs were closed
+            yours = _evaluate(*known, use_case, everything, {**installed, known[1]["ref"]: current["id"]}, exact=online)
+
     def pick(rank: int, r: Dict[str, Any]) -> Dict[str, Any]:
         return _with_memory({
+            "ahead": _order(r, use_case, prefer) < _order(yours, use_case, prefer) if yours else None,
             "rank": rank, "score": _score(r, use_case, prefer), "model": {k: r["card"].get(k) for k in _MODEL_FIELDS},
             "variant": r["variant"], "engine": r["variant"]["engine"], "context": r["context"], "installed": r["installed"],
             "projector": r.get("projector"),  # downloaded with it when not on disk: Get & run counts it in the download
@@ -503,6 +546,7 @@ def recommend(use_case: str = "coding", prefer: str = "balanced", limit: int = 3
 
     return {"use_case": use_case, "description": USE_CASES[use_case], "prefer": prefer, "hardware": hw,
             "picks": [pick(i, r) for i, r in enumerate(merged[:limit], 1)],
+            "current": pick(0, {**yours, "short": {"vram_mb": 0, "ram_mb": 0}}) if yours else None,
             "better_if_freed": pick(0, better) if better else None, "considered": len(considered)}
 
 

@@ -79,7 +79,8 @@ def browser():
     with sync_api.sync_playwright() as p:
         for channel in (None, "msedge", "chrome"):  # Playwright's own Chromium, else a browser this machine has
             try:
-                b = p.chromium.launch(channel=channel)
+                # The pages are drawn without the GPU: on a developer's machine it belongs to the models and other work.
+                b = p.chromium.launch(channel=channel, args=["--disable-gpu"])
                 break
             except Exception as exc:  # noqa: BLE001 - this one is not installed
                 problem = exc
@@ -509,7 +510,7 @@ def test_clients_connect_and_snippets(ui):
     ui.fake_json("**/hub/clients", {"success": True, "gateway": ui.base, "names": ["local/chat", "local/coder"], "clients": [
         {"id": "continue", "title": "Continue", "installed": True, "config_path": "~/.continue/config.yaml", "registered": [], "missing": ["local/chat"]},
         {"id": "kilo", "title": "Kilo Code", "installed": False, "config_path": "~/.config/kilo/kilo.jsonc"},
-        {"id": "claude-code", "title": "Claude Code (launcher)", "installed": True, "config_path": "~/.local/share/localdeploy/claude-local.ps1"}]}, method="GET")
+        {"id": "codex", "title": "Codex", "installed": True, "session": True}]}, method="GET")
     ui.fake_json("**/hub/clients/*/configure", {"success": True, "path": "~/.continue/config.yaml", "backup": None, "models": ["local/chat"]})
     page = ui.open("clients")
     page.get_by_text("Addresses").wait_for()
@@ -517,6 +518,9 @@ def test_clients_connect_and_snippets(ui):
     card.get_by_role("button", name="Connect").click()
     card.get_by_text("Written to").wait_for()
     assert page.locator("[data-testid='client-kilo']").get_by_role("button", name="Connect").is_disabled()
+    session = page.locator("[data-testid='client-codex']")
+    session.get_by_text("localdeploy connect codex").wait_for()
+    assert session.get_by_role("button", name="Write the launcher").is_enabled()
     page.get_by_text("Python (openai SDK)").wait_for()
     ui.shot("clients")
 
@@ -782,3 +786,60 @@ def test_empty_chat_offers_the_quick_chat(ui):
     dialog.wait_for()
     dialog.get_by_text("740 MB", exact=False).wait_for()
     assert "start=" not in page.url, "the link's parameter is used once, not kept in the address"
+
+
+def test_better_hides_who_wrote_what_until_you_choose_then_switches_and_goes_back(ui, config_copy):
+    from localdeploy.hub import config, state
+
+    long_name = "newer-with-a-name-as-long-as-real-files-have-Instruct-2607-UD-Q4_K_M"
+    for dep_id in ("mine", "newer"):
+        config.upsert_deployment(dep_id, {"engine": "ollama", "model": f"{dep_id}:1b"})
+    config.set_name("local/better-test", "mine")
+
+    def answers(now: str, new: str, scores=(None, None)):
+        return {side: {"text": text, "score": score, "seconds": 1, "decode_tps": 50, "tokens": 40, "error": None}
+                for side, text, score in (("current", now, scores[0]), ("candidate", new, scores[1]))}
+
+    state.save_trial("local/better-test", {
+        "name": "local/better-test", "use_case": "chat", "at": 1.0, "own_questions": True,
+        "current": {"deployment": "mine", "model": "mine:1b", "new": False, "tps": 50}, "candidate": {"deployment": "newer", "model": long_name, "new": True, "tps": 100},
+        "rows": [{"question": "Capital of Italy?", "title": "", "graded": True, "choice": None, **answers("Milan", "Rome", (0.0, 1.0))},
+                 {"question": "Write a haiku.", "title": "", "graded": False, "choice": None, **answers("An old pond", "A new frog")}]})
+    ui.fake_json("**/hub/better?*", {"success": True, "name": "local/better-test", "use_case": "chat", "deployment": "mine", "model": "mine:1b", "engine": "ollama",
+                                     "current": PICK, "candidates": [{**PICK, "ahead": True}], "message": "Compare them before you switch."})
+    page = ui.open("run")
+    page.get_by_test_id("names").locator("li", has_text="local/better-test").get_by_role("link", name="Something better?").click()
+    page.get_by_test_id("better-candidate").get_by_role("button", name="Download and compare").wait_for()
+    result = page.get_by_test_id("better-result")
+    haiku = result.locator("li", has_text="Write a haiku.")
+    assert "mine:1b" not in haiku.inner_text() and long_name not in haiku.inner_text(), "knowing who wrote it sways the choice"
+    first_is_new = haiku.inner_text().index("A new frog") < haiku.inner_text().index("An old pond")
+    haiku.get_by_role("button", name=f"Answer {1 if first_is_new else 2} is better").click()
+    haiku.get_by_text("your pick").wait_for()
+    assert state.trial("local/better-test")["rows"][1]["choice"] == "candidate" and long_name in haiku.inner_text()
+    result.get_by_role("button", name=f"Use {long_name} for local/better-test").click()
+    result.get_by_role("button", name="Go back to mine:1b").click()
+    result.get_by_role("button", name=f"Use {long_name} for local/better-test").wait_for()
+    assert config.names()["local/better-test"] == "mine"
+
+    page.get_by_label("Question", exact=True).fill("What is 2+2?")
+    page.get_by_label("A right answer contains").fill("4")
+    page.get_by_role("button", name="Add", exact=True).click()
+    page.get_by_test_id("questions").get_by_text("What is 2+2?").wait_for()
+    page.get_by_role("button", name="Remove this question").click()
+    page.get_by_text("None yet, so a comparison uses").wait_for()
+    page.set_viewport_size({"width": 360, "height": 800})
+    assert page.evaluate("document.documentElement.scrollWidth") <= 360
+
+
+def test_a_chat_message_can_be_kept_as_a_question(ui):
+    from localdeploy.hub import state
+
+    ui.fake_json("**/v1/models", {"object": "list", "data": [{"id": "local/chat", "object": "model", "localdeploy": {"kind": "chat", "engine": "llamacpp"}}]})
+    ui.fake_sse("**/v1/chat/completions", [{"choices": [{"delta": {"content": "Mars"}}]}])
+    page = ui.open("chat")
+    page.get_by_label("Message", exact=True).fill("Name a planet.")
+    page.get_by_label("Message", exact=True).press("Enter")
+    page.get_by_label("Save this question for comparing models").click()
+    page.get_by_label("Saved for comparing models").wait_for()
+    assert [q["content"] for q in state.questions("local/chat")] == ["Name a planet."]

@@ -53,6 +53,7 @@ class ExternalEngine(Engine):
     kinds = ("chat", "embed", "rerank")
     managed_process = False
     supports_anthropic = False
+    takes_repeat_penalty = True     # passed on as the client sent it; these servers skip fields they do not know
     default_ttl_minutes = 0
 
     def detect(self) -> Dict[str, Any]:
@@ -89,6 +90,14 @@ class ExternalEngine(Engine):
 
     def upstream_model(self, dep: Dict[str, Any], run: Dict[str, Any]) -> str:
         return str(dep["model"])
+
+    def request_headers(self, dep: Dict[str, Any]) -> Dict[str, str]:
+        if dep.get("source") != "profile":
+            return {}
+        from ..config import load_profiles  # its key is read when needed, so no list of deployments can show it
+
+        key = str((load_profiles().get(str(dep.get("profile_name"))) or {}).get("api_key") or "").strip()
+        return {"Authorization": f"Bearer {key}"} if key else {}
 
     def model_present(self, dep: Dict[str, Any]) -> bool:
         return True

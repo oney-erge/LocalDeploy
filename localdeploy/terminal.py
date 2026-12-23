@@ -9,6 +9,7 @@
     localdeploy run <name> [prompt]         start a name, or ask it something (streamed)
     localdeploy stop <name>                 stop the deployment behind a name
     localdeploy check <name>                one-minute speed and quality check
+    localdeploy connect <app> [--model N]   use your models in claude, codex, opencode, kilo or continue
     localdeploy library [--unused]          every model on disk
     localdeploy downloads                   the download queue
     localdeploy doctor [--fix ID|all]       configuration problems and fixes
@@ -37,6 +38,7 @@ class Command(NamedTuple):
     fetch: Callable[[argparse.Namespace], Any]
     show: Callable[[Any, argparse.Namespace], None]
     arguments: tuple = ()  # (flags, options) for argparse
+    passes_on: bool = False  # what follows a "--" belongs to another program (a.rest)
 
 
 def fail(message: str) -> NoReturn:
@@ -220,6 +222,53 @@ def show_doctor(data: Dict[str, Any], _a: argparse.Namespace) -> None:
         print(f"Applied {fix}: {json.dumps(result)[:300]}")
 
 
+def _question(content: Any) -> str:
+    """A saved question in one line: its text, or what stands in for a picture without any."""
+    text = content if isinstance(content, str) else " ".join(p["text"] for p in content if p.get("text")) or "(a picture)"
+    return " ".join(text.split())
+
+
+def _pick_line(pick: Dict[str, Any]) -> str:
+    size = pick["variant"].get("size_bytes")
+    download = "already downloaded" if pick["installed"] else f"{size / 1e9:.1f} GB to download" if size else "to download"
+    return f"{pick['variant']['ref']}  [{pick['engine']}, {download}]\n     {pick['reason']}"
+
+
+def show_better(data: Dict[str, Any], a: argparse.Namespace) -> None:
+    if "trial" in data:
+        return show_trial(data["trial"], a)
+    print(f"{a.name} uses {data['model']}  [{data['engine']}]")
+    if data.get("current"):
+        print(f"     {data['current']['reason']}")
+    print(f"\n{data['message']}")
+    for number, pick in enumerate(data["candidates"], 1):
+        print(f"  {number}. {_pick_line(pick)}")
+    if data["candidates"]:
+        ref, engine = data["candidates"][0]["variant"]["ref"], data["candidates"][0]["engine"]
+        print(f"\nCompare the first one:  localdeploy better {a.name} --try {ref}" + (f" --engine {engine}" if engine != _engine_for(ref) else ""))
+
+
+def show_trial(trial: Dict[str, Any], a: argparse.Namespace) -> None:
+    new, out = trial["candidate"], trial["summary"]
+    for number, row in enumerate(trial["rows"], 1):
+        result = f"{row['current']['score']:.0%} now, {row['candidate']['score']:.0%} new" if row["graded"] else row["choice"] or "for you to judge"
+        print(f"  {number}. {(row['title'] or _question(row['question']))[:60]:<60} {result}")
+    print(f"\n{out['message']}")
+    if out["open"]:
+        print(f"Read the answers and choose:  {_gateway().url}/ui/#/better?name={requests.compat.quote(a.name, safe='')}")
+    if trial["in_use"] == "candidate":
+        print(f"{a.name} uses {new['deployment']} now. Go back:  localdeploy undo {a.name}")
+    else:
+        print(f"Switch:  localdeploy use {a.name} {new['deployment']}")
+
+
+def show_questions(data: Dict[str, Any], a: argparse.Namespace) -> None:
+    for q in data["questions"]:
+        print(f"  {q['id']:>3}. {_question(q['content'])[:80]}" + (f"  (right when it contains: {q['expect']})" if q["expect"] else ""))
+    if not data["questions"]:
+        print(f"  none yet: comparisons for {a.name} use built-in questions. Add one:  localdeploy questions {a.name} --add \"...\"")
+
+
 # --- what each command asks for -------------------------------------------------------------------
 
 def fetch_library(a: argparse.Namespace) -> Dict[str, Any]:
@@ -269,6 +318,65 @@ def fetch_run(a: argparse.Namespace) -> Dict[str, Any]:
     return {}
 
 
+def _engine_for(ref: str) -> str:
+    """The engine a model's reference implies, when nobody names another one."""
+    return "llamacpp" if ref.startswith("hf:") else "strata" if ref.startswith("strata:") else "ollama"
+
+
+def fetch_better(a: argparse.Namespace) -> Dict[str, Any]:
+    if a.last:
+        data = call("GET", "/hub/better/last?" + requests.compat.urlencode({"name": a.name}))
+        return data if data["trial"] else fail(f"Nothing has been compared for {a.name} yet.")
+    known = {k: v for k, v in {"name": a.name, "use_case": a.use_case}.items() if v}
+    if not a.try_ref:
+        return call("GET", "/hub/better?" + requests.compat.urlencode({**known, "prefer": a.prefer}), timeout=900)
+    data = call("GET", "/hub/deployments")
+    if any(d["id"] == a.try_ref for d in data["deployments"]) or a.try_ref in data["names"]:
+        wanted = {"deployment": data["names"].get(a.try_ref, a.try_ref)}
+    else:
+        wanted = {"ref": a.try_ref, "engine": a.engine or _engine_for(a.try_ref)}
+    return follow(call("POST", "/hub/better/try", {**known, **wanted})["job"])
+
+
+def fetch_questions(a: argparse.Namespace) -> Dict[str, Any]:
+    if a.add:
+        return call("POST", "/hub/questions", {"name": a.name, "content": a.add, "expect": a.expect})
+    if a.remove is not None and not call("DELETE", f"/hub/questions/{a.remove}")["deleted"]:
+        fail(f"There is no question {a.remove}.")
+    return call("GET", "/hub/better/last?" + requests.compat.urlencode({"name": a.name}))
+
+
+_APP_IDS = {"claude": "claude-code"}  # the other names are the ids of the Clients page
+
+
+def fetch_connect(a: argparse.Namespace) -> Dict[str, Any]:
+    return call("POST", f"/hub/clients/{_APP_IDS.get(a.app, a.app)}/configure", {"default": a.model})
+
+
+def show_connect(result: Dict[str, Any], a: argparse.Namespace) -> None:
+    from .hub import sessions
+
+    app_id = _APP_IDS.get(a.app, a.app)
+    if app_id not in sessions.APPS:
+        print(f"{a.app} has {len(result.get('models') or [])} LocalDeploy model(s){': ' + str(result['default']) if result.get('default') else ''}.")
+        print(f"Written to {result.get('path')}" + (f" (backup: {result['backup']})" if result.get("backup") else "") + ". Restart it to see them.")
+        return
+    where, title = _gateway(), sessions.APPS[app_id].title
+    print(f"Starting {title} with {result['model']} ({int(result['context']):,} tokens of context), for this session only.", file=sys.stderr)
+    if result.get("note"):
+        print(f"Note: {result['note']}", file=sys.stderr)
+    try:
+        command, env = sessions.start(app_id, where.url, result, where.token, a.rest)
+    except FileNotFoundError as exc:
+        fail(f"{exc} Once it is, run this again.")
+    import subprocess
+
+    try:
+        sys.exit(subprocess.run(command, env=env).returncode)
+    except KeyboardInterrupt:  # Ctrl+C belongs to the app; it has ended by now
+        sys.exit(130)
+
+
 def _option(*flags: str, **settings: Any) -> tuple:
     return flags, settings
 
@@ -298,6 +406,25 @@ _COMMANDS: Dict[str, Command] = {
                     lambda data, a: print(data.get("stopped"), "stopped"), (_NAME,)),
     "check": Command("one-minute speed and quality check", lambda a: follow(call("POST", f"/hub/quickcheck/{_deployment(a.name)}")["job"]),
                      show_check, (_NAME,)),
+    "better": Command(
+        "whether another model would serve a name better: find one, compare it on your questions, then switch",
+        fetch_better, show_better,
+        (_NAME, _option("--try", dest="try_ref", metavar="MODEL", help="set this model up next to the current one and ask both the same questions"),
+         _option("--engine", choices=["llamacpp", "ollama", "vllm", "strata", "afterimage"], help="the engine for --try, when its reference does not say"),
+         _option("--last", action="store_true", help="show the last comparison again"), _option("--use-case"), _PREFER)),
+    "questions": Command(
+        "the questions a name's models are compared on", fetch_questions, show_questions,
+        (_NAME, _option("--add", metavar="TEXT"), _option("--expect", metavar="TEXT", help="with --add: text a right answer contains"),
+         _option("--remove", type=int, metavar="ID"))),
+    "use": Command("point a name at another deployment", lambda a: call("POST", "/hub/names", {"name": a.name, "deployment": _deployment(a.deployment)}),
+                   lambda data, a: print(f"{a.name} uses {data['names'][a.name]} now. Go back:  localdeploy undo {a.name}"), (_NAME, _option("deployment"))),
+    "undo": Command("point a name back at the deployment it had before", lambda a: call("POST", "/hub/names/undo", {"name": a.name}),
+                    lambda data, a: print(f"{a.name} uses {data['deployment']} again."), (_NAME,)),
+    "connect": Command(
+        "use your models in a coding agent: starts Claude Code or Codex with them, or adds them to OpenCode, Kilo Code or Continue",
+        fetch_connect, show_connect,
+        (_option("app", choices=["claude", "codex", "opencode", "kilo", "continue"]),
+         _option("--model", metavar="NAME", help="the name to use, such as local/coder")), passes_on=True),
     "library": Command("every model on disk", fetch_library, show_library, (_option("--unused", action="store_true"),)),
     "downloads": Command("the download queue", lambda a: call("GET", "/hub/downloads"), show_downloads),
     "doctor": Command("configuration problems and fixes", fetch_doctor, show_doctor, (_option("--fix", help="a fix's id, or all"),)),
@@ -319,7 +446,14 @@ def main(argv: Optional[list] = None) -> None:
         for flags, settings in command.arguments:
             p.add_argument(*flags, **settings)
         p.add_argument("--json", action="store_true", help="print the gateway's answer as JSON")
+        if command.passes_on:
+            p.epilog = f'What follows a "--" goes to the app: localdeploy {name} claude -- -p "Reply with OK"'
+    argv = sys.argv[1:] if argv is None else list(argv)
+    rest: list = []
+    if "--" in argv and argv[0] in _COMMANDS and _COMMANDS[argv[0]].passes_on:
+        argv, rest = argv[:argv.index("--")], argv[argv.index("--") + 1:]
     a = parser.parse_args(argv)
+    a.rest = rest
     command = _COMMANDS[_ALIASES.get(a.command, a.command)]
     data = command.fetch(a)
     if a.json:

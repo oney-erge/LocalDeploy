@@ -54,6 +54,8 @@
 | LocalDeploy's own files: `.env`, `config.json`, logs, reports | `utils.app_home()`, never the package folder | `tests/test_discovery.py`, `scripts/wheel_check.py` |
 | Hub state, managed models, engine builds, tokens | `hub/paths.py`, in the data folder | |
 | Which model servers run | `hub/scheduler.py` (below) | `tests/test_hub.py` |
+| What a name pointed at before | `hub/config.py: save_hub`, for every write, so that any change to a name can be undone | `tests/test_better.py` |
+| How a model is asked when models are measured or compared | `hub/quickcheck.py: ask`; `hub/quality.py: ask_all` puts a list of questions to several models | `tests/test_better.py` |
 
 `gateway.json` for other tools: `{"format": 1, "url", "pid", "process_started", "version", "home", "token_file"}`. New fields may be added; `format` changes only when an existing one does. Check that `pid` still runs before trusting it.
 

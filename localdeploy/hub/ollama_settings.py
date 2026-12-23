@@ -9,7 +9,7 @@ from . import system
 KEYS = {
     "OLLAMA_FLASH_ATTENTION": "Flash attention (needed for a quantized KV cache)",
     "OLLAMA_KV_CACHE_TYPE": "KV cache type for every model (f16, q8_0, q4_0)",
-    "OLLAMA_CONTEXT_LENGTH": "Default context window for every model",
+    "OLLAMA_CONTEXT_LENGTH": "Context window of models that have none of their own",
     "OLLAMA_MAX_LOADED_MODELS": "How many models can stay loaded at once",
     "OLLAMA_NUM_PARALLEL": "Parallel requests per model (each multiplies the KV cache)",
     "OLLAMA_KEEP_ALIVE": "How long an idle model stays loaded",

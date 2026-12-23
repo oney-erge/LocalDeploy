@@ -22,8 +22,7 @@ llama-server LocalDeploy starts:
 from __future__ import annotations
 
 import atexit
-from contextlib import contextmanager
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Dict, List, Optional
 
 from ..utils import BackendCallError
 
@@ -72,28 +71,6 @@ def ensure(name: str, profile: Dict[str, Any]) -> str:
             raise _not_a_deployment(name) from exc
         raise BackendCallError(f"Could not start llama.cpp for '{name}': {exc}") from exc
     return str(run.get("base_url")).rstrip("/")
-
-
-@contextmanager
-def request_lease(name: str, profile: Dict[str, Any]) -> Iterator[str]:
-    """Keep the managed server owned until the full synchronous request ends."""
-    from ..hub.engines import EngineError
-
-    scheduler = _scheduler()
-    try:
-        run = scheduler.acquire(name, reason="request")
-    except EngineError as exc:
-        if str(exc).startswith("Unknown deployment"):
-            raise _not_a_deployment(name) from exc
-        raise BackendCallError(f"Could not start llama.cpp for '{name}': {exc}") from exc
-    uncertain = False
-    try:
-        yield str(run.get("base_url")).rstrip("/")
-    except Exception as exc:
-        uncertain = scheduler.lost_answer(exc)  # a lost response does not prove that generation ended
-        raise
-    finally:
-        scheduler.release(name, uncertain)
 
 
 def stop_all(*, force: bool = False) -> Optional[str] | bool:

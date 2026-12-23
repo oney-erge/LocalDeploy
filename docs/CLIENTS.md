@@ -4,11 +4,21 @@ Apps reach every model through one address and stable names. The gateway at `htt
 
 | Protocol | Base URL | Used by |
 | --- | --- | --- |
-| OpenAI | `http://127.0.0.1:8000/v1` | Kilo Code, OpenCode, Continue, most SDKs and chat apps |
+| OpenAI | `http://127.0.0.1:8000/v1` | Codex, Kilo Code, OpenCode, Continue, most SDKs and chat apps |
 | Anthropic Messages | `http://127.0.0.1:8000` | Claude Code, Anthropic SDKs |
 | Ollama | `http://127.0.0.1:8000` (as the Ollama host) | Apps that only support Ollama |
 
 Ask for a **name** such as `local/coder`, `local/fast`, `local/vision`, `local/embed` or `local/rerank` (see [HUB.md](HUB.md)). The model behind a name can change without touching any app, and a name loads its model on the first request. Profile names from `config.json` keep working too.
+
+In a terminal, one command connects an app to a running LocalDeploy:
+
+```bash
+localdeploy connect claude              # starts Claude Code with your models, for this session only
+localdeploy connect codex               # the same for Codex
+localdeploy connect opencode            # adds your models to OpenCode (also: kilo, continue)
+```
+
+`--model local/fast` picks another name, and what follows `--` goes to Claude Code or Codex: `localdeploy connect claude -- -p "Reply with OK"`.
 
 The **Clients** page, or `POST /hub/clients/{id}/configure`, writes the settings below for you. It merges a `localdeploy` provider into each app's config and keeps the app's other providers. A backup is saved first, and nothing is written when nothing changed.
 
@@ -21,7 +31,8 @@ The **Test connection** button checks the selected name and asks the model for a
 | Kilo Code | Clients writes its provider configuration | Registration can be checked with the Kilo CLI; verify tool use with your model. |
 | OpenCode | Clients writes a provider for detected v1 or v2 | v1 is supported by the existing integration; v2 configuration is covered by a local configuration test. Verify your installed version and tool use. |
 | Continue | Clients writes `config.yaml` | Chat has been checked with Continue 2.0.0 and CLI 1.5.47. Agent mode requires a suitable tool-capable model. |
-| Claude Code | Clients writes a session launcher for the selected name | Launcher configuration is tested. Verify chat and tools with your installed Claude Code version. |
+| Claude Code | `localdeploy connect claude`, or a session launcher from Clients | How it is started is tested. Verify chat and tools with your installed Claude Code version. |
+| Codex | `localdeploy connect codex`, or a session launcher from Clients | How it is started and the shapes of its requests, tools and results are tested against Codex 0.149. Verify tool use with your model. |
 | Open WebUI, Cline and SDKs | Copy the connection settings from Clients | OpenAI-compatible connection settings; verify the features your app needs. |
 
 The gateway implements Chat Completions, a subset of Responses, Anthropic Messages and Ollama-compatible routes. Support for streaming, tool calls, and images depends on the selected engine and model. See [API options](API_OPTIONS.md).
@@ -74,6 +85,7 @@ The tools:
 | `library` | Models already on this machine: size, quantization, what uses each (`detail=true` for paths and digests) |
 | `search_models` | Search Hugging Face, the Ollama library, ModelScope, LM Studio's picks and the curated list |
 | `recommend_models` | Models that fit this machine for a use case (coding, chat, vision, long, embed, rerank, fast) |
+| `find_better_model` | Whether another model probably serves a name such as `local/coder` better on this machine |
 | `check_fit` | Whether one GGUF file fits, from its header, before downloading it |
 | `decide` | Ask a decision model a typed question about a text: each option's probability, without writing text |
 
@@ -112,15 +124,21 @@ Checked with Continue 2.0.0 for VS Code and its CLI 1.5.47 (`cn -p ... --config 
 
 ## Claude Code
 
-Claude Code's global settings are not changed. Choose a model on the Clients page. Clients writes a launcher in the LocalDeploy data directory and displays a copyable command. It starts a Claude Code session against the gateway, with:
+`localdeploy connect claude` starts it with your models; Claude Code's global settings are not changed. Without the command, choose a model on the Clients page: it writes a launcher that does the same into the LocalDeploy data directory and shows a command to copy. The session has:
 
 - `ANTHROPIC_BASE_URL` set to the gateway;
 - its model aliases (opus, sonnet, haiku) mapped to local names;
 - `CLAUDE_CODE_MAX_CONTEXT_TOKENS` set to the model's real context window.
 
-Run the displayed command in PowerShell on Windows or a shell on macOS and Linux. Add `-p "Reply with OK"` to pass a prompt.
+Run the launcher's command in PowerShell on Windows or a shell on macOS and Linux; its arguments go to Claude Code. `LOCALDEPLOY_CLAUDE_MODEL` and `LOCALDEPLOY_CLAUDE_SMALL_MODEL` choose other names for it. When the main model runs alone (Strata), the helper model is the same name.
 
-`LOCALDEPLOY_CLAUDE_MODEL` and `LOCALDEPLOY_CLAUDE_SMALL_MODEL` choose other names. When the main model runs alone (Strata), the helper model is the same name.
+Give the model a context window of at least 32,768 tokens: the instructions and tools Claude Code sends with your first question take about 19,000. `connect` says so when the window is smaller.
+
+## Codex
+
+`localdeploy connect codex` starts Codex with your models and leaves `~/.codex` alone; the launcher from the Clients page does the same. It passes options for this session: a `localdeploy` provider on the Responses API, the model's name and its real context window. The tools of apps connected to a ChatGPT account are off for the session, because they add several hundred thousand characters to every request. Codex's own tools and your MCP servers work; `web_search` does not, since OpenAI runs it on its side.
+
+Codex needs about 16,000 tokens for its first request, so 32,768 is the smallest useful window here too. `LOCALDEPLOY_CODEX_MODEL` chooses another name for the launcher.
 
 ## Ollama-only apps
 
@@ -147,8 +165,7 @@ Use base URL `http://127.0.0.1:8000/v1` and any API key (or the LocalDeploy toke
 
 LocalDeploy never runs tools. The model proposes tool calls; the app runs them and sends the results back.
 
-- **Names and Strata profiles:** requests pass through unchanged, with streaming, tools and `reasoning_content`.
-- **Ollama profiles:** requests are translated to Ollama's native API, which is how each profile's own context size and options are applied.
+Requests for names and for profiles take the same path: they pass through to the engine, with streaming, tools and `reasoning_content`, and what the deployment or the profile sets is used where the app says nothing.
 
 Prompt text, tool definitions and tool history all count against the prompt limit; an oversized `max_tokens` is shortened, and the `X-LocalDeploy-Max-Tokens-Clamped` header says so. See [API_OPTIONS.md](API_OPTIONS.md).
 

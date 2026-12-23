@@ -47,7 +47,6 @@ function ClientCard({ client, names }: { client: Client; names: string[] }) {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["clients"] }),
   });
   const result = configure.data;
-  const launcher = client.id === "claude-code";
   return (
     <Card data-testid={`client-${client.id}`}>
       <CardTitle
@@ -57,7 +56,7 @@ function ClientCard({ client, names }: { client: Client; names: string[] }) {
             {client.installed ? <Badge tone="good">found</Badge> : <Badge>not found</Badge>}
           </span>
         }
-        hint={client.config_path}
+        hint={client.session ? "Started with your models for one session. Its own settings are not changed." : client.config_path}
       />
       {client.registered && client.registered.length > 0 && (
         <p className="mb-2 flex flex-wrap items-center gap-1 text-sm">
@@ -69,7 +68,7 @@ function ClientCard({ client, names }: { client: Client; names: string[] }) {
         {(
           <Field label="Default model" className="min-w-48 flex-1">
             <Select value={defaultName} onChange={(e) => setDefaultName(e.target.value)}>
-              <option value="">{launcher ? "Choose automatically" : "Keep the current default"}</option>
+              <option value="">{client.session ? "Choose automatically" : "Keep the current default"}</option>
               {names.map((n) => (
                 <option key={n} value={n}>
                   {n}
@@ -78,16 +77,21 @@ function ClientCard({ client, names }: { client: Client; names: string[] }) {
             </Select>
           </Field>
         )}
-        <Button variant="primary" busy={configure.isPending} disabled={names.length === 0 || (!client.installed && !launcher)} onClick={() => configure.mutate()}>
-          <Link2 className="h-4 w-4" aria-hidden /> {launcher ? "Write the launcher" : client.registered?.length ? "Update" : "Connect"}
+        <Button variant="primary" busy={configure.isPending} disabled={names.length === 0 || (!client.installed && !client.session)} onClick={() => configure.mutate()}>
+          <Link2 className="h-4 w-4" aria-hidden /> {client.session ? "Write the launcher" : client.registered?.length ? "Update" : "Connect"}
         </Button>
       </div>
       <ErrorNote className="mt-2" error={configure.error} />
+      {client.session && names.length > 0 && (
+        <p className="mt-2 text-sm text-muted">
+          Or in a terminal: <code>localdeploy connect {client.id === "claude-code" ? "claude" : client.id}</code>
+        </p>
+      )}
       {result && (
         <Note className="mt-2">
           Written to {result.path}
           {result.backup ? ` (backup: ${result.backup})` : ""}.{result.note ? ` ${result.note}` : ""}
-          {launcher && result.command && <> Run <code>{result.command}</code> in your terminal. <CopyButton text={result.command} /></>}
+          {client.session && result.command && <> Run <code>{result.command}</code> in your terminal. <CopyButton text={result.command} /></>}
         </Note>
       )}
     </Card>
@@ -138,7 +142,7 @@ export default function ClientsPage() {
   // A name removed since it was picked falls back to the first one, so the test never targets a missing model.
   const testTarget = names.includes(testName) ? testName : names[0] || "";
   const endpoints = [
-    { label: "OpenAI", url: `${gateway}/v1`, hint: "Kilo Code, OpenCode, Continue, most SDKs and chat apps" },
+    { label: "OpenAI", url: `${gateway}/v1`, hint: "Codex, Kilo Code, OpenCode, Continue, most SDKs and chat apps" },
     { label: "Anthropic", url: gateway, hint: "Claude Code and other Messages API clients (/v1/messages)" },
     { label: "Ollama", url: gateway, hint: "Apps that only speak Ollama (/api/chat, /api/tags)" },
   ];

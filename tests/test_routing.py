@@ -178,7 +178,7 @@ def test_ollama_chat_and_generate_follow_the_router(router, monkeypatch):
     from localdeploy.hub import ollama_api
 
     chosen = []
-    monkeypatch.setattr(ollama_api, "_ollama_passthrough", lambda path, body, stream: JSONResponse({"path": path}))
+    monkeypatch.setattr(ollama_api, "_ollama_passthrough", lambda path, body, stream, dep=None: JSONResponse({"path": path}))
 
     original = ollama_api._routed_target  # noqa: SLF001
 

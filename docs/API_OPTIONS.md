@@ -64,7 +64,7 @@ Request options cannot bypass server safety limits. To allow larger context, edi
 }
 ```
 
-`model` can be a name such as `local/coder` (see [HUB.md](HUB.md)), a profile name such as `gemma3_4b_ollama_safe`, or a backend model id such as `gemma3:4b`. Names and Strata profiles are forwarded to their engine (started on the first request). Several system messages arrive as one, and one sent later in the conversation as part of the user's turn, because many chat templates take a system message only at the start; the global limits, and a profile's own limits, still apply.
+`model` can be a name such as `local/coder` (see [HUB.md](HUB.md)), a profile name such as `gemma3_4b_ollama_safe`, or a backend model id such as `gemma3:4b`. An installed Ollama model answers under its own tag too, with the default profile's settings when that is an Ollama profile. Without a `model`, the default profile answers. Every request is forwarded to the engine that runs the model (started on the first request) and its answer comes back unchanged. Several system messages arrive as one, and one sent later in the conversation as part of the user's turn, because many chat templates take a system message only at the start; the global limits, and a profile's own limits, still apply.
 
 ### Streaming
 
@@ -80,13 +80,15 @@ data: {"id":"chatcmpl-...","object":"chat.completion.chunk","choices":[{"index":
 data: [DONE]
 ```
 
-Streaming is token-by-token for Ollama profiles. For llama.cpp profiles, the full response is emitted as one content delta in the same wire format, without progressive output.
+The answer arrives as the model writes it, on every engine. A request that is refused gets an HTTP error status, not a stream.
 
 ### Structured output
 
-Pass OpenAI-style `response_format` to request JSON or schema-constrained output. LocalDeploy keeps a short schema
-instruction in the prompt and also forwards the constraint to the backend: Ollama receives its native `format` value,
-while llama.cpp receives `response_format` on `/v1/chat/completions`. Clients must still parse and validate the result;
+Pass OpenAI-style `response_format` to request JSON or schema-constrained output. LocalDeploy forwards it to the engine,
+which enforces it, and also adds the schema to the last question, because engines do not show it to the model. A model that sees
+it knows what each field means: of 16 short questions Qwen3.5 0.8B answered 6 correctly with the schema only enforced and 12
+with the schema shown. Of a schema above 4,000 characters the deepest details are left out. `"show_schema": false` in a
+deployment or a profile turns this off. Clients must still parse and validate the result;
 application-level retry or rejection remains necessary if a backend/model returns semantically invalid data.
 
 ### Tool calls
@@ -101,7 +103,9 @@ tool message. Ollama and tool-capable loopback OpenAI-compatible runtimes are su
 `POST /v1/responses` accepts string or message-list `input`, optional `instructions`, function
 tools, and `max_output_tokens`. Non-streaming responses return `output_text` plus message or
 `function_call` output items. Streaming emits progressive typed Responses SSE events, including
-`response.output_text.delta`, function-call argument events, and `response.completed`.
+`response.output_text.delta`, function-call argument events, and `response.completed`. Tools grouped in a `namespace`, as
+Codex sends them, are offered to the model as `namespace__name` and returned under their own names. Tools the provider would
+run itself, such as `web_search`, are left out.
 
 `POST /v1/embeddings` accepts a string or list of strings and `encoding_format` of `float` or
 `base64`. Ollama uses `/api/embed` with a legacy fallback; other local providers use their
@@ -225,6 +229,24 @@ that on the labeled set in `examples/decision/`, including how many messages a c
 Decision profiles are for `/v1/systemone` only; the chat endpoints reject them with a message
 saying so, and `/health` lists the decision models currently loaded.
 
+## Stable for other programs
+
+Programs built on LocalDeploy can rely on these answers. A field or path here is kept for at least two releases after its
+replacement exists, and `tests/test_client_contract.py` checks each one. Other routes serve the web UI and may change with it.
+
+| Ask | To | Read |
+|---|---|---|
+| `GET /health` | see that LocalDeploy runs; needs no token | status 200 |
+| `GET /v1/models` | choose a model | `data[].id`, and in `data[].localdeploy`: `kind` (`chat`, `embed`, `rerank`, `decision`, `router`), `backend`, `model_id`, `supports_vision` |
+| `GET /models` | see which Ollama models are installed | `ollama.models` |
+| `POST /v1/chat/completions` | talk to a model | the OpenAI answer |
+| `POST /v1/systemone` | ask a decision model | `answers.<question>`: `choice`, `confidence` and `probabilities`, or `noul` |
+| `GET /system/hardware` | know the machine | `success`, `gpus[].name`, `.vram_total_mb`, `.vram_free_mb`, `system.ram_total_mb` |
+| `POST /models/free` | give the GPU to something else | `success`, `unloaded` (how many), `error` |
+| `POST /models/stop` with `{"profile": "<id>"}` | unload one model; the id is one from `/v1/models` | `success`, `error` |
+
+With an API token set, send it as `Authorization: Bearer <token>`.
+
 ## Context Testing
 
 The API defaults are intentionally conservative. Use `compare_models.py` for normal comparisons. For probing larger contexts, increase limits in your local `config.json` or test directly against Ollama with `num_ctx` before changing API defaults.
@@ -233,7 +255,11 @@ The API defaults are intentionally conservative. Use `compare_models.py` for nor
 
 **Names and deployments** (such as `local/coder`): the model's context window is the limit, for the prompt and for the answer. `GLOBAL_MAX_PROMPT_CHARS` and `GLOBAL_MAX_OUTPUT_TOKENS` lower it for every model when they are set. A prompt over one million characters is refused for windows up to 125K tokens, and over eight characters per token for larger ones.
 
-**Profiles in `config.json`** keep the fixed limits below. For every request, the server combines three sources in this order. The final value is always bounded by the profile and global caps. A request cannot raise a server-side limit.
+A deployment can set its own `max_prompt_chars`, `max_output_tokens`, `max_images` and `timeout_seconds`; the lowest limit that somebody set applies, and an answer that was shortened by one has the header `X-LocalDeploy-Max-Tokens-Clamped`.
+
+**Profiles on llama.cpp and on other servers** follow the same rules through `/v1/chat/completions`, `/v1/messages` and `/v1/responses`, with the limits their profile names.
+
+**Profiles on Ollama, and LocalDeploy's own routes** (`/chat`, `/vision`), keep the fixed limits below. For every request, the server combines three sources in this order. The final value is always bounded by the profile and global caps. A request cannot raise a server-side limit.
 
 ### 1. Global caps
 
@@ -264,11 +290,11 @@ The caller can supply:
 | Field | Effective value |
 |---|---|
 | `max_prompt_chars` | `min(profile.max_prompt_chars, GLOBAL_MAX_PROMPT_CHARS)`. A request cannot raise it. |
-| `context_limit` | `safe_mode=true`: `min(profile.context_limit, profile.safe_context_limit, request.context_limit)`. `safe_mode=false`: `min(profile.context_limit, request.context_limit)`. |
+| `context_limit` | OpenAI, Anthropic and Responses APIs: the model runs with the profile's own context (for Ollama the lower of `context_limit` and `safe_context_limit`), and a request cannot change it. `/chat` and `/vision`, `safe_mode=true`: `min(profile.context_limit, profile.safe_context_limit, request.context_limit)`. `safe_mode=false`: `min(profile.context_limit, request.context_limit)`. |
 | `max_output_tokens` | `min(profile.max_output_tokens, GLOBAL_MAX_OUTPUT_TOKENS, request.max_output_tokens)`. |
 | `timeout_seconds` | `request.timeout_seconds` if set, else `profile.timeout_seconds`, else `REQUEST_TIMEOUT_SECONDS`. |
 | `images` | `len(images) > min(profile.max_images, GLOBAL_MAX_IMAGES)` → reject. Profiles without `max_images` retain the legacy limit of 1. Each image: size ≤ `GLOBAL_MAX_IMAGE_MB`. |
-| sampling params (`temperature`, `top_p`, `repeat_penalty`) | `request` value if provided, else profile default. No global cap. |
+| sampling params (`temperature`, `top_p`, `repeat_penalty`) | `request` value if provided, else profile default. No global cap. Ollama's OpenAI and Anthropic APIs take no `repeat_penalty` with a request, so there the profile's value applies. |
 
 When the request exceeds a cap and `allow_clamp` is `false` (default), the server returns an error rather than silently shrinking. With `allow_clamp=true` the server clamps down to the allowed value and proceeds.
 

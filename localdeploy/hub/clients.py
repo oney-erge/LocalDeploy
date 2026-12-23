@@ -3,8 +3,8 @@
 Each client gets one ``localdeploy`` provider whose models are the hub names, so changing the
 model behind a name never needs a client change. Files are merged, never replaced: other
 providers stay, and a timestamped backup is kept. Kilo is verified with its own CLI.
-Claude Code is not reconfigured globally; LocalDeploy writes a launcher that points one
-Claude Code session at the gateway.
+Claude Code and Codex are not reconfigured globally; they are started for one session with
+the gateway's address (sessions.py), by ``localdeploy connect`` or by a script written here.
 """
 from __future__ import annotations
 
@@ -13,13 +13,12 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from ..utils import api_token, app_home
-from . import clientfiles, config, paths
+from . import clientfiles, config, paths, sessions
 
 PROVIDER = "localdeploy"
 # Kilo compacts long sessions, but it ends a run with "Compaction exhausted" at the fourth compaction within one
@@ -104,18 +103,6 @@ def _continue_path() -> Path:
     return Path(os.getenv("CONTINUE_CONFIG_PATH") or Path.home() / ".continue" / "config.yaml")
 
 
-def claude_binary() -> Optional[Path]:
-    pattern = str(Path.home() / ".vscode*" / "extensions" / "anthropic.claude-code-*" / "resources" / "native-binary" /
-                  ("claude.exe" if sys.platform == "win32" else "claude"))
-    found = sorted(glob.glob(pattern), key=os.path.getmtime, reverse=True)
-    if found:
-        return Path(found[0])
-    import shutil
-
-    which = shutil.which("claude")
-    return Path(which) if which else None
-
-
 def config_files() -> Dict[str, str]:
     out = {"Kilo Code": str(kilo_config_path()), "OpenCode": str(_opencode_path()),
            "OpenCode (LocalDeploy folder)": str(app_home() / "opencode.json")}
@@ -123,6 +110,24 @@ def config_files() -> Dict[str, str]:
 
 
 # --- what each name looks like to a client ----------------------------------------------------------
+
+def takes_images(dep: Dict[str, Any]) -> bool:
+    """Whether a chat deployment can look at pictures: what is on disk decides, and a profile's own word otherwise."""
+    from .engines import get as get_engine
+
+    if dep.get("kind", "chat") != "chat":
+        return False
+    try:
+        if dep["engine"] == "ollama":
+            from .engines.ollama import ollama_blobs
+
+            return bool(ollama_blobs(str(dep.get("model"))).get("projector"))
+        if dep["engine"] == "llamacpp":
+            return bool(get_engine("llamacpp").resolve_model(dep).get("mmproj"))  # type: ignore[attr-defined]
+    except Exception:  # noqa: BLE001 - the model is not on this machine
+        return False
+    return bool((dep.get("profile") or dep).get("supports_vision"))
+
 
 def _capabilities(dep: Dict[str, Any]) -> Dict[str, Any]:
     from .engines import get as get_engine
@@ -133,23 +138,11 @@ def _capabilities(dep: Dict[str, Any]) -> Dict[str, Any]:
         info = engine.model_info(dep)
     except Exception:  # noqa: BLE001
         pass
-    vision = False
-    if dep["engine"] == "ollama":
-        from .engines.ollama import ollama_blobs
-
-        vision = bool(ollama_blobs(str(dep.get("model"))).get("projector"))
-    elif dep["engine"] == "llamacpp":
-        try:
-            vision = bool(engine.resolve_model(dep).get("mmproj"))  # type: ignore[attr-defined]
-        except Exception:  # noqa: BLE001
-            vision = False
-    elif dep["engine"] == "strata":
-        vision = bool((dep.get("profile") or {}).get("supports_vision"))
     from .estimator import context_for
 
     context = int(dep.get("context") or (engine.context(dep) if hasattr(engine, "context") else context_for(dep, info)))  # type: ignore[attr-defined]
     arch = str((info or {}).get("arch") or "")
-    return {"context": context, "vision": vision, "reasoning": arch.startswith(("qwen3", "qwen35", "qwen4", "deepseek", "gpt-oss")) or dep["engine"] == "strata"}
+    return {"context": context, "vision": takes_images(dep), "reasoning": arch.startswith(("qwen3", "qwen35", "qwen4", "deepseek", "gpt-oss")) or dep["engine"] == "strata"}
 
 
 def client_names(standard_only: bool = False) -> Dict[str, str]:
@@ -323,10 +316,10 @@ def status() -> List[Dict[str, Any]]:
             except ValueError as exc:
                 entry["error"] = str(exc)
         out.append(entry)
-    claude = claude_binary()
-    out.append({"id": "claude-code", "title": "Claude Code", "installed": bool(claude), "binary": paths.shown(claude) if claude else None,
-                "launcher": paths.shown(paths.data_dir() / "claude-local.ps1"),
-                "notes": "Run the generated launcher to start Claude Code against local/coder."})
+    for app_id, app in sessions.APPS.items():
+        found = sessions.program(app_id)
+        out.append({"id": app_id, "title": app.title, "installed": bool(found), "binary": paths.shown(found) if found else None,
+                    "session": True, "notes": f"Started for one session; {app.title}'s own settings are not changed."})
     out.append({"id": "other", "title": "Other OpenAI- or Ollama-compatible apps", "installed": None,
                 "notes": f"OpenAI-compatible: base URL {gateway_url()}/v1 and any API key"
                          f"{' (use the LocalDeploy API token)' if os.getenv('API_TOKEN') else ''}. "
@@ -336,7 +329,7 @@ def status() -> List[Dict[str, Any]]:
 
 def configure(client_id: str, set_default: Optional[str] = None, small_default: Optional[str] = None) -> Dict[str, Any]:
     if not model_entries():
-        raise ValueError("There are no chat names yet. Create names (or run the setup wizard) first.")
+        raise ValueError("There is no chat model yet. Get one first: Discover in the web UI, or `localdeploy pick coding`.")
     if client_id == "kilo":
         result = _merge_opencode_style(kilo_config_path(), set_default, small_default=small_default, long_running=True)
         if result.get("ok"):
@@ -349,15 +342,8 @@ def configure(client_id: str, set_default: Optional[str] = None, small_default: 
         return _merge_opencode_style(app_home() / "opencode.json", set_default, standard_only=True)
     if client_id == "continue":
         return _configure_continue()
-    if client_id == "claude-code":
-        names = model_entries()
-        model = set_default or ("local/coder" if "local/coder" in names else sorted(names)[0])
-        if model not in names:
-            raise ValueError(f"Unknown chat model name: {model}")
-        helper = small_default or ("local/fast" if "local/fast" in names else model)
-        if helper not in names:
-            raise ValueError(f"Unknown helper model name: {helper}")
-        return write_claude_launcher(model, helper)
+    if client_id in sessions.APPS:
+        return _session(client_id, set_default, small_default)
     raise ValueError(f"Unknown client '{client_id}'.")
 
 
@@ -406,84 +392,30 @@ def _configure_continue() -> Dict[str, Any]:
     return result
 
 
-def write_claude_launcher(model: str = "local/coder", small_model: str = "local/fast") -> Dict[str, Any]:
-    """A PowerShell launcher that starts Claude Code against the gateway's Anthropic endpoint for one session."""
+def _session(app_id: str, model: Optional[str], small_model: Optional[str]) -> Dict[str, Any]:
+    """What one session of an agent uses, and the script that starts it."""
     from .scheduler import _exclusive
 
+    names = model_entries()
+    model = model or ("local/coder" if "local/coder" in names else sorted(names)[0])
+    small_model = small_model or ("local/fast" if "local/fast" in names else model)
+    for name in (model, small_model):
+        if name not in names:
+            raise ValueError(f"Unknown chat model name: {name}. Names: {', '.join(sorted(names))}")
     target = config.resolve(model)
-    context = 131072
-    router = _router_entries(model_entries_names()).get(model) if not target else None
-    if router:  # local/auto: the smallest window among the models it may send to
-        context = int(router["limit"]["context"])
-    if target:
-        try:
-            dep = config.get_deployment(target)
-            if _exclusive(dep):
-                small_model = model  # a helper model would stop the main one, which runs alone
-            context = int(_capabilities(dep)["context"])
-        except Exception:  # noqa: BLE001
-            pass
-    if os.name != "nt":
-        import shlex
-
-        script = paths.data_dir() / "claude-local.sh"
-        token = f'$(cat {shlex.quote(str(paths.token_file()))})' if api_token() else "localdeploy"
-        if api_token():
-            write_token_file()
-        script.write_text(
-            "#!/bin/sh\n"
-            f'export ANTHROPIC_BASE_URL={shlex.quote(gateway_url())}\n'
-            f'export ANTHROPIC_AUTH_TOKEN="{token}"\n'
-            f'default_model={shlex.quote(model)}\n'
-            f'default_small_model={shlex.quote(small_model)}\n'
-            'export ANTHROPIC_MODEL="${LOCALDEPLOY_CLAUDE_MODEL:-$default_model}"\n'
-            'export ANTHROPIC_DEFAULT_HAIKU_MODEL="${LOCALDEPLOY_CLAUDE_SMALL_MODEL:-$default_small_model}"\n'
-            'export ANTHROPIC_DEFAULT_OPUS_MODEL="$ANTHROPIC_MODEL" ANTHROPIC_DEFAULT_SONNET_MODEL="$ANTHROPIC_MODEL"\n'
-            f'export CLAUDE_CODE_MAX_CONTEXT_TOKENS="${{CLAUDE_CODE_MAX_CONTEXT_TOKENS:-{context}}}"\n'
-            'export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1\n'
-            'if command -v claude >/dev/null 2>&1; then exec claude "$@"; fi\n'
-            '# Claude Code installed only through the VS Code extension: use the binary it bundles (newest first).\n'
-            'for bin in $(ls -t "$HOME"/.vscode*/extensions/anthropic.claude-code-*/resources/native-binary/claude 2>/dev/null); do\n'
-            '  exec "$bin" "$@"\n'
-            'done\n'
-            'echo "Claude Code is not installed." >&2\nexit 1\n', encoding="utf-8")
-        script.chmod(0o700)
-        return {"path": str(script), "model": model, "small_model": small_model, "context": context,
-                "command": shlex.quote(str(script))}
-    script = paths.data_dir() / "claude-local.ps1"
-    escaped_model = model.replace("'", "''")
-    escaped_small_model = small_model.replace("'", "''")
-    token_line = (f'$env:ANTHROPIC_AUTH_TOKEN = (Get-Content -Raw "{paths.token_file()}").Trim()'
-                  if os.getenv("API_TOKEN") else '$env:ANTHROPIC_AUTH_TOKEN = "localdeploy"')
-    script.write_text(f"""# Start Claude Code against LocalDeploy's local models (generated by LocalDeploy; safe to edit).
-# Only this PowerShell session is affected: your normal Claude Code setup is not changed.
-# Every argument goes to Claude Code (for example: claude-local.ps1 -p "fix the failing test").
-# Other names: set LOCALDEPLOY_CLAUDE_MODEL / LOCALDEPLOY_CLAUDE_SMALL_MODEL first.
-$Model = if ($env:LOCALDEPLOY_CLAUDE_MODEL) {{ $env:LOCALDEPLOY_CLAUDE_MODEL }} else {{ '{escaped_model}' }}
-$SmallModel = if ($env:LOCALDEPLOY_CLAUDE_SMALL_MODEL) {{ $env:LOCALDEPLOY_CLAUDE_SMALL_MODEL }} else {{ '{escaped_small_model}' }}
-$env:ANTHROPIC_BASE_URL = "{gateway_url()}"
-{token_line}
-$env:ANTHROPIC_MODEL = $Model
-# Claude Code's model aliases (and its background "haiku" tasks) stay on local models too.
-$env:ANTHROPIC_DEFAULT_OPUS_MODEL = $Model
-$env:ANTHROPIC_DEFAULT_SONNET_MODEL = $Model
-$env:ANTHROPIC_DEFAULT_HAIKU_MODEL = $SmallModel
-# Claude Code does not know local model ids, so tell it the real context window (it compacts before this).
-if (-not $env:CLAUDE_CODE_MAX_CONTEXT_TOKENS) {{ $env:CLAUDE_CODE_MAX_CONTEXT_TOKENS = "{context}" }}
-$env:CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1"
-$claude = Get-Command claude -ErrorAction SilentlyContinue
-if ($claude) {{ & $claude.Source @args }} else {{
-  $exe = Get-ChildItem "$HOME\\.vscode*\\extensions\\anthropic.claude-code-*\\resources\\native-binary\\claude.exe" -ErrorAction SilentlyContinue |
-    Sort-Object LastWriteTime -Descending | Select-Object -First 1
-  if (-not $exe) {{ Write-Error "Claude Code is not installed."; exit 1 }}
-  & $exe.FullName @args
-}}
-""", encoding="utf-8")
-    if os.getenv("API_TOKEN"):
+    dep = config.get_deployment(target) if target else {}
+    if dep and _exclusive(dep):
+        small_model = model  # a helper model would stop the main one, which runs alone
+    context = int((names[model].get("limit") or {}).get("context") or 131072)
+    session: Dict[str, Any] = {"model": model, "small_model": small_model, "context": context}
+    if context < sessions.AGENT_CONTEXT:
+        larger = (f"`localdeploy get {dep['model']} --engine {dep['engine']} --context {sessions.AGENT_CONTEXT}` enlarges it"
+                  if dep.get("engine") in ("ollama", "llamacpp") else "`localdeploy pick coding` gets a model with a larger one")
+        session["note"] = (f"{model} has a context window of {context:,} tokens, and {sessions.APPS[app_id].title}'s own instructions "
+                           f"take most of 20,000. {larger}.")
+    if api_token():
         write_token_file()
-    escaped_path = str(script).replace("'", "''")
-    return {"path": str(script), "model": model, "small_model": small_model, "context": context,
-            "command": f"& '{escaped_path}'"}
+    return {**session, **sessions.write_script(app_id, paths.data_dir(), gateway_url(), session, paths.token_file() if api_token() else None)}
 
 
 # --- deployments in clients (Strata deploys and the /strata/kilo routes use these) ------------------------

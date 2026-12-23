@@ -182,17 +182,18 @@ def _residents(deps: Optional[Dict[str, Dict[str, Any]]] = None) -> List[Dict[st
         seen.add(dep_id)
     # Ollama: every loaded model, whoever loaded it.
     ollama = get_engine("ollama")
-    by_model: Dict[str, Dict[str, Any]] = {}
-    for dep in deps.values():
-        if dep["engine"] == "ollama" and not dep.get("duplicate_of"):
-            current = by_model.get(str(dep.get("model")))
-            if current is None or (dep.get("source") == "hub" and current.get("source") != "hub"):
-                by_model[str(dep.get("model"))] = dep
+    own = sorted((d for d in deps.values() if d["engine"] == "ollama"),
+                 key=lambda d: (d.get("source") != "hub", bool(d.get("duplicate_of"))))
     for loaded in ollama.running():
-        dep = by_model.get(str(loaded["model"])) or {"id": f"ollama:{loaded['model']}", "engine": "ollama", "model": loaded["model"], "source": "external"}
+        same = [d for d in own if ollama.same_model(d, loaded)]
+        # The one that loaded it, or else one that would find it as it wants it.
+        dep = next((d for d in same if ollama.upstream_model(d, {}) == loaded.get("tag")),
+                   next((d for d in same if ollama.holds(d, loaded)), same[0] if same else None))
+        dep = dep or {"id": f"{config.OLLAMA_MODEL}{loaded['model']}", "engine": "ollama", "model": loaded["model"], "source": "external"}
         run = runs.get(dep["id"]) or {}
         item = _resident(dep, run)
-        item.update({"vram_mb": loaded["vram_mb"], "ram_mb": loaded["ram_mb"], "measured": True})
+        item.update({"vram_mb": loaded["vram_mb"], "ram_mb": loaded["ram_mb"], "measured": True,
+                     "busy": any(busy(d["id"]) for d in (dep, *same)), "pinned": any(d.get("pin") for d in same)})
         out.append(item)
         seen.add(dep["id"])
     # Strata: the profile it is serving now.
@@ -372,12 +373,7 @@ def stop(dep_id: str, reason: str = "requested", job: Any = None, force: bool = 
         if not force and busy(dep_id):
             raise Busy(f"{dep_id} is answering a request, or its last request ended without an answer and may still be "
                        "running; it was not stopped. Wait for it, or restart LocalDeploy to stop it.")
-        deps = config.deployments(include_disabled_profiles=True)
-        dep = deps.get(dep_id)
-        if dep is None and dep_id.startswith("ollama:"):
-            dep = {"id": dep_id, "engine": "ollama", "model": dep_id[len("ollama:"):]}
-        if dep is None:
-            raise EngineError(f"Unknown deployment '{dep_id}'.")
+        dep = config.get_deployment(dep_id)
         run = state.get_run(dep_id) or {}
         engine = get_engine(dep["engine"])
         _log(job, f"stopping {dep_id} ({reason})")
@@ -395,10 +391,7 @@ def stop(dep_id: str, reason: str = "requested", job: Any = None, force: bool = 
 
 def ensure_ready(dep_id: str, job: Any = None, reason: str = "request", protect: Optional[set] = None) -> Dict[str, Any]:
     """Return the run of a ready deployment, starting it (and making room) when needed."""
-    deps = config.deployments(include_disabled_profiles=True)
-    dep = deps.get(dep_id)
-    if not dep:
-        raise EngineError(f"Unknown deployment '{dep_id}'.")
+    dep = config.get_deployment(dep_id)
     engine = get_engine(dep["engine"])
     run = state.get_run(dep_id)
     if run and run.get("status") == "sleeping" and engine.supports_sleep:
@@ -435,25 +428,16 @@ READY_GRACE_S = 120
 
 
 def _engine_runs(engine: Any, dep: Dict[str, Any]) -> bool:
-    """Whether a self-managed engine (Strata, Ollama) reports this deployment's model as loaded."""
+    """Whether a self-managed engine (Strata, Ollama) reports this deployment as loaded."""
     try:
-        loaded = engine.running()
+        return any(engine.holds(dep, item) for item in engine.running())
     except Exception:  # noqa: BLE001
         return False
-    if dep["engine"] == "strata":
-        from ..strata import runtime as strata_runtime
-
-        launch = strata_runtime.launch_id(dep.get("profile") or {}) if dep.get("profile") else None
-        return any(str(item.get("model")) == str(launch) for item in loaded) if launch else bool(loaded)
-    return any(str(item.get("model")) == str(dep.get("model")) for item in loaded)
 
 
 def start(dep_id: str, job: Any = None, reason: str = "requested", protect: Optional[set] = None) -> Dict[str, Any]:
     with _LOCK:
-        deps = config.deployments(include_disabled_profiles=True)
-        dep = deps.get(dep_id)
-        if not dep:
-            raise EngineError(f"Unknown deployment '{dep_id}'.")
+        dep = config.get_deployment(dep_id)
         engine = get_engine(dep["engine"])
         if engine.detect().get("installed") is False:  # None: launching it looks where detect() may not
             raise EngineError(f"{engine.title} is not installed.")
@@ -467,9 +451,7 @@ def start(dep_id: str, job: Any = None, reason: str = "requested", protect: Opti
             if victim.get("exclusive") or _exclusive(dep) or not get_engine(victim["engine"]).supports_sleep:
                 stop(victim["dep_id"], f"making room for {dep_id}", job)
             else:
-                vdep = deps.get(victim["dep_id"])
-                vrun = state.get_run(victim["dep_id"]) or {}
-                get_engine(victim["engine"]).sleep(vdep, vrun)  # type: ignore[arg-type]
+                get_engine(victim["engine"]).sleep(config.get_deployment(victim["dep_id"]), state.get_run(victim["dep_id"]) or {})
                 state.save_run(victim["dep_id"], status="sleeping")
                 state.event("slept", f"{victim['dep_id']} put to sleep for {dep_id}", victim["dep_id"])
         to_launch = dep

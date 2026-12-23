@@ -10,16 +10,17 @@ from __future__ import annotations
 import json
 import time
 from datetime import datetime, timezone
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+from typing import Any, AsyncIterator, Dict, Iterator, List, Optional, Tuple
 
 import requests
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
+from starlette.concurrency import run_in_threadpool
 
-from ..streaming import ClosingStreamingResponse
-from . import config, scheduler, state
+from ..streaming import ClosingStreamingResponse, aclose_quietly, event_data
+from ..utils import BackendCallError
+from . import config, proxy, scheduler
 from .engines import EngineError, get as get_engine
-from .proxy import one_system_message
 
 router = APIRouter(prefix="/api", tags=["ollama-compatible"])
 root_router = APIRouter(tags=["ollama-compatible"])
@@ -70,8 +71,6 @@ async def _routed_target(model: Optional[str], body: Dict[str, Any],
 
     if not routing.is_router(model):
         return (*_target(model), body)
-    from starlette.concurrency import run_in_threadpool
-
     view = body
     if generate:  # /api/generate has a prompt, not messages: the router reads it as a one-message conversation
         view = {"system": body.get("system"), "messages": [{"role": "user", "content": body.get("prompt") or "",
@@ -82,24 +81,59 @@ async def _routed_target(model: Optional[str], body: Dict[str, Any],
     return routed["dep_id"], config.get_deployment(routed["dep_id"]), body
 
 
-def _ollama_passthrough(path: str, body: Dict[str, Any], stream: bool) -> Response:
-    upstream = requests.post(f"{_ollama.base_url()}{path}", json=body, stream=stream, timeout=(5, 7200))
+def _ollama_passthrough(path: str, body: Dict[str, Any], stream: bool, dep: Optional[Dict[str, Any]] = None) -> Response:
+    """Ollama's own answer: to the request as it came, or for a deployment under the tag that has its context."""
+    def done(uncertain: bool = False) -> None:
+        if dep:
+            scheduler.release(dep["id"], uncertain)
+
+    if dep:
+        try:
+            run = scheduler.acquire(dep["id"], reason="Ollama-compatible request")
+        except EngineError as exc:
+            return _error(503, str(exc))
+        body = {**body, "model": get_engine("ollama").upstream_model(dep, run)}
+    try:
+        upstream = requests.post(f"{_ollama.base_url()}{path}", json=body, stream=stream, timeout=(5, 7200))
+    except (requests.RequestException, BackendCallError) as exc:
+        done(scheduler.lost_answer(exc) and not isinstance(exc, requests.ConnectionError))
+        return _error(503, f"LocalDeploy passes '{body.get('model') or body.get('name')}' on to Ollama, which did not answer: {exc}")
     if stream and upstream.ok:
         def chunks() -> Iterator[bytes]:
+            lost = False
             try:
                 for chunk in upstream.iter_content(chunk_size=None):
                     if chunk:
                         yield chunk
+            except requests.RequestException as exc:
+                lost = True
+                yield (json.dumps({"error": f"The connection to Ollama was lost during the answer: {exc}"}) + "\n").encode()
             finally:
                 upstream.close()
+                done(lost)
 
         return ClosingStreamingResponse(chunks(), status_code=upstream.status_code, media_type="application/x-ndjson")
-    content = upstream.content
-    upstream.close()
-    return Response(content=content, status_code=upstream.status_code, media_type="application/json")
+    done()
+    return Response(content=upstream.content, status_code=upstream.status_code, media_type="application/json")
 
 
-# --- translation ----------------------------------------------------------------------------------------
+async def _serve(path: str, body: Dict[str, Any], dep_id: Optional[str], dep: Optional[Dict[str, Any]],
+                 messages: List[Dict[str, Any]], key: str) -> Response:
+    """Ollama answers for its own models; another engine is asked through the gateway's chat path and the answer
+    translated. Both start in a worker thread: loading a model can take minutes, and everybody else is served meanwhile."""
+    if not dep or dep["engine"] == "ollama":
+        return await run_in_threadpool(_ollama_passthrough, path, body, bool(body.get("stream", True)), dep)
+    if not (body.get("messages") or body.get("prompt")):
+        try:  # a request without a question is how Ollama clients load a model
+            await run_in_threadpool(scheduler.ensure_ready, dep_id, reason="Ollama-compatible load")
+        except EngineError as exc:
+            return _error(503, str(exc))
+        empty = {"role": "assistant", "content": ""} if key == "message" else ""
+        return JSONResponse({"model": body["model"], "created_at": _now(), key: empty, "done": True, "done_reason": "load"})
+    started = time.time()
+    resp = await run_in_threadpool(proxy.forward, dep_id, "chat", to_openai_body(body, body["model"], messages))
+    return _answer(body["model"], resp, started, key)
+
 
 def to_openai_messages(messages: List[Dict[str, Any]], system: Optional[str] = None) -> List[Dict[str, Any]]:
     """Ollama chat messages → OpenAI messages. Ollama has no tool-call ids, so ids are assigned in order."""
@@ -130,7 +164,7 @@ def to_openai_messages(messages: List[Dict[str, Any]], system: Optional[str] = N
         if role == "tool":
             entry["tool_call_id"] = msg.get("tool_call_id") or (pending.pop(0) if pending else f"call_{counter}")
         out.append(entry)
-    return one_system_message(out)
+    return proxy.one_system_message(out)
 
 
 def to_openai_body(req: Dict[str, Any], upstream_model: str, messages: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -174,22 +208,12 @@ def _done_fields(name: str, started: float, usage: Dict[str, Any], finish: Optio
             "eval_count": usage.get("completion_tokens") or 0}
 
 
-def _openai_call(dep_id: str, dep: Dict[str, Any], body: Dict[str, Any]) -> requests.Response:
-    engine = get_engine(dep["engine"])
-    run = scheduler.ensure_ready(dep_id, reason="Ollama-compatible request")
-    state.touch(dep_id)
-    return requests.post(f"{engine.base_url(dep, run).rstrip('/')}/v1/chat/completions", json=body,
-                         headers=engine.request_headers(dep), stream=bool(body.get("stream")), timeout=(5, 7200))
-
-
-def _answer(name: str, resp: requests.Response, stream: bool, started: float, key: str) -> Response:
+def _answer(name: str, resp: Response, started: float, key: str) -> Response:
     """Turn an OpenAI chat answer into Ollama's chat (``key='message'``) or generate (``key='response'``) shape."""
-    if not resp.ok:
-        text = resp.text[:2000]
-        resp.close()
-        return _error(resp.status_code, text)
-    if not stream:
-        data = resp.json()
+    if resp.status_code >= 400:
+        return _error(resp.status_code, proxy.error_text(resp))
+    if not hasattr(resp, "body_iterator"):
+        data = json.loads(resp.body)
         choice = (data.get("choices") or [{}])[0]
         msg = choice.get("message") or {}
         out = _done_fields(name, started, data.get("usage") or {}, choice.get("finish_reason"))
@@ -206,21 +230,21 @@ def _answer(name: str, resp: requests.Response, stream: bool, started: float, ke
                 out["thinking"] = msg["reasoning_content"]
         return JSONResponse(out)
 
-    def lines() -> Iterator[bytes]:
+    async def lines() -> AsyncIterator[bytes]:
         usage: Dict[str, Any] = {}
         finish: Optional[str] = None
         calls: Dict[int, Dict[str, Any]] = {}
         try:
-            for raw in resp.iter_lines():
-                if not raw or not raw.startswith(b"data:"):
-                    continue
-                data = raw[5:].strip()
-                if data == b"[DONE]":
+            async for data in event_data(resp.body_iterator):
+                if data == "[DONE]":
                     break
                 try:
                     event = json.loads(data)
                 except ValueError:
                     continue
+                if event.get("error"):
+                    yield (json.dumps({"error": proxy.error_message(event)}) + "\n").encode()
+                    return
                 usage = event.get("usage") or usage
                 for choice in event.get("choices") or []:
                     finish = choice.get("finish_reason") or finish
@@ -252,7 +276,7 @@ def _answer(name: str, resp: requests.Response, stream: bool, started: float, ke
                 final["response"] = ""
             yield (json.dumps(final) + "\n").encode()
         finally:
-            resp.close()
+            await aclose_quietly(resp.body_iterator)  # the model's stream: stop it too when the client left
 
     return ClosingStreamingResponse(lines(), media_type="application/x-ndjson")
 
@@ -326,7 +350,7 @@ async def show(request: Request) -> Response:
     model = body.get("model") or body.get("name")
     dep_id, dep = _target(model)
     if not dep:
-        return _ollama_passthrough("/api/show", body, stream=False)
+        return await run_in_threadpool(_ollama_passthrough, "/api/show", body, False)
     engine = get_engine(dep["engine"])
     info = engine.model_info(dep) or {}
     from .clients import _capabilities
@@ -352,23 +376,7 @@ async def chat(request: Request) -> Response:
         return _error(400, str(exc))
     except RoutingError as exc:
         return _error(503, str(exc))
-    stream = bool(body.get("stream", True))
-    if not dep:
-        return _ollama_passthrough("/api/chat", body, stream)
-    if dep["engine"] == "ollama":
-        scheduler.ensure_ready(dep_id, reason="Ollama-compatible request")
-        return _ollama_passthrough("/api/chat", {**body, "model": dep["model"]}, stream)
-    started = time.time()
-    engine = get_engine(dep["engine"])
-    try:
-        run = scheduler.ensure_ready(dep_id, reason="Ollama-compatible request")
-    except EngineError as exc:
-        return _error(503, str(exc))
-    payload = to_openai_body(body, engine.upstream_model(dep, run), to_openai_messages(body.get("messages") or []))
-    from starlette.concurrency import run_in_threadpool
-
-    resp = await run_in_threadpool(_openai_call, dep_id, dep, payload)
-    return _answer(body["model"], resp, stream, started, "message")
+    return await _serve("/api/chat", body, dep_id, dep, to_openai_messages(body.get("messages") or []), "message")
 
 
 @router.post("/generate")
@@ -382,63 +390,31 @@ async def generate(request: Request) -> Response:
         return _error(400, str(exc))
     except RoutingError as exc:
         return _error(503, str(exc))
-    stream = bool(body.get("stream", True))
-    if not dep:
-        return _ollama_passthrough("/api/generate", body, stream)
-    if dep["engine"] == "ollama":
-        scheduler.ensure_ready(dep_id, reason="Ollama-compatible request")
-        return _ollama_passthrough("/api/generate", {**body, "model": dep["model"]}, stream)
-    if not body.get("prompt"):
-        # An empty prompt is how Ollama clients load a model.
-        scheduler.ensure_ready(dep_id, reason="Ollama-compatible load")
-        return JSONResponse({"model": body["model"], "created_at": _now(), "response": "", "done": True, "done_reason": "load"})
-    started = time.time()
-    engine = get_engine(dep["engine"])
-    run = scheduler.ensure_ready(dep_id, reason="Ollama-compatible request")
-    message = {"role": "user", "content": body["prompt"], "images": body.get("images")}
-    payload = to_openai_body(body, engine.upstream_model(dep, run), to_openai_messages([message], body.get("system")))
-    from starlette.concurrency import run_in_threadpool
-
-    resp = await run_in_threadpool(_openai_call, dep_id, dep, payload)
-    return _answer(body["model"], resp, stream, started, "response")
+    message = {"role": "user", "content": body.get("prompt") or "", "images": body.get("images")}
+    return await _serve("/api/generate", body, dep_id, dep, to_openai_messages([message], body.get("system")), "response")
 
 
 @router.post("/embed")
 async def embed(request: Request) -> Response:
-    body = await request.json()
+    return await run_in_threadpool(_embed, "/api/embed", await request.json())
+
+
+def _embed(path: str, body: Dict[str, Any]) -> Response:
     dep_id, dep = _target(body.get("model"))
-    if not dep:
-        return _ollama_passthrough("/api/embed", body, stream=False)
-    if dep["engine"] == "ollama":
-        scheduler.ensure_ready(dep_id, reason="Ollama-compatible request")
-        return _ollama_passthrough("/api/embed", {**body, "model": dep["model"]}, stream=False)
-    texts = body.get("input")
-    texts = [texts] if isinstance(texts, str) else list(texts or [])
-    engine = get_engine(dep["engine"])
-
-    def call() -> requests.Response:
-        run = scheduler.ensure_ready(dep_id, reason="Ollama-compatible request")
-        return requests.post(f"{engine.base_url(dep, run).rstrip('/')}/v1/embeddings",
-                             json={"model": engine.upstream_model(dep, run), "input": texts}, timeout=(5, 600))
-
-    from starlette.concurrency import run_in_threadpool
-
-    resp = await run_in_threadpool(call)
-    if not resp.ok:
-        return _error(resp.status_code, resp.text[:1000])
-    data = resp.json()
-    return JSONResponse({"model": body["model"], "embeddings": [d["embedding"] for d in sorted(data["data"], key=lambda d: d["index"])],
-                         "prompt_eval_count": (data.get("usage") or {}).get("prompt_tokens", 0)})
+    if not dep or dep["engine"] == "ollama":
+        return _ollama_passthrough(path, body, False, dep)
+    legacy = path == "/api/embeddings"  # one text and one vector, before Ollama 0.3
+    texts = body.get("prompt") or "" if legacy else body.get("input")
+    resp = proxy.forward(str(dep_id), "embeddings", {"model": body["model"], "input": [texts] if isinstance(texts, str) else list(texts or [])})
+    if resp.status_code >= 400:
+        return _error(resp.status_code, proxy.error_text(resp))
+    data = json.loads(resp.body)
+    vectors = [d["embedding"] for d in sorted(data["data"], key=lambda d: d["index"])]
+    if legacy:
+        return JSONResponse({"embedding": (vectors or [[]])[0]})
+    return JSONResponse({"model": body["model"], "embeddings": vectors, "prompt_eval_count": (data.get("usage") or {}).get("prompt_tokens", 0)})
 
 
 @router.post("/embeddings")
 async def embeddings_legacy(request: Request) -> Response:
-    body = await request.json()
-    dep_id, dep = _target(body.get("model"))
-    if not dep or dep["engine"] == "ollama":
-        target = dict(body, model=dep["model"]) if dep else body
-        return _ollama_passthrough("/api/embeddings", target, stream=False)
-    request._json = {"model": body["model"], "input": body.get("prompt") or ""}  # noqa: SLF001 - reuse /api/embed
-    resp = await embed(request)
-    data = json.loads(resp.body)
-    return JSONResponse({"embedding": (data.get("embeddings") or [[]])[0]}, status_code=resp.status_code)
+    return await run_in_threadpool(_embed, "/api/embeddings", await request.json())

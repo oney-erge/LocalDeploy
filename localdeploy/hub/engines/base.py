@@ -23,6 +23,7 @@ class Engine:
     managed_process = False         # LocalDeploy starts one process per deployment
     exclusive_default = False       # takes the whole machine (Strata)
     supports_anthropic = False      # serves /v1/messages natively
+    takes_repeat_penalty = False    # knows the field of that name, which is not in the OpenAI API
     supports_sleep = False          # can release VRAM without unloading the weights (vLLM)
     default_ttl_minutes = 30
     loads_at_start = True           # False when weights load on the first request (start-time memory means nothing)
@@ -86,6 +87,10 @@ class Engine:
         [{model, vram_mb, ram_mb}]."""
         return []
 
+    def holds(self, dep: Dict[str, Any], loaded: Dict[str, Any]) -> bool:
+        """Whether ``loaded``, one entry of running(), is this deployment as it is set up."""
+        return str(loaded.get("model")) == str(dep.get("model"))
+
     def footprint(self, dep: Dict[str, Any], run: Dict[str, Any]) -> Dict[str, Optional[int]]:
         """Measured memory of a running deployment when the engine can report it exactly."""
         return {"vram_mb": None, "ram_mb": system.process_rss_mb(run.get("pid"))}
@@ -99,6 +104,9 @@ class Engine:
 
     def request_headers(self, dep: Dict[str, Any]) -> Dict[str, str]:
         return {}
+
+    def adapt(self, body: Dict[str, Any], api: str) -> None:
+        """Say in this engine's own words what its API would otherwise ignore in a request ("chat" or "messages")."""
 
     # --- defaults ----------------------------------------------------------------------------------
     def default_settings(self, dep: Dict[str, Any], info: Optional[Dict[str, Any]]) -> Dict[str, Any]:

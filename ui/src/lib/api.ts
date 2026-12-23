@@ -329,6 +329,7 @@ export type Group = { members: string[]; mode: string };
 export type DeploymentsResponse = {
   deployments: Deployment[];
   names: Record<string, string>;
+  names_before: Record<string, string>; // what going back returns a name to
   groups: Record<string, Group>;
   budget: Budget;
 };
@@ -429,6 +430,7 @@ export type Client = {
   title: string;
   installed: boolean;
   config_path?: string;
+  session?: boolean; // started with local models for one session instead of being configured
   registered?: string[];
   missing?: string[];
   default_model?: string | null;

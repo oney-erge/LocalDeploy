@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import os
 from pathlib import Path
 from typing import Any, Dict, Iterator
@@ -129,6 +130,21 @@ def model_validate_compat(model_cls: Any, data: Dict[str, Any]) -> BaseModel:
     if hasattr(model_cls, "model_validate"):
         return model_cls.model_validate(data)
     return model_cls(**data)
+
+
+def image_type(data: str) -> str:
+    """The media type of a base64 image, from its first bytes."""
+    try:
+        head = base64.b64decode(data[:32] + "=" * (-len(data[:32]) % 4))
+    except Exception:  # noqa: BLE001
+        return "image/png"
+    if head.startswith(b"\xff\xd8"):
+        return "image/jpeg"
+    if head.startswith(b"GIF8"):
+        return "image/gif"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "image/webp"
+    return "image/png"
 
 
 def is_loopback_url(base_url: str) -> bool:

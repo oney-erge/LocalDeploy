@@ -2,16 +2,17 @@
 Ollama settings, tuning and the quality check. Long operations run as jobs (GET /hub/jobs/{id})."""
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Union
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
-from ..hub import (browse, clients, config, doctor, downloads, estimator, getrun, library, ollama_settings, presets, quality,
+from ..hub import (better, browse, clients, config, doctor, downloads, estimator, getrun, library, ollama_settings, presets, quality,
                    quickcheck, recommender, scheduler, state, tune)
 from ..hub import catalog
 from ..hub.engines import EngineError, get as get_engine, registry
 from .. import jobs
+from ..streaming import aclose_quietly, event_data
 
 router = APIRouter(prefix="/hub")
 
@@ -186,7 +187,8 @@ def deployments_list() -> Dict[str, Any]:
             item["estimate"] = {"verdict": "unknown", "headline": str(exc)}
         item["quickcheck"] = quickcheck.latest(dep)
         out.append(item)
-    return {"success": True, "deployments": out, "names": config.names(), "groups": config.groups(), "budget": machine}
+    return {"success": True, "deployments": out, "names": config.names(), "names_before": config.names_before(deps), "groups": config.groups(),
+            "budget": machine}
 
 
 class DeploymentRequest(BaseModel):
@@ -291,6 +293,12 @@ class NameRequest(BaseModel):
 @router.post("/names")
 def names_set(req: NameRequest) -> Dict[str, Any]:
     return _safe(lambda: (config.set_name(req.name, req.deployment), {"names": config.names()})[1])
+
+
+@router.post("/names/undo")
+def names_undo(req: NameRequest) -> Dict[str, Any]:
+    """Point a name back at the deployment it had before its last change."""
+    return _safe(lambda: {"deployment": config.restore_name(req.name), "names": config.names()})
 
 
 class GroupRequest(BaseModel):
@@ -403,20 +411,11 @@ class ClientRequest(BaseModel):
     default: Optional[str] = None
 
 
-def _error_text(value: Any, fallback: str = "The model request failed.") -> str:
-    """The message in an engine's error value, whatever shape it came in (object, string or something else)."""
-    error = value.get("error") if isinstance(value, dict) else None
-    if isinstance(error, dict):
-        return str(error.get("message") or error)
-    return str(error) if error else fallback
-
-
 @router.post("/clients/test")
 async def client_test(req: ClientRequest) -> Dict[str, Any]:
     from starlette.concurrency import run_in_threadpool
 
     from ..hub import proxy
-    import codecs
     import json
 
     from ..hub import routing
@@ -444,41 +443,29 @@ async def client_test(req: ClientRequest) -> Dict[str, Any]:
     response = await run_in_threadpool(proxy.forward, dep_id, "chat", {
         **greeting, "max_tokens": 1024 if reasoning else 256, "stream": True})
     if response.status_code >= 400:
-        try:
-            data = json.loads(response.body)
-        except (TypeError, ValueError):
-            return {"success": False, "error": "The model request failed."}
-        return {"success": False, "error": _error_text(data)}
-    decoder = codecs.getincrementaldecoder("utf-8")()
-    buffer = ""
+        return {"success": False, "error": proxy.error_text(response)}
     parts = []
     reasoned = False  # a model that ignores /no_think can spend the whole test budget reasoning: it still answered
     complete = False
     try:
-        async for chunk in response.body_iterator:
-            buffer += decoder.decode(chunk) if isinstance(chunk, bytes) else chunk
-            buffer = buffer.replace("\r\n", "\n")
-            while "\n\n" in buffer:
-                event, buffer = buffer.split("\n\n", 1)
-                data = "\n".join(line[5:].lstrip() for line in event.split("\n") if line.startswith("data:"))
-                if data == "[DONE]":
-                    complete = True
-                elif data:
-                    try:
-                        parsed = json.loads(data)
-                    except ValueError:
-                        return {"success": False, "error": "The model returned an invalid stream."}
-                    if not isinstance(parsed, dict):
-                        return {"success": False, "error": "The model returned an invalid stream."}
-                    if parsed.get("error"):
-                        return {"success": False, "error": _error_text(parsed)}
-                    for choice in parsed.get("choices") or []:
-                        delta = (choice.get("delta") if isinstance(choice, dict) else None) or {}
-                        parts.append(delta.get("content") or "")
-                        reasoned = reasoned or bool(delta.get("reasoning_content") or delta.get("reasoning"))
+        async for data in event_data(response.body_iterator):
+            if data == "[DONE]":
+                complete = True
+            else:
+                try:
+                    parsed = json.loads(data)
+                except ValueError:
+                    return {"success": False, "error": "The model returned an invalid stream."}
+                if not isinstance(parsed, dict):
+                    return {"success": False, "error": "The model returned an invalid stream."}
+                if parsed.get("error"):
+                    return {"success": False, "error": proxy.error_message(parsed)}
+                for choice in parsed.get("choices") or []:
+                    delta = (choice.get("delta") if isinstance(choice, dict) else None) or {}
+                    parts.append(delta.get("content") or "")
+                    reasoned = reasoned or bool(delta.get("reasoning_content") or delta.get("reasoning"))
     finally:
-        if hasattr(response.body_iterator, "aclose"):
-            await response.body_iterator.aclose()
+        await aclose_quietly(response.body_iterator)
     answer = "".join(parts)
     if not complete:
         return {"success": False, "error": "The model stream ended early."}
@@ -702,6 +689,67 @@ class PickBestRequest(BaseModel):
 def pick_best_route(req: PickBestRequest) -> Dict[str, Any]:
     return _job("get-and-run", f"Best {req.use_case} model for this machine",
                 lambda job: getrun.pick_best(job, req.use_case, req.prefer, req.client_default), f"best:{req.use_case}")
+
+
+# --- is there something better? -------------------------------------------------------------------------
+
+@router.get("/better")
+def better_find(name: str, use_case: Optional[str] = None, prefer: str = "balanced", online: bool = True) -> Dict[str, Any]:
+    """The model behind a name, ranked with the models that would run on this machine."""
+    return _safe(lambda: better.find(name, use_case, prefer, online))
+
+
+class BetterTrialRequest(BaseModel):
+    name: str
+    deployment: Optional[str] = None  # a model that is set up already, or
+    ref: Optional[str] = None  # one to download when needed, as /hub/better and /hub/discover name it
+    engine: Optional[str] = None
+    context: Optional[int] = None
+    use_case: Optional[str] = None
+
+
+@router.post("/better/try")
+def better_try(req: BetterTrialRequest) -> Dict[str, Any]:
+    """Set the other model up next to the one in use and ask both the same questions. The name does not change."""
+    wanted = req.model_dump(include={"deployment", "ref", "engine", "context"})
+    return _job("better", f"Compare {req.name} with {req.deployment or req.ref}",
+                lambda job: better.trial(job, req.name, wanted, req.use_case), f"better:{req.name}")
+
+
+@router.get("/better/last")
+def better_last(name: str) -> Dict[str, Any]:
+    """The last comparison for a name and what came out of it, the questions for the next one, and the job of one that runs now."""
+    running = jobs.active("better", f"better:{name}")
+    return _safe(lambda: {**better.last(name), "questions": state.questions(name), "job": running.id if running else None})
+
+
+class BetterJudgeRequest(BaseModel):
+    name: str
+    at: float  # the comparison's own time, so an answer never lands on a newer one
+    row: int
+    choice: Optional[str] = None  # current, candidate, same, or null to take it back
+
+
+@router.post("/better/judge")
+def better_judge(req: BetterJudgeRequest) -> Dict[str, Any]:
+    return _safe(lambda: better.judge(req.name, req.at, req.row, req.choice))
+
+
+class QuestionRequest(BaseModel):
+    name: str
+    content: Union[str, List[Dict[str, Any]]]  # text, or text and images as a chat message holds them
+    expect: Optional[str] = None  # text a right answer contains; without it you judge
+
+
+@router.post("/questions")
+def question_add(req: QuestionRequest) -> Dict[str, Any]:
+    """Save a question for a name's comparisons. It stays on this machine."""
+    return _safe(lambda: {"questions": better.add_question(req.name, req.content, req.expect)})
+
+
+@router.delete("/questions/{question_id}")
+def question_delete(question_id: int) -> Dict[str, Any]:
+    return _safe(lambda: {"deleted": state.delete_question(question_id)})
 
 
 @router.get("/downloads")

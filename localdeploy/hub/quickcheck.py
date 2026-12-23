@@ -11,23 +11,35 @@ from __future__ import annotations
 import json
 import time
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 
 import requests
 
+from ..jobs import JobCancelled
 from . import config, scheduler, state
 from .engines import get as get_engine, settings_hash
 
 _FILLER = " ".join(f"Note {i}: the cache keeps recent entries and evicts the oldest when it is full." for i in range(400))
 
 
-def _stream(base: str, model: str, headers: Dict[str, str], prompt: str, max_tokens: int, engine: str = "") -> Dict[str, Any]:
-    body = {"model": model, "messages": [{"role": "user", "content": prompt}], "max_tokens": max_tokens, "temperature": 0,
-            "stream": True, "stream_options": {"include_usage": True}, "chat_template_kwargs": {"enable_thinking": False}}
-    if engine == "ollama":  # called directly, not through the proxy: Ollama turns thinking off its own way
-        from .proxy import _thinking_off_for_ollama
+class NoAnswer(RuntimeError):
+    """The model is running, but this question got an error instead of an answer."""
 
-        _thinking_off_for_ollama(body)
+
+def ask(dep_id: str, content: Union[str, List[Dict[str, Any]]], max_tokens: int, job: Any = None, reason: str = "quick check") -> Dict[str, Any]:
+    """One question to a deployment, asked the same way by every check and comparison: the likeliest answer, without
+    thinking, streamed so its speed is known. ``content`` is text, or text and images as a chat message holds them."""
+    dep = config.get_deployment(dep_id)
+    engine = get_engine(dep["engine"])
+    with scheduler.lease(dep_id, reason) as run_info:
+        body = {"model": engine.upstream_model(dep, run_info), "messages": [{"role": "user", "content": content}],
+                "max_tokens": max_tokens, "temperature": 0, "stream": True, "stream_options": {"include_usage": True},
+                "chat_template_kwargs": {"enable_thinking": False}}
+        engine.adapt(body, "chat")  # these go to the engine itself, not through the proxy, which does this for every request
+        return _stream(engine.base_url(dep, run_info).rstrip("/"), body, engine.request_headers(dep), job)
+
+
+def _stream(base: str, body: Dict[str, Any], headers: Dict[str, str], job: Any = None) -> Dict[str, Any]:
     started = time.time()
     first: Optional[float] = None
     chunks = 0
@@ -35,8 +47,10 @@ def _stream(base: str, model: str, headers: Dict[str, str], prompt: str, max_tok
     text: List[str] = []
     with requests.post(f"{base}/v1/chat/completions", json=body, headers=headers, stream=True, timeout=(10, 900)) as resp:
         if not resp.ok:
-            raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:200]}")
+            raise NoAnswer(f"HTTP {resp.status_code}: {resp.text[:200]}")
         for line in resp.iter_lines():
+            if job:
+                job.check_cancel()
             if not line or not line.startswith(b"data:"):
                 continue
             data = line[5:].strip()
@@ -60,7 +74,7 @@ def _stream(base: str, model: str, headers: Dict[str, str], prompt: str, max_tok
     generated = int(usage.get("completion_tokens") or chunks)
     return {"ttft_s": round(first - started, 3), "prompt_tokens": usage.get("prompt_tokens"), "completion_tokens": generated,
             "decode_tps": round((generated - 1) / max(end - first, 1e-3), 1) if generated > 1 else None,
-            "text": "".join(text)}
+            "seconds": round(end - started, 1), "text": "".join(text)}
 
 
 def _quality_tests(count: int = 5) -> List[Any]:
@@ -123,13 +137,13 @@ def run(dep_id: str, job: Any = None, quality: bool = True) -> Dict[str, Any]:
         if job:
             job.update(phase="speed", message="Measuring speed")
         prompt = "Write a Python function that checks whether a string is a palindrome, with a docstring."
-        _stream(base, model, headers, prompt, 64, dep["engine"])  # warm-up: fresh servers fill caches (Strata's expert cache)
-        short = _stream(base, model, headers, prompt, 256, dep["engine"])
+        ask(dep_id, prompt, 64, job)  # warm-up: fresh servers fill caches (Strata's expert cache)
+        short = ask(dep_id, prompt, 256, job)
         context = int(dep.get("context") or 8192)
         # A unique first line, so a prompt cache from an earlier check cannot answer for the prompt reading.
         nonce = f"Session {uuid.uuid4().hex}. "
         long_prompt = nonce + (_FILLER if context >= 16384 else _FILLER[: len(_FILLER) // 4])
-        long = _stream(base, model, headers, long_prompt + "\n\nIn one sentence, what does the cache do?", 32, dep["engine"])
+        long = ask(dep_id, long_prompt + "\n\nIn one sentence, what does the cache do?", 32, job)
         out.update({"decode_tps": short["decode_tps"], "ttft_s": short["ttft_s"],
                     "prefill_tps": round((long["prompt_tokens"] or 0) / max(long["ttft_s"], 1e-3), 1) if long["prompt_tokens"] else None,
                     "long_prompt_tokens": long["prompt_tokens"]})
@@ -142,9 +156,10 @@ def run(dep_id: str, job: Any = None, quality: bool = True) -> Dict[str, Any]:
             scores = []
             for test in _quality_tests():
                 try:
-                    answer = _stream(base, model, headers, test.prompt, min(1024, max(256, test.max_output_tokens * 2)),
-                                     dep["engine"])
+                    answer = ask(dep_id, test.prompt, min(1024, max(256, test.max_output_tokens * 2)), job)
                     score = float(test.grader(benchmark.strip_thinking_tags(answer["text"])))
+                except JobCancelled:
+                    raise
                 except Exception as exc:  # noqa: BLE001 - one failed question scores zero, it does not stop the check
                     score = 0.0
                     if job:

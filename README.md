@@ -54,7 +54,7 @@ and its runtime. You can use the downloaded model offline.
    and starts the model on your computer.
 5. When **Open Chat** appears, click it and type a message or select an example question.
 
-LocalDeploy pins its dependencies. To give it its own Python environment, use
+To give it its own Python environment, use
 `pipx install localdeploy` or `uv tool install localdeploy`. On Windows without Python,
 download the [repository ZIP](https://github.com/oney-erge/LocalDeploy/archive/refs/heads/main.zip),
 unzip it and double-click `run.bat` to start the installer. CPU-only machines can run smaller

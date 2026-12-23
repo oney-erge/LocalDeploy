@@ -122,7 +122,7 @@ For each model it shows size, what deleting it would free (Ollama tags that shar
 
 ## Quality check
 
-Settings → Quantization quality check sends the same benchmark tests, with greedy decoding, to a reference and to a candidate. The reference is normally the BF16 original through Afterimage; the candidate is a quant. The report (`reports/quality-*.json`) gives both scores, the difference and how many answers were identical. Example: Qwen3-0.6B BF16 scored 0.25, Q4_K_M 0.125, 4 of 8 answers identical. A small test count shows large losses, not fine differences.
+Settings → Quantization quality check sends the same benchmark tests, with greedy decoding, to a reference and to a candidate. The reference is normally the BF16 original through Afterimage; the candidate is a quant. Each model answers all questions before the other one is loaded. The report (`reports/quality-*.json`) gives both scores, the difference and how many answers were identical. Example: Qwen3-0.6B BF16 scored 0.25, Q4_K_M 0.125, 4 of 8 answers identical. A small test count shows large losses, not fine differences.
 
 ## Discover and recommendations
 
@@ -213,6 +213,19 @@ without reasoning, and turned reasoning on for a request to prove that there are
   "reasoning": true, "guard": {"action": "flag"}}}}
 ```
 
+## Is there something better?
+
+New models appear every week. This answers whether one of them is worth switching to, for one name, on your machine and with your questions. Open it from **Run**, next to each name, or use `localdeploy better local/coder`.
+
+1. **Find.** The model behind the name is ranked with the models that would run here, by the same rules as Discover's recommendations. A model counts as the same one however it is packaged (`qwen3.5:9b`, or a GGUF file in a folder of yours).
+2. **Compare.** The other model is downloaded when needed and set up as a deployment of its own. Both get the same questions, one model after the other, at temperature 0 and without thinking. The name still points at the old model, and if the new one cannot start, its deployment is removed again.
+3. **Judge.** A question with an expected text is graded: the answer is right when it contains it. For the others you choose the better answer, and the page shows which model wrote which only after you chose. Without questions of your own, six graded built-in ones are used.
+4. **Switch.** One click points the name at the new model, and one click points it back. Going back works after any change to a name, also one made by the setup wizard or by hand.
+
+The result says how many questions each model did better on, how fast it writes and how much memory it uses. With few questions, a small difference can be chance. LocalDeploy calls a model better only when chance alone would give such a result less than one time in ten, for example 4 questions better and none worse.
+
+Your questions and the last comparison for each name are kept in `hub.sqlite3` on this machine. Limits: at most 20 questions for each name, only chat models, and a question is one message without the conversation before it. The built-in questions have no images, so comparing models for `local/vision` needs questions of your own: send a picture in Chat and keep the message with its bookmark.
+
 ## Measuring on this machine
 
 | Check | What it does |
@@ -237,7 +250,7 @@ Connecting apps, including the Ollama-compatible API: [CLIENTS.md](CLIENTS.md). 
 
 - **One GPU.** The scheduler assumes a single GPU.
 - **Approximate footprints.** VRAM per llama.cpp process is measured as the change in GPU memory around its start, because Windows does not report per-process GPU memory. A start where llama.cpp had to put part of the model in RAM is recorded separately.
-- **Ollama's context is server-wide** (`OLLAMA_CONTEXT_LENGTH`). Its OpenAI endpoint cannot set it per request.
+- **A context window or a repeat penalty set for an Ollama model is a tag of its own.** Ollama's OpenAI and Anthropic APIs take neither with a request; they use the ones in the model's parameters. So a deployment with a context runs from a tag such as `qwen3:8b-localdeploy-ctx32768`, which shares the model's files (it adds 18 bytes) and which `ollama list` shows. LocalDeploy leaves these tags out of its own lists and removes them with the model. Models without a context of their own use Ollama's server-wide `OLLAMA_CONTEXT_LENGTH`.
 - **Ollama library browsing parses ollama.com's pages** (there is no official search API). A bundled snapshot answers when the site changes or cannot be reached.
 - **WSL builds of llama.cpp variants** (`settings.runtime: "wsl"`, for example ik_llama.cpp) compile CUDA kernels inside WSL. Keep the parallel jobs low (2–3) while a large model holds most of the RAM; with 6 jobs the WSL VM ran out of memory on this machine. The engine reads each build's own `--help`, so flags it lacks are left out and its spelling is used (ik_llama.cpp's `--fit` is a switch, and its MTP type is `mtp`).
 - **ik_llama.cpp is not faster here for models that fit on the GPU.** Qwen3.6 35B-A3B Q4_K_M on the RTX 5090 (2026-12-03): llama.cpp b12931 on Windows generated 460 tok/s with MTP and 288 without, and read prompts at 8,261–9,686 tok/s; ik_llama.cpp e7742f5 in WSL generated 206 tok/s and read prompts at 2,504 tok/s, and took 129 s to load the file through `/mnt/c` against 11 s.

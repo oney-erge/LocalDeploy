@@ -6,7 +6,6 @@ backends, only loopback URLs are ever contacted.
 """
 from __future__ import annotations
 
-import base64
 import json
 import os
 import threading
@@ -16,7 +15,7 @@ from typing import Any, Dict, Iterator, List, Optional, Tuple
 import requests
 
 from ..machine import loopback
-from ..utils import BackendCallError, get_backend_base_url, is_loopback_url, strip_trailing_slash
+from ..utils import BackendCallError, get_backend_base_url, image_type, is_loopback_url, strip_trailing_slash
 
 DEFAULT_BASE_URL = "http://127.0.0.1:8080"
 # Strata's /health answers while the model is still loading; these words mean "not yet".
@@ -140,20 +139,6 @@ def strata_error_message(response: requests.Response) -> str:
     return f"Strata request failed with HTTP {response.status_code}. Details: {text}"
 
 
-def _mime_for_b64(data: str) -> str:
-    try:
-        head = base64.b64decode(data[:32] + "=" * (-len(data[:32]) % 4))
-    except Exception:  # noqa: BLE001
-        return "image/png"
-    if head.startswith(b"\xff\xd8"):
-        return "image/jpeg"
-    if head.startswith(b"GIF8"):
-        return "image/gif"
-    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
-        return "image/webp"
-    return "image/png"
-
-
 def reasoning_fields(profile: Dict[str, Any]) -> Dict[str, Any]:
     """Map the profile's reasoning policy onto Strata's request fields.
 
@@ -179,7 +164,7 @@ def build_payload(prepared: Dict[str, Any], stream: bool = False) -> Dict[str, A
     if images:
         parts: List[Dict[str, Any]] = [{"type": "text", "text": prepared["prompt"]}]
         for image in images:
-            parts.append({"type": "image_url", "image_url": {"url": f"data:{_mime_for_b64(image)};base64,{image}"}})
+            parts.append({"type": "image_url", "image_url": {"url": f"data:{image_type(image)};base64,{image}"}})
         messages.append({"role": "user", "content": parts})
     else:
         messages.append({"role": "user", "content": prepared["prompt"]})

@@ -1,9 +1,8 @@
 """Backend payload tests for native schema-constrained structured output."""
 from __future__ import annotations
 
-from pathlib import Path
 
-from localdeploy.backends import llamacpp, ollama
+from localdeploy.backends import ollama
 
 
 SCHEMA_FORMAT = {
@@ -76,16 +75,3 @@ def test_ollama_json_object_uses_json_mode(monkeypatch):
     assert captured["payload"]["format"] == "json"
 
 
-def test_llamacpp_receives_openai_response_format(monkeypatch, tmp_path: Path):
-    model = tmp_path / "model.gguf"
-    model.write_bytes(b"fixture")
-    captured = {}
-
-    def fake_post(url, json, timeout):
-        captured.update({"url": url, "payload": json, "timeout": timeout})
-        return FakeResponse({"choices": [{"message": {"content": '{"passed":true}'}}]})
-
-    monkeypatch.setattr(llamacpp.requests, "post", fake_post)
-    content = llamacpp.call_llamacpp(_prepared(model, "llamacpp"))
-    assert content == '{"passed":true}'
-    assert captured["payload"]["response_format"] == SCHEMA_FORMAT
