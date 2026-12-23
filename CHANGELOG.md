@@ -32,6 +32,10 @@ All notable changes to this project should be documented here.
   one message, ignored `think`, and held a streamed answer back until it was complete. For Ollama it reported an answer cut
   off at the token limit as finished, and could not stream on the Anthropic API.
 - **The Anthropic API works with every engine**, also for names on vLLM or on a server of your own, which answered "501".
+- **Structured output is more often right.** With `response_format`, engines force the shape of the answer without telling the
+  model about it. LocalDeploy now shows the model the schema, for every name and profile; only llama.cpp profiles got a
+  description before. On a small test (16 questions, Qwen3.5 0.8B) that raised the correct answers from 6 to 12.
+  `{"type": "text"}` no longer asks for JSON.
 - **A conversation that is too long is reported in the words agents know**, for names too, so they shorten it and go on.
 - **Ollama profiles, what is different:** a request's `context_limit`, `keep_alive` and `repeat_penalty` no longer change how
   the model runs on the OpenAI API (the profile's values do; `/chat` still takes them), a `max_tokens` above the profile's

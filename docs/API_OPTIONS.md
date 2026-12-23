@@ -85,7 +85,10 @@ The answer arrives as the model writes it, on every engine. A request that is re
 ### Structured output
 
 Pass OpenAI-style `response_format` to request JSON or schema-constrained output. LocalDeploy forwards it to the engine,
-which enforces it; for llama.cpp profiles it also describes the schema to the model in the last question. Clients must still parse and validate the result;
+which enforces it, and also adds the schema to the last question, because engines do not show it to the model. A model that sees
+it knows what each field means: of 16 short questions Qwen3.5 0.8B answered 6 correctly with the schema only enforced and 12
+with the schema shown. Of a schema above 4,000 characters the deepest details are left out. `"show_schema": false` in a
+deployment or a profile turns this off. Clients must still parse and validate the result;
 application-level retry or rejection remains necessary if a backend/model returns semantically invalid data.
 
 ### Tool calls

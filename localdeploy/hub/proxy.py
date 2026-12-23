@@ -181,34 +181,40 @@ def profile_target(model: Optional[str]) -> str:
     return name
 
 
-def response_format_instruction(response_format: Dict[str, Any]) -> str:
-    format_type = response_format.get("type")
-    if format_type == "json_schema":
-        json_schema = response_format.get("json_schema") or {}
-        schema = json_schema.get("schema") or {}
-        required = schema.get("required") or []
-        properties = schema.get("properties") or {}
-        property_lines = []
-        for key, details in properties.items():
-            if isinstance(details, dict):
-                value_type = details.get("type", "value")
-                description = details.get("description")
-                suffix = f" - {description}" if description else ""
-                property_lines.append(f"- {key}: {value_type}{suffix}")
-            else:
-                property_lines.append(f"- {key}")
-        return (
-            "Return only valid JSON. Do not use markdown or code fences. "
-            "Return a data object that conforms to this schema; do not return the schema itself. "
-            f"Required keys: {', '.join(required) if required else 'use the schema properties'}. "
-            f"Properties:\n{chr(10).join(property_lines) if property_lines else json.dumps(properties, ensure_ascii=False)}"
-        )
-    if format_type == "json_object":
-        return "Return only one valid JSON object. Do not use markdown or code fences."
-    return (
-        "Return only valid JSON when possible. Do not use markdown or code fences. "
-        f"Response format request: {json.dumps(response_format, ensure_ascii=False)}"
-    )
+_SCHEMA_ROOM = 4000  # characters of a schema that are shown to the model, about 1,000 tokens
+_NESTED = {"properties", "$defs", "definitions", "items", "prefixItems", "anyOf", "oneOf", "allOf"}
+
+
+def _outline(schema: Any, depth: int) -> Any:
+    """A JSON schema down to ``depth`` levels; below that a value keeps its type, description and choices."""
+    if isinstance(schema, list):
+        return [_outline(part, depth) for part in schema]
+    if not isinstance(schema, dict):
+        return schema
+    out: Dict[str, Any] = {}
+    for key, value in schema.items():
+        if key in _NESTED:
+            if depth:
+                named = isinstance(value, dict) and key in ("properties", "$defs", "definitions")
+                out[key] = {name: _outline(part, depth - 1) for name, part in value.items()} if named else _outline(value, depth - 1)
+        elif key not in ("title", "$schema"):
+            out[key] = value
+    return out
+
+
+def _wanted_format(response_format: Dict[str, Any]) -> Optional[str]:
+    """What an answer must look like, in words for the model. Engines enforce a schema without showing it, so the model
+    knows neither what a field means nor that it exists until it has to fill it in. Of 16 questions a 0.8B model answered
+    6 correctly with the schema only enforced and 12 with the schema shown (docs/API_OPTIONS.md, "Structured output")."""
+    if response_format.get("type") not in ("json_schema", "json_object"):
+        return None
+    schema = (response_format.get("json_schema") or {}).get("schema") or response_format.get("schema")
+    if isinstance(schema, dict):
+        for depth in (8, 4, 3, 2, 1):
+            shown = json.dumps(_outline(schema, depth), ensure_ascii=False, separators=(",", ":"))
+            if len(shown) <= _SCHEMA_ROOM:
+                return f"Answer with JSON only. It must match this JSON schema:\n{shown}"
+    return "Answer with one JSON object only."
 
 
 _LOCAL_ONLY = {"profile", "context_limit", "safe_mode", "allow_clamp", "timeout_seconds", "keep_alive"}
@@ -282,14 +288,14 @@ def _image_problem(messages: Any, allowed: Tuple[Optional[int], Optional[str]]) 
     return None
 
 
-def _describe_schema(messages: List[Dict[str, Any]], response_format: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Say in the last question what the answer must look like. The engine enforces a schema without showing it to the model."""
-    last = next((i for i in range(len(messages) - 1, -1, -1) if messages[i].get("role") == "user"), None)
-    if last is None:
+def _show_format(messages: List[Any], response_format: Dict[str, Any]) -> List[Any]:
+    """Say in the last question what the answer must look like. What comes before stays as it is, and with it what the
+    engine has cached."""
+    text = _wanted_format(response_format)
+    last = next((i for i in range(len(messages) - 1, -1, -1) if isinstance(messages[i], dict) and messages[i].get("role") == "user"), None)
+    if not text or last is None:
         return messages
-    text, content = response_format_instruction(response_format), messages[last].get("content")
-    said = [*content, {"type": "text", "text": text}] if isinstance(content, list) else f"{content or ''}\n\n{text}".strip()
-    return [*messages[:last], {**messages[last], "content": said}, *messages[last + 1:]]
+    return [*messages[:last], {**messages[last], "content": _joined(messages[last].get("content") or "", text)}, *messages[last + 1:]]
 
 
 def forward(dep_id: str, api: str, body: Dict[str, Any]) -> Response:
@@ -385,8 +391,8 @@ def forward(dep_id: str, api: str, body: Dict[str, Any]) -> Response:
         for key, value in defaults.items():
             if key != "repeat_penalty" or engine.takes_repeat_penalty:
                 upstream_body.setdefault(key, value)  # a client's own choice always wins
-        if dep.get("describe_schema") and api == "chat" and isinstance(upstream_body.get("response_format"), dict):
-            upstream_body["messages"] = _describe_schema(upstream_body.get("messages") or [], upstream_body["response_format"])
+        if dep.get("show_schema", True) and api == "chat" and isinstance(upstream_body.get("response_format"), dict):
+            upstream_body["messages"] = _show_format(upstream_body["messages"], upstream_body["response_format"])
         if api == "chat" and isinstance(upstream_body.get("messages"), list):
             upstream_body["messages"] = one_system_message(upstream_body["messages"])
         elif anthropic and isinstance(upstream_body.get("messages"), list):  # its opening system text has a field of its own

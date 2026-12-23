@@ -101,12 +101,28 @@ def test_the_profile_speaks_where_the_client_is_silent(engine):
     assert engine[-1]["timeout"][1] == 60 and "timeout_seconds" not in engine[-1]["body"]
 
 
-def test_the_model_is_told_what_a_structured_answer_must_look_like(engine):
-    """The engine enforces the schema without showing it to the model, and the field's meaning is only in the schema."""
-    _chat(content="Bob is 5.", response_format=SCHEMA, context_limit=8192, allow_clamp=True)
+@pytest.mark.parametrize("profile", ["seeing", "small", "studio"])
+def test_the_model_is_shown_what_a_structured_answer_must_look_like(engine, profile):
+    """Every engine enforces the schema without showing it to the model, and what a field means is only in the schema."""
+    turns = [{"role": "user", "content": "My name is Ada."}, {"role": "assistant", "content": "Hi."}, {"role": "user", "content": "Bob is 5."}]
+    _chat(profile, messages=turns, response_format=SCHEMA, context_limit=8192, allow_clamp=True)
     body = engine[-1]["body"]
-    assert body["response_format"] == SCHEMA and body["messages"][0]["content"].startswith("Bob is 5.\n\nReturn only valid JSON.")
-    assert "- age: integer - in years" in body["messages"][0]["content"] and "context_limit" not in body
+    assert body["response_format"] == SCHEMA and body["messages"][:2] == turns[:2] and "context_limit" not in body
+    said, _, shown = body["messages"][2]["content"].partition("\n\nAnswer with JSON only. It must match this JSON schema:\n")
+    assert said == "Bob is 5." and json.loads(shown) == SCHEMA["json_schema"]["schema"]
+    _chat(profile, response_format={"type": "text"})
+    assert engine[-1]["body"]["messages"] == [{"role": "user", "content": "hi"}], "plain text was asked for"
+
+
+def test_a_large_schema_is_shown_without_its_deepest_details():
+    leaf = {"type": "object", "properties": {f"f{i}": {"type": "string", "description": "x" * 40} for i in range(30)}}
+    steps = {"type": "array", "description": "what to do", "items": {"type": "object", "properties": {f"tool{i}": leaf for i in range(20)}}}
+    schema = {"type": "object", "title": "Plan", "properties": {"steps": steps, "title": {"type": "string", "enum": ["a", "b"]}}, "required": ["steps"]}
+    text = proxy._wanted_format({"type": "json_schema", "json_schema": {"schema": schema}})  # noqa: SLF001
+    shown = json.loads(text.split("\n", 1)[1])
+    assert len(text) < 4100 and len(json.dumps(schema)) > 40000
+    assert shown["required"] == ["steps"] and shown["properties"]["title"] == {"type": "string", "enum": ["a", "b"]}, "a field may be called title"
+    assert shown["properties"]["steps"]["description"] == "what to do" and "tool3" in json.dumps(shown) and "f3" not in json.dumps(shown)
 
 
 def test_a_streamed_answer_arrives_in_pieces(engine):
