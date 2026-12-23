@@ -528,7 +528,6 @@ def test_an_agents_request_shows_on_every_page_until_the_user_answers(ui, config
         page.set_viewport_size({"width": 360, "height": 800})
         assert page.evaluate("document.documentElement.scrollWidth") <= 360, "the card fits a phone"
         page.set_viewport_size({"width": 1440, "height": 1000})
-        ui.shot("agent-request")
         card.get_by_role("button", name="No", exact=True).click()
         card.wait_for(state="detached")
         assert stopped == [] and page.title() == "LocalDeploy"
@@ -547,6 +546,31 @@ def test_an_agents_request_shows_on_every_page_until_the_user_answers(ui, config
         assert approvals.rules() == {"get_and_run": "ask", "start_model": "ask", "stop_model": "never"}
     finally:
         config.delete_deployment("asked-for")
+
+
+def test_estimates_are_shown_next_to_what_was_measured_and_saved_as_a_file(ui):
+    def pair(expected, measured):
+        return {"expected": expected, "measured": measured, "off_percent": round(100 * (expected - measured) / measured)}
+
+    shared = {"format": "localdeploy-estimates-1", "models": [{"quant": "Q4_K_M"}]}
+    ui.fake_json("**/hub/accuracy", {"success": True, "typical": {"memory": 7, "speed": 12}, "too_low": {"off_percent": -9, "deployment": "coder"}, "shared": shared,
+                                     "rows": [{"deployment": "coder", "engine": "llamacpp", "context": 32768, "placement": "gpu", "details": {"params_b": 9, "quant": "Q4_K_M"},
+                                               "vram_mb": pair(6700, 7363), "ram_mb": None, "speed_tps": pair(58, 52)}]})
+    page = ui.open("benchmark")
+    page.get_by_role("tab", name="Estimates").click()
+    card = page.get_by_test_id("estimates")
+    card.get_by_text("Half of the memory estimates are within 7%.").wait_for()
+    text = card.inner_text()
+    assert "coder, by 9%" in text and "6.5 GB → 7.2 GB -9%" in text and "+12%" in text and "9B · Q4_K_M · 32K context" in text
+    with page.expect_download() as download:
+        card.get_by_role("button", name="Save as a file").click()
+    assert download.value.suggested_filename == "localdeploy-estimates.json"
+    assert json.loads(Path(download.value.path()).read_text(encoding="utf-8")) == shared
+
+    ui.fake_json("**/hub/accuracy", {"success": True, "rows": [], "typical": {"memory": None, "speed": None}, "too_low": None, "shared": shared})
+    page.reload(wait_until="networkidle")
+    page.get_by_role("tab", name="Estimates").click()
+    page.get_by_text("Nothing measured yet.").wait_for()
 
 
 def test_clients_connect_and_snippets(ui):

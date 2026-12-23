@@ -38,6 +38,7 @@ Everything the web UI's pages use.
 
 | Method | Path | What it does |
 | --- | --- | --- |
+| `GET` | `/hub/accuracy` | Expected against measured memory and speed for every model measured here, and what a file of it would contain. |
 | `GET` | `/hub/agents` | The requests that wait for the user's answer, and the rule for each kind of change (ask, allow or never). |
 | `POST` | `/hub/agents/requests` | Ask for a change on an agent's behalf. It waits for the user unless a rule already answers it. |
 | `GET` | `/hub/agents/requests/{request_id}` |  |

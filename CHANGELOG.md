@@ -19,6 +19,13 @@ All notable changes to this project should be documented here.
   same way everywhere.
 - **Two files with long, similar names** could get the same deployment, so that getting the second replaced the first.
 
+### How good are the estimates?
+
+- **Benchmark has an Estimates page:** the memory and speed LocalDeploy expected of each model, next to what was measured when
+  it ran on your computer. You can save the numbers as a file and attach it to a report on GitHub, which is how estimates
+  get better for computers like yours. The file has no names, paths or prompts, and LocalDeploy sends nothing. The routes
+  `/system/community/preview` and `/system/community/export`, which no page used, go away in the next release.
+
 ### Agents ask before they change something
 
 - **An agent can now ask to download, start or stop a model, and you decide in LocalDeploy.** The request shows on every page,

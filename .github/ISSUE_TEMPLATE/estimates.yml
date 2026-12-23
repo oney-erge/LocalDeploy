@@ -1,0 +1,21 @@
+name: Estimates on my computer
+description: Share how close LocalDeploy's memory and speed estimates came, so they get better for your kind of computer.
+title: "[Estimates]: "
+labels: ["estimates"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        In LocalDeploy, open **Benchmark → Estimates** and choose **Save as a file**. It has your GPU, your memory, the models' sizes and the numbers. It has no names, paths or prompts; the page shows everything in it.
+  - type: textarea
+    id: file
+    attributes:
+      label: The file
+      description: Drag localdeploy-estimates.json here, or paste its content.
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything unusual about this computer?
+      description: For example two GPUs, a power limit, an external GPU, or other programs that were using the GPU.

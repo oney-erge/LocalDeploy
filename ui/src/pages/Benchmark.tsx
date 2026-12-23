@@ -7,6 +7,7 @@ import { api, ok, postEventStream, type DeploymentsResponse, type Job } from "..
 import { ago, tps } from "../lib/format";
 import { Badge, Button, Card, CardTitle, Field, Input, Select, Spinner, Tabs, Textarea } from "../components/ui";
 import { Empty, ErrorNote, JobView, PageHeader } from "../components/common";
+import { Estimates } from "./Estimates";
 
 type Pack = { id: string; label: string; description: string; categories: string[]; test_count: number };
 
@@ -471,7 +472,7 @@ export default function BenchmarkPage() {
   const [tab, setTab] = useState("suites");
   return (
     <>
-      <PageHeader title="Benchmark" hint="Measure models on this machine: graded suites, a one-minute check, side-by-side comparison, and the quality a quantization costs." />
+      <PageHeader title="Benchmark" hint="Measure models on this machine: graded suites, a one-minute check, side-by-side comparison, the quality a quantization costs, and how good LocalDeploy's own estimates are." />
       <Tabs
         label="Benchmark type"
         value={tab}
@@ -481,12 +482,14 @@ export default function BenchmarkPage() {
           { id: "quick", label: "Quick check" },
           { id: "compare", label: "Compare" },
           { id: "quality", label: "Quality vs original" },
+          { id: "estimates", label: "Estimates" },
         ]}
       >
         {tab === "suites" && <Suites />}
         {tab === "quick" && <QuickCheck />}
         {tab === "compare" && <Compare />}
         {tab === "quality" && <Quality />}
+        {tab === "estimates" && <Estimates />}
       </Tabs>
     </>
   );

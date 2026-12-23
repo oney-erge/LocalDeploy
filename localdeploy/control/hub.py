@@ -7,7 +7,7 @@ from typing import Any, Callable, Dict, List, Optional, Union
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
-from ..hub import (approvals, better, browse, clients, config, doctor, downloads, estimator, getrun, library, ollama_settings, presets, quality,
+from ..hub import (accuracy, approvals, better, browse, clients, config, doctor, downloads, estimator, getrun, library, ollama_settings, presets, quality,
                    quickcheck, recommender, scheduler, state, tune)
 from ..hub import catalog
 from ..hub.engines import EngineError, get as get_engine, registry
@@ -599,6 +599,12 @@ def events_list(limit: int = 100) -> Dict[str, Any]:
 @router.get("/measurements")
 def measurements_list(deployment: Optional[str] = None) -> Dict[str, Any]:
     return {"success": True, "measurements": state.measurements(deployment)}
+
+
+@router.get("/accuracy")
+def accuracy_report() -> Dict[str, Any]:
+    """Expected against measured memory and speed for every model measured here, and what a file of it would contain."""
+    return _safe(accuracy.report)
 
 
 @router.get("/jobs/{job_id}")
