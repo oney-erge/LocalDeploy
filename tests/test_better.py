@@ -69,7 +69,7 @@ def server(tmp_path, monkeypatch):
 def client(server):
     import api_server
 
-    return TestClient(api_server.app, client=("127.0.0.1", 50000))
+    return TestClient(api_server.app)
 
 
 def _tried(client, **wanted) -> dict:
