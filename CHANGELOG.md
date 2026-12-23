@@ -14,6 +14,12 @@ All notable changes to this project should be documented here.
 - **A context window too small for an agent** is said before it starts: Claude Code and Codex send 16,000 to 19,000 tokens
   before your first word.
 
+### Installing
+
+- **LocalDeploy installs next to other Python packages.** It asked for one exact version of each dependency, which clashed with
+  anything else in the environment. It now accepts ranges, and CI runs the tests with the oldest, the exact and the newest
+  versions. The launchers and the Docker image keep the exact versions of `requirements.txt`.
+
 ### For programs that use LocalDeploy
 
 - **A list of stable answers** (docs/API_OPTIONS.md, "Stable for other programs"), each checked by a test.

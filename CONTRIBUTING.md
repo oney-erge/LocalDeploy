@@ -25,9 +25,9 @@ npm run build    # typechecks, then writes localdeploy/web/; commit it with the 
 `pytest tests/test_ui_playwright.py` drives every page in Chromium against the real gateway;
 `UPDATE_SCREENSHOTS=1` also refreshes `docs/screenshots/`.
 
-Install an editable development checkout with `pip install -e . --group dev` (pip 25.1+). Runtime pins live
-in `requirements.txt` and are also used as the package dependencies through `pyproject.toml`,
-so there is one runtime dependency list. Bump `localdeploy/__init__.py::__version__` and add a
+Install an editable development checkout with `pip install -e . --group dev` (pip 25.1+). `pyproject.toml`
+says which versions of each dependency the package works with; `requirements.txt` holds the exact ones the
+launchers, Docker and most CI jobs install, and a test keeps them within the ranges. Bump `localdeploy/__init__.py::__version__` and add a
 `CHANGELOG.md` section together; a test enforces that they match.
 
 The smoke test covers Python syntax, `config.example.json`, PowerShell parse checks, import-time API validation, and optional local HTTP routes if the API is already running. It does not require Ollama models to be pulled.

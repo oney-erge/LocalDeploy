@@ -56,10 +56,20 @@ def test_changelog_covers_current_version():
     )
 
 
-def test_runtime_dependencies_have_one_source():
-    pyproject = (PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    assert 'dynamic = ["version", "dependencies"]' in pyproject
-    assert 'dependencies = { file = ["requirements.txt"] }' in pyproject
+def test_the_exact_versions_are_within_the_ranges_of_the_package():
+    """pyproject.toml says what LocalDeploy works with, requirements.txt what the launchers, Docker and CI install."""
+    import tomllib
+
+    from packaging.requirements import Requirement
+
+    pyproject = tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    ranges = {r.name: r.specifier for r in map(Requirement, pyproject["project"]["dependencies"])}
+    exact = {r.name: r.specifier for r in map(Requirement, (PROJECT_ROOT / "requirements.txt").read_text(encoding="utf-8").split())}
+    assert set(ranges) == set(exact), "a dependency is in one list and not in the other"
+    for name, pin in exact.items():
+        (version,) = pin
+        assert version.operator == "==" and ranges[name].contains(version.version), f"{name}{pin} is outside {name}{ranges[name]}"
+        assert {s.operator for s in ranges[name]} == {">=", "<"}, name
     assert not (PROJECT_ROOT / "requirements-dev.txt").exists()
 
 
