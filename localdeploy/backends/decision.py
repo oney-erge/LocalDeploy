@@ -23,11 +23,13 @@ when a decision profile is first used: ``pip install -r requirements-decision.tx
 from __future__ import annotations
 
 import atexit
+import gc
 import os
 import re
 import shutil
 import socket
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -132,6 +134,8 @@ def _validate_question(name: Any, question: Any) -> None:
 class _Adapter:
     """One loaded decision model. ``decide`` returns ``{"answers": ..., "usage": ...}``."""
 
+    runs_here = True  # its memory is LocalDeploy's to give back
+
     def __init__(self, profile_name: str, profile: Dict[str, Any]) -> None:
         self.profile_name = profile_name
         self.profile = profile
@@ -145,7 +149,8 @@ class _Adapter:
         raise NotImplementedError
 
     def stop(self) -> None:
-        """Release anything the adapter started (a server process). Most adapters hold nothing."""
+        """Give back what the model holds: a server process, or the memory PyTorch took. ``load`` starts over."""
+        self.loaded = False
 
     def describe(self) -> Dict[str, Any]:
         return {"profile": self.profile_name, "loaded": self.loaded}
@@ -156,6 +161,14 @@ def _require(module: str) -> Any:
         return __import__(module)
     except ModuleNotFoundError as exc:
         raise DecisionUnavailable(f"{INSTALL_HINT} (missing: {exc.name})") from exc
+
+
+def _release_torch() -> None:
+    """PyTorch keeps the memory of a model that is gone for the next one; hand it back to the system."""
+    gc.collect()
+    torch = sys.modules.get("torch")
+    if torch is not None and torch.cuda.is_available():
+        torch.cuda.empty_cache()
 
 
 def _pick_device(torch: Any, wanted: str) -> str:
@@ -228,6 +241,11 @@ class D1Adapter(_Adapter):
                     return self._one_at_a_time(state, questions)
                 raise
 
+    def stop(self) -> None:
+        super().stop()
+        self.model = None
+        _release_torch()
+
     def _one_at_a_time(self, state: Any, questions: Dict[str, Any]) -> Dict[str, Any]:
         answers: Dict[str, Any] = {}
         usage = {"input_tokens": 0, "output_tokens": 0}
@@ -272,6 +290,11 @@ class LayaAdapter(_Adapter):
         usage = result.get("usage") or {}
         return {"answers": result["answers"], "usage": usage}
 
+    def stop(self) -> None:
+        super().stop()
+        self.router = None
+        _release_torch()
+
     def describe(self) -> Dict[str, Any]:
         info = super().describe()
         if self.loaded:
@@ -282,6 +305,7 @@ class LayaAdapter(_Adapter):
 class HttpAdapter(_Adapter):
     """Forward to another ``/v1/systemone`` server on this machine."""
 
+    runs_here = False
     send_model = True  # a server hosting several models picks one by name; llama-server hosts exactly one
 
     def load(self) -> None:
@@ -450,6 +474,7 @@ class LlamaCppAdapter(HttpAdapter):
     ``model_id``, LocalDeploy makes that smaller file once from the repository's BF16 file and uses it.
     """
 
+    runs_here = True
     send_model = False
 
     def __init__(self, profile_name: str, profile: Dict[str, Any]) -> None:
@@ -698,6 +723,8 @@ def decide(profile_name: str, profile: Dict[str, Any], state: Any, questions: Di
     loaded_at = time.perf_counter()
     with adapter.lock:
         try:
+            if not adapter.loaded:  # unloaded since it was looked up
+                adapter.load()
             result = adapter.decide(state, questions)
         except (DecisionError, DecisionUnavailable, DecisionRequestError):
             raise
@@ -720,6 +747,17 @@ def status() -> List[Dict[str, Any]]:
     """What is currently loaded, for /health. Never loads anything."""
     with _registry_lock:
         return [adapter.describe() for adapter in _adapters.values() if adapter.loaded]
+
+
+def unload(profile_name: Optional[str] = None) -> List[str]:
+    """Give back the memory of one model, or of all, each after the answer it is giving. The next question loads it again.
+    A server that somebody else runs is left alone. Returns the profiles that were unloaded."""
+    with _registry_lock:
+        found = [a for a in _adapters.values() if a.loaded and a.runs_here and profile_name in (None, a.profile_name)]
+    for adapter in found:
+        with adapter.lock:
+            adapter.stop()
+    return sorted({adapter.profile_name for adapter in found})
 
 
 def reset() -> None:

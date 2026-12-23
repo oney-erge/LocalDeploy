@@ -91,6 +91,8 @@ All notable changes to this project should be documented here.
 
 - **A setting is saved while pages are open.** Windows does not replace a file that somebody is reading, so with several requests
   at once saving could fail with "Could not write config.json", and a request could end with an error 500 in that moment.
+- **Free memory also unloads decision models**, and `/models/stop` can stop one. They stayed loaded until LocalDeploy closed, on
+  the graphics card too, and `/models/stop` answered that LocalDeploy does not manage that process.
 - **Home's Monitor lists the newest requests.** It showed the oldest six of the last fifty.
 - **`GET /profiles` no longer returns a profile's API key.**
 

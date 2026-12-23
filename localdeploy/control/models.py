@@ -34,7 +34,7 @@ from .. import internet
 from ..streaming import ClosingStreamingResponse as StreamingResponse  # ends the work when the browser leaves
 from pydantic import BaseModel
 
-from ..backends import llamacpp_managed
+from ..backends import decision, llamacpp_managed
 from ..backends.llamacpp import llama_health
 from ..strata import cli as strata_cli
 from ..strata import runtime as strata_runtime
@@ -794,6 +794,9 @@ def models_stop(req: StopRequest) -> Dict[str, Any]:
         return {"success": False, "error": str(exc)}
     if backend == "strata":
         return _stop_strata(req.profile)
+    if backend == decision.DECISION_BACKEND:
+        decision.unload(req.profile)
+        return {"success": True, "backend": backend, "status": "unloaded", "confirmed": True, "stopped": req.profile}
     if backend != "ollama":
         if req.profile and llamacpp_managed.is_managed(profile):
             try:
@@ -890,8 +893,8 @@ def models_free() -> Dict[str, Any]:
     """Unload every model LocalDeploy has loaded (the 'free memory' reset): Ollama's, Strata, and the servers it started.
 
     A person freeing the GPU for something else (a game) means every model LocalDeploy has loaded: Ollama models, a
-    Strata deploy, and the llama.cpp, vLLM and Afterimage servers LocalDeploy started; they start again on the next
-    request that needs them. When Ollama cannot be reached but something else was stopped, memory was freed and that
+    Strata deploy, decision models, and the llama.cpp, vLLM and Afterimage servers LocalDeploy started; they start again
+    on the next request that needs them. When Ollama cannot be reached but something else was stopped, memory was freed and that
     is a success.
     """
     running_before, _ = _ollama.list_running()
@@ -908,7 +911,7 @@ def models_free() -> Dict[str, Any]:
 
     hub_busy: List[str] = []
     # llama.cpp, vLLM and Afterimage deployments LocalDeploy started; one that is answering a request stays.
-    hub_stopped = scheduler.stop_managed(force=False, skipped=hub_busy)
+    hub_stopped = scheduler.stop_managed(force=False, skipped=hub_busy) + decision.unload()
     try:
         count, err = _ollama.unload_all()
     except BackendCallError as exc:

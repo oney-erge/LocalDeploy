@@ -718,6 +718,22 @@ def test_a_server_that_died_is_started_again_and_reset_stops_it(monkeypatch, tmp
     assert _llama["process"].terminated
 
 
+@pytest.mark.parametrize("path, body", [("/models/stop", {"profile": "gguf"}), ("/models/free", None)])
+def test_a_decision_model_gives_its_memory_back_and_starts_again(monkeypatch, tmp_path, _llama, path, body) -> None:
+    from localdeploy.control import _ollama
+
+    monkeypatch.setattr(_ollama, "list_running", lambda: ([], None))
+    monkeypatch.setattr(_ollama, "unload_all", lambda: (0, None))
+    monkeypatch.setattr(decision.requests, "post", lambda *a, **k: _Reply(payload={"answers": {"q": {}}}))
+    _use_config(monkeypatch, {"gguf": _llama_profile(tmp_path)})
+    question = {"state": "hi", "questions": {"route": ROUTE}, "model": "gguf"}
+    assert _post(question).status_code == 200
+    answer = client.post(path, json=body).json()
+    assert answer["success"] is True and answer.get("unloaded", 1) == 1, answer
+    assert _llama["process"].terminated and decision.status() == []
+    assert _post(question).status_code == 200 and len(_llama["commands"]) == 2
+
+
 # --- shipped configuration --------------------------------------------------
 
 
