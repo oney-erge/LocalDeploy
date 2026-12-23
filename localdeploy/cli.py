@@ -10,23 +10,19 @@ from __future__ import annotations
 
 import argparse
 import os
-import socket
 import sys
 import threading
 import webbrowser
 
 from . import __version__
+from .machine.loopback import accepts
 from .utils import api_client_base_url, app_home
 
 
 def port_in_use(host: str, port: int) -> bool:
     """True when something already accepts connections on host:port."""
     probe_host = "127.0.0.1" if host in {"", "0.0.0.0"} else "::1" if host == "::" else host
-    try:
-        with socket.create_connection((probe_host, port), timeout=0.3):
-            return True
-    except OSError:
-        return False
+    return accepts(port, probe_host)
 
 
 def choose_port(host: str, port: int, *, explicit: bool, attempts: int = 10) -> int | None:

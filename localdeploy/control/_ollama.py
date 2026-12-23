@@ -16,6 +16,7 @@ from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 import requests
 
+from ..machine import loopback
 from ..utils import BackendCallError, is_loopback_url, strip_trailing_slash
 
 
@@ -38,7 +39,7 @@ def list_installed() -> Tuple[List[Dict[str, Any]], Optional[str]]:
     except BackendCallError as exc:
         return [], str(exc)
     try:
-        response = requests.get(f"{base}/api/tags", timeout=(CONNECT_SECONDS, 5))
+        response = loopback.get(f"{base}/api/tags", timeout=(CONNECT_SECONDS, 5))
         response.raise_for_status()
     except requests.ConnectionError:
         return [], f"Ollama is not reachable at {base}. Start Ollama and retry."
@@ -63,7 +64,7 @@ def version() -> Tuple[Optional[str], Optional[str]]:
     """Return the exact Ollama server version when the local daemon is reachable."""
     try:
         base = base_url()
-        response = requests.get(f"{base}/api/version", timeout=(CONNECT_SECONDS, 3))
+        response = loopback.get(f"{base}/api/version", timeout=(CONNECT_SECONDS, 3))
         response.raise_for_status()
         value = response.json().get("version")
         return (str(value) if value else None), None
@@ -94,7 +95,7 @@ def list_running() -> Tuple[List[Dict[str, Any]], Optional[str]]:
     except BackendCallError as exc:
         return [], str(exc)
     try:
-        response = requests.get(f"{base}/api/ps", timeout=(CONNECT_SECONDS, 5))
+        response = loopback.get(f"{base}/api/ps", timeout=(CONNECT_SECONDS, 5))
         response.raise_for_status()
     except requests.ConnectionError:
         return [], f"Ollama is not reachable at {base}. Start Ollama and retry."

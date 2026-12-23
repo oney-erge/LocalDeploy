@@ -927,7 +927,7 @@ def test_llamacpp_install_switches_a_release_to_the_build_asked_for(monkeypatch,
 
     monkeypatch.setattr(llamacpp, "_github_releases", lambda: [release])
     monkeypatch.setattr(llamacpp, "this_platform", lambda: ("win", "x64"))
-    monkeypatch.setattr(llamacpp, "_cuda_major", lambda: None)
+    monkeypatch.setattr(llamacpp, "cuda_major", lambda: None)
     monkeypatch.setattr(llamacpp, "gpu_vendors", lambda: set())
     monkeypatch.setattr(llamacpp.download, "fetch", fetch)
     monkeypatch.setattr(llamacpp.LlamaCppEngine, "_check_runs", lambda self, exe: None)
@@ -1205,27 +1205,6 @@ def test_llamacpp_reasoning_setting_sets_the_default_for_requests(tmp_path, monk
     assert "--reasoning" not in " ".join(llamacpp.ENGINE.command({**dep, "settings": {}}, 8101))
     monkeypatch.setattr(llamacpp, "server_help", lambda e: "--jinja\n--reasoning-budget N  budget\n")
     assert "--reasoning off" not in " ".join(llamacpp.ENGINE.command(dep, 8101)), "a build without the flag"
-
-
-def test_process_gpu_memory_is_read_per_process(monkeypatch):
-    import subprocess
-
-    calls = []
-
-    def fake_run(cmd, timeout=60, env=None, change=False):
-        calls.append(cmd)
-        if cmd[0] == "powershell.exe":
-            return subprocess.CompletedProcess(cmd, 0, stdout="2015363072\r\n", stderr="")
-        return subprocess.CompletedProcess(cmd, 0, stdout="4242, 1500\n77, 900\n4242, 20\n", stderr="")
-
-    monkeypatch.setattr(system, "run", fake_run)
-    monkeypatch.setattr(system.sys, "platform", "win32")
-    assert system.process_gpu_mb(77) == 1922, "Windows: the GPU Process Memory counters (nvidia-smi says N/A per process)"
-    assert "pid_77_*" in calls[-1][-1]
-    monkeypatch.setattr(system.sys, "platform", "linux")
-    monkeypatch.setattr(system.shutil, "which", lambda name: "/usr/bin/nvidia-smi")
-    assert system.process_gpu_mb(4242) == 1520, "nvidia-smi elsewhere: every context of that process"
-    assert system.process_gpu_mb(5) is None and system.process_gpu_mb(None) is None
 
 
 def test_llamacpp_footprint_is_its_own_process(monkeypatch, tmp_path):

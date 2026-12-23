@@ -1,19 +1,17 @@
 """Live monitoring for a Strata runtime: server state, speed, GPU, RAM, engine process.
 
 Reads only loopback endpoints (``/health``, ``/v1/models``, ``/metrics``, ``/status``,
-``/slots``) plus ``nvidia-smi`` and ``psutil``. Metric names differ between Strata
+``/slots``) and ``localdeploy.machine``. Metric names differ between Strata
 versions, so values are located by candidate names instead of one fixed schema, and
 the raw payload is always available for anything this module does not know about.
 """
 from __future__ import annotations
 
-import re
-import shutil
-import subprocess
-from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from ..backends.strata import fetch_json, strata_health, strata_models
+from ..machine import nvidia_gpus, nvml, process_gpu_mb, ram_memory
+from ..machine.processes import program_name
 from . import cli
 from .profile import base_url_of, context_of
 
@@ -60,76 +58,42 @@ def normalize_metrics(raw: Any) -> Dict[str, Any]:
 
 
 def gpu_live() -> Optional[Dict[str, Any]]:
-    exe = shutil.which("nvidia-smi")
-    if not exe:
+    """The first NVIDIA GPU, the one Strata runs on, with its live memory, load, temperature and power."""
+    gpu = next(iter(nvidia_gpus()), None)
+    if gpu is None:
         return None
-    query = "name,memory.total,memory.used,memory.free,utilization.gpu,temperature.gpu,power.draw,power.limit"
-    try:
-        done = subprocess.run([exe, f"--query-gpu={query}", "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=10,
-                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if done.returncode != 0 or not done.stdout.strip():
-        return None
-    parts = [p.strip() for p in done.stdout.strip().splitlines()[0].split(",")]
-    if len(parts) < 8:
-        return None
-
-    def num(text: str) -> Optional[float]:
-        try:
-            return float(text)
-        except ValueError:
-            return None
-
-    return {
-        "name": parts[0], "vram_total_mb": num(parts[1]), "vram_used_mb": num(parts[2]), "vram_free_mb": num(parts[3]),
-        "util_pct": num(parts[4]), "temp_c": num(parts[5]), "power_w": num(parts[6]), "power_limit_w": num(parts[7]),
-    }
+    return {"name": gpu["name"], "vram_total_mb": gpu["total_mb"], "vram_used_mb": gpu["used_mb"], "vram_free_mb": gpu["free_mb"],
+            "util_pct": gpu["utilization_pct"], "temp_c": gpu["temp_c"], "power_w": gpu["power_w"], "power_limit_w": gpu["power_limit_w"]}
 
 
 def gpu_holders(compute_only: bool = True) -> List[Dict[str, Any]]:
-    """Processes using the GPU, from nvidia-smi's process table. ``compute_only`` keeps type "C" (compute) and drops the
-    "C+G"/"G" window-drawing apps Windows lists for everything on screen. Per-process VRAM is usually hidden (WDDM)."""
-    exe = shutil.which("nvidia-smi")
-    if not exe:
-        return []
-    try:
-        done = subprocess.run([exe], capture_output=True, text=True, timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    except (OSError, subprocess.SubprocessError):
-        return []
-    try:
-        import psutil
-    except ImportError:
-        psutil = None  # type: ignore[assignment]
+    """Processes using the NVIDIA GPU. ``compute_only`` keeps those that only compute and drops the window-drawing apps
+    Windows lists for everything on screen."""
     holders: List[Dict[str, Any]] = []
-    for line in done.stdout.splitlines():
-        match = re.match(r"^\|\s+\d+\s+\S+\s+\S+\s+(\d+)\s+(C\+G|C|G)\s+(.+?)\s+(N/A|\d+MiB)\s*\|", line)
-        if not match:
+    for pid, row in nvml.processes().items():
+        if compute_only and (row["graphics"] or not row["compute"]):
             continue
-        pid, kind, name, mem = int(match.group(1)), match.group(2), match.group(3).strip(), match.group(4)
-        if compute_only and kind != "C":
-            continue
-        item: Dict[str, Any] = {"pid": pid, "type": kind, "name": Path(name).name or name, "used_mb": None if mem == "N/A" else float(mem[:-3])}
-        if psutil is not None:
-            try:
-                proc = psutil.Process(pid)
-                item["command"] = " ".join(proc.cmdline())[:240]
-                item["rss_gb"] = round(proc.memory_info().rss / 1e9, 2)
-            except Exception:  # noqa: BLE001 - process may have exited or be protected
-                pass
+        item: Dict[str, Any] = {"pid": pid, "type": "C+G" if row["compute"] and row["graphics"] else "C" if row["compute"] else "G",
+                                "name": program_name(pid), "used_mb": process_gpu_mb(pid)}
+        try:
+            import psutil
+
+            proc = psutil.Process(pid)
+            item["command"] = " ".join(proc.cmdline())[:240]
+            item["rss_gb"] = round(proc.memory_info().rss / 1e9, 2)
+        except Exception:  # noqa: BLE001 - process may have exited or be protected
+            pass
         holders.append(item)
     return holders
 
 
 def ram_live() -> Dict[str, Any]:
-    try:
-        import psutil
-
-        vm = psutil.virtual_memory()
-        return {"total_gb": round(vm.total / 1e9, 1), "used_gb": round((vm.total - vm.available) / 1e9, 1),
-                "available_gb": round(vm.available / 1e9, 1), "percent": vm.percent}
-    except Exception:  # noqa: BLE001
+    memory = ram_memory()
+    if not memory:
         return {}
+    total, available = memory["total_mb"] * 1048576 / 1e9, memory["available_mb"] * 1048576 / 1e9
+    return {"total_gb": round(total, 1), "used_gb": round(total - available, 1), "available_gb": round(available, 1),
+            "percent": round(100 * (1 - memory["available_mb"] / memory["total_mb"]), 1)}
 
 
 def engine_processes() -> List[Dict[str, Any]]:

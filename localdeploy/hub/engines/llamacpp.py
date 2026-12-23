@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 import requests
 
+from ...machine import cuda_major, detect_hardware
 from .. import download, failures, gguf, paths, system
 from .base import Engine, EngineError, http_ok
 
@@ -74,18 +75,6 @@ def supports(exe: Path, flag: str) -> bool:
     return re.search(rf"(?<![\w-]){re.escape(flag)}(?![\w-])", server_help(exe)) is not None
 
 
-def _cuda_major() -> Optional[int]:
-    smi = shutil.which("nvidia-smi")
-    if not smi:
-        return None
-    try:
-        out = system.run([smi], timeout=10).stdout
-    except Exception:  # noqa: BLE001
-        return None
-    match = re.search(r"CUDA (?:UMD )?Version:\s*(\d+)\.(\d+)", out)
-    return int(match.group(1)) if match else None
-
-
 def this_platform() -> Tuple[str, str]:
     """(os, arch) as llama.cpp's release assets name them: win/ubuntu/macos and x64/arm64."""
     os_key = {"win32": "win", "darwin": "macos"}.get(sys.platform, "ubuntu")
@@ -93,29 +82,9 @@ def this_platform() -> Tuple[str, str]:
     return os_key, arch
 
 
-_PCI_VENDORS = {"0x10de": "nvidia", "0x1002": "amd", "0x8086": "intel"}
-
-
 def gpu_vendors() -> Set[str]:
     """Makers of the GPUs in this machine (nvidia, amd, intel). Apple's GPU comes with the macOS build."""
-    found: Set[str] = set()
-    if sys.platform.startswith("linux"):
-        for vendor in Path("/sys/class/drm").glob("card*/device/vendor"):
-            try:
-                found.add(_PCI_VENDORS.get(vendor.read_text().strip().lower(), ""))
-            except OSError:
-                pass
-    elif sys.platform == "win32":
-        try:
-            out = system.run(["powershell", "-NoProfile", "-Command", "(Get-CimInstance Win32_VideoController).Name"],
-                             timeout=20).stdout.lower()
-        except Exception:  # noqa: BLE001
-            out = ""
-        for key, vendor in (("nvidia", "nvidia"), ("amd", "amd"), ("radeon", "amd"), ("intel", "intel")):
-            if key in out:
-                found.add(vendor)
-    found.discard("")
-    return found
+    return {str(gpu.get("vendor") or "").lower() for gpu in detect_hardware()["gpus"]} & {"nvidia", "amd", "intel"}
 
 
 BACKENDS = ("cuda", "vulkan", "cpu")
@@ -267,7 +236,7 @@ class LlamaCppEngine(Engine):
         job.update(phase="release", message="Finding the newest llama.cpp release")
         releases = _github_releases()
         where = this_platform()
-        cuda = _cuda_major()
+        cuda = cuda_major()
         gpu = bool(gpu_vendors()) or bool(cuda)
         job.log(f"this machine: {where[0]}-{where[1]}, CUDA driver {cuda or 'none'}, GPU {'yes' if gpu else 'none found'}")
         for release in releases:

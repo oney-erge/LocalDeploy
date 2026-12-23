@@ -6,6 +6,7 @@ from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 import requests
 
+from ..machine import loopback
 from ..utils import BackendCallError, get_backend_base_url
 
 
@@ -168,7 +169,7 @@ def list_openai_models(
     base_url: str, provider: str, headers: Optional[Dict[str, str]] = None
 ) -> Tuple[List[Dict[str, Any]], Optional[str]]:
     try:
-        response = requests.get(f"{base_url.rstrip('/')}/v1/models", headers=headers or {}, timeout=3)
+        response = loopback.get(f"{base_url.rstrip('/')}/v1/models", headers=headers or {}, timeout=3)
     except (requests.ConnectionError, requests.Timeout):
         return [], f"{provider} is not reachable at {base_url}."
     if not response.ok:

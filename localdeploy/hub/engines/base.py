@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional
 
 import requests
 
+from ...machine import loopback
 from .. import system
 
 
@@ -118,6 +119,6 @@ def settings_hash(dep: Dict[str, Any]) -> str:
 
 def http_ok(url: str, timeout: float = 3.0) -> bool:
     try:
-        return requests.get(url, timeout=timeout).status_code == 200
+        return loopback.get(url, timeout=timeout).status_code == 200
     except requests.RequestException:
         return False

@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional
 import requests
 
 from ...control import _ollama
+from ...machine import loopback
 from .. import gguf, paths, system
 from .base import Engine, EngineError
 
@@ -103,7 +104,7 @@ class OllamaEngine(Engine):
         exe = _binary()
         info: Dict[str, Any] = {"installed": bool(exe), "path": exe}
         try:
-            resp = requests.get(f"{_ollama.base_url()}/api/version", timeout=(_ollama.CONNECT_SECONDS, 3))
+            resp = loopback.get(f"{_ollama.base_url()}/api/version", timeout=(_ollama.CONNECT_SECONDS, 3))
             info.update({"running": resp.ok, "version": resp.json().get("version") if resp.ok else None})
         except requests.RequestException:
             info["running"] = False

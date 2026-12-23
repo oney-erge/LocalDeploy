@@ -138,7 +138,7 @@ def test_ollama_only_shows_the_server_reported_context(devices, monkeypatch):
     model = {"name": "demo", "context_length": 4096, "size_vram": 1024**3}
     monkeypatch.setattr(ollama.OllamaEngine, "running", _ollama_running)
     response = SimpleNamespace(raise_for_status=lambda: None, json=lambda: {"models": [model]})
-    monkeypatch.setattr(ollama._ollama.requests, "get", lambda *args, **kwargs: response)
+    monkeypatch.setattr(ollama._ollama.loopback, "get", lambda *args, **kwargs: response)
     for expected in (4096, None):
         reading = ollama.ENGINE.footprint(dep, {})
         measurement.record(dep, settings_hash(dep), {}, "engine", 1024, 0, False, reading.get("context"))

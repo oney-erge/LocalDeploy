@@ -15,6 +15,7 @@ from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 import requests
 
+from ..machine import loopback
 from ..utils import BackendCallError, get_backend_base_url, is_loopback_url, strip_trailing_slash
 
 DEFAULT_BASE_URL = "http://127.0.0.1:8080"
@@ -58,7 +59,7 @@ def strata_health(base_url: str, profile: Optional[Dict[str, Any]] = None, timeo
         return {"reachable": False, "ready": False, "error": f"Refusing non-local Strata URL: {base_url}"}
     base = strip_trailing_slash(base_url)
     try:
-        response = requests.get(f"{base}/health", headers=auth_headers(profile), timeout=timeout)
+        response = loopback.get(f"{base}/health", headers=auth_headers(profile), timeout=timeout)
     except requests.ConnectionError:
         return {"reachable": False, "ready": False, "error": f"Strata is not running at {base}."}
     except requests.Timeout:
@@ -96,7 +97,7 @@ def strata_models(base_url: str, profile: Optional[Dict[str, Any]] = None, timeo
         return [], f"Refusing non-local Strata URL: {base_url}"
     base = strip_trailing_slash(base_url)
     try:
-        response = requests.get(f"{base}/v1/models", headers=auth_headers(profile), timeout=timeout)
+        response = loopback.get(f"{base}/v1/models", headers=auth_headers(profile), timeout=timeout)
         response.raise_for_status()
         data = response.json().get("data", [])
     except requests.ConnectionError:
@@ -116,7 +117,7 @@ def fetch_json(base_url: str, path: str, profile: Optional[Dict[str, Any]] = Non
     if not is_loopback_url(base_url):
         return None
     try:
-        response = requests.get(f"{strip_trailing_slash(base_url)}{path}", headers=auth_headers(profile), timeout=timeout)
+        response = loopback.get(f"{strip_trailing_slash(base_url)}{path}", headers=auth_headers(profile), timeout=timeout)
         if not response.ok:
             return None
         return response.json()
