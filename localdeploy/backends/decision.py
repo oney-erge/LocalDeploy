@@ -35,7 +35,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 
-from ..utils import BackendCallError, app_home, is_loopback_url, offline_mode, strip_trailing_slash
+from ..machine import loopback
+from ..utils import BackendCallError, app_home, is_loopback_url, offline_mode, program_log, strip_trailing_slash
 
 DECISION_BACKEND = "decision"
 ADAPTER_NAMES = ("d1", "laya", "systemone-http", "llamacpp")
@@ -302,7 +303,7 @@ class HttpAdapter(_Adapter):
             body["model"] = self.profile["model_id"]
         timeout = float(self.profile.get("timeout_seconds") or 30)
         try:
-            response = requests.post(self.url, json=body, headers=headers, timeout=timeout)
+            response = loopback.post(self.url, json=body, headers=headers, timeout=timeout)
         except requests.RequestException as exc:
             raise DecisionError(f"decision server at {self.url} is not reachable: {exc}") from exc
         if response.status_code != 200:
@@ -319,7 +320,7 @@ class HttpAdapter(_Adapter):
         return DecisionError(f"decision server at {self.url} answered HTTP {response.status_code}: {response.text[:300]}")
 
 
-LLAMACPP_TESTED_BUILD = 11976  # the llama.cpp release the comparison in docs/MODELS.md used
+LLAMACPP_TESTED_BUILD = 11976  # the llama.cpp release that benchmarks/decision-routing used
 LLAMACPP_GET = (
     "On Windows: winget install ggml.llamacpp (or winget upgrade ggml.llamacpp). On macOS: brew install llama.cpp. "
     "Or download a release from https://github.com/ggml-org/llama.cpp/releases and set LLAMACPP_SERVER_PATH "
@@ -553,11 +554,9 @@ class LlamaCppAdapter(HttpAdapter):
     def load(self) -> None:
         command = self._command(self._server(), int(self.profile.get("port") or _free_port()))
         port = int(command[command.index("--port") + 1])
-        logs = app_home() / "logs"
-        logs.mkdir(parents=True, exist_ok=True)
         self._stop_left_over()
-        self.log_path = logs / f"decision-{re.sub(r'[^A-Za-z0-9_.-]', '_', self.profile_name)}.log"
-        with open(self.log_path, "ab") as log:
+        self.log_path = app_home() / "logs" / f"decision-{re.sub(r'[^A-Za-z0-9_.-]', '_', self.profile_name)}.log"
+        with program_log(self.log_path) as log:
             self.process = subprocess.Popen(  # noqa: S603 - the command is built here from validated profile fields
                 command, stdout=log, stderr=log, stdin=subprocess.DEVNULL,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
@@ -572,7 +571,7 @@ class LlamaCppAdapter(HttpAdapter):
                     f"Last log lines: {self._log_tail()}"
                 )
             try:
-                reply = requests.get(f"{base}/health", timeout=2)
+                reply = loopback.get(f"{base}/health", timeout=2)
                 if reply.status_code == 200:
                     self.url = f"{base}/v1/systemone"
                     self.loaded = True

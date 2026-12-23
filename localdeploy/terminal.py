@@ -7,6 +7,7 @@
     localdeploy search <words> [--source S] search Hugging Face, the Ollama library, LM Studio, Strata, llmfit and the curated list
     localdeploy get <ref> [--engine E]      get & run one model (an Ollama tag, hf:<repo>/<file>, strata:<id>, or an HF repo)
     localdeploy run <name> [prompt]         start a name, or ask it something (streamed)
+    localdeploy chat [name]                 a conversation in the terminal
     localdeploy stop <name>                 stop the deployment behind a name
     localdeploy check <name>                one-minute speed and quality check
     localdeploy connect <app> [--model N]   use your models in claude, codex, opencode, kilo or continue
@@ -76,7 +77,7 @@ def _gateway() -> discovery.Connection:
 def send(method: str, path: str, body: Optional[Dict[str, Any]] = None, timeout: Any = 600, **options: Any) -> requests.Response:
     where = _gateway()
     try:
-        resp = requests.request(method, where.url + path, json=body, timeout=timeout,
+        resp = loopback.request(method, where.url + path, json=body, timeout=timeout,
                                 headers={"X-API-Token": where.token} if where.token else {}, **options)
     except requests.ConnectionError:
         fail(f"LocalDeploy at {where.url} stopped answering.")
@@ -293,15 +294,9 @@ def fetch_get(a: argparse.Namespace) -> Dict[str, Any]:
         "ref": a.ref, "engine": a.engine, "use_case": a.use_case, "name": a.name, "context": a.context, "check": not a.no_check})["job"])
 
 
-def fetch_run(a: argparse.Namespace) -> Dict[str, Any]:
-    if not a.prompt:
-        dep = _deployment(a.name)
-        follow(call("POST", f"/hub/deployments/{dep}/start")["job"])
-        return {"name": a.name, "deployment": dep, "running": True}
-    body = {"model": a.name, "messages": [{"role": "user", "content": " ".join(a.prompt)}]}
-    if a.json:
-        return call("POST", "/v1/chat/completions", body, timeout=7200)
-    # An answer is printed as it is written, so this is the one command that prints while it fetches.
+def _say(body: Dict[str, Any]) -> str:
+    """Asks and prints the answer as it is written, so commands that use it print while they fetch. Returns the answer."""
+    said = []
     with send("POST", "/v1/chat/completions", {**body, "stream": True}, timeout=(10, 7200), stream=True) as resp:
         for line in resp.iter_lines():
             if not line.startswith(b"data:") or line[5:].strip() == b"[DONE]":
@@ -312,9 +307,48 @@ def fetch_run(a: argparse.Namespace) -> Dict[str, Any]:
                 continue
             if part.get("error"):
                 fail(str(part["error"].get("message") if isinstance(part["error"], dict) else part["error"]))
-            delta = ((part.get("choices") or [{}])[0].get("delta") or {}).get("content")
-            print(delta or "", end="", flush=True)
+            said.append(((part.get("choices") or [{}])[0].get("delta") or {}).get("content") or "")
+            print(said[-1], end="", flush=True)
     print()
+    return "".join(said)
+
+
+def fetch_chat(a: argparse.Namespace) -> Dict[str, Any]:
+    messages, typed = [], sys.stdin.isatty()
+    if typed:
+        print(f"{a.name or 'Your default model'}. /new starts over, /bye ends, Ctrl+C stops an answer.", file=sys.stderr)
+    while True:
+        try:
+            text = input("> " if typed else "").strip()
+        except (EOFError, KeyboardInterrupt):
+            break
+        if text in ("/bye", "/exit", "/quit"):
+            break
+        if text == "/new":
+            messages = []
+        elif text:
+            asked = [*messages, {"role": "user", "content": text}]
+            body = {**({"model": a.name} if a.name else {}), "messages": asked}  # the gateway knows its default model
+            try:
+                answer = call("POST", "/v1/chat/completions", body, timeout=7200)["choices"][0]["message"]["content"] if a.json else _say(body)
+            except (KeyboardInterrupt, SystemExit) as exc:
+                if not typed:
+                    raise  # a script gets the message and exit code 1
+                print(f"\n{str(exc) or 'Stopped.'}", file=sys.stderr)  # the conversation goes on without this question
+                continue
+            messages = [*asked, {"role": "assistant", "content": answer}]
+    return {"name": a.name or None, "messages": messages}
+
+
+def fetch_run(a: argparse.Namespace) -> Dict[str, Any]:
+    if not a.prompt:
+        dep = _deployment(a.name)
+        follow(call("POST", f"/hub/deployments/{dep}/start")["job"])
+        return {"name": a.name, "deployment": dep, "running": True}
+    body = {"model": a.name, "messages": [{"role": "user", "content": " ".join(a.prompt)}]}
+    if a.json:
+        return call("POST", "/v1/chat/completions", body, timeout=7200)
+    _say(body)
     return {}
 
 
@@ -402,6 +436,7 @@ _COMMANDS: Dict[str, Command] = {
     "run": Command("start a name, or ask it something", fetch_run,
                    lambda data, a: print(f"{a.name} is running.") if data.get("running") else None,
                    (_NAME, _option("prompt", nargs="*"))),
+    "chat": Command("a conversation in the terminal", fetch_chat, lambda data, a: None, (_option("name", nargs="?", default=""),)),
     "stop": Command("stop the deployment behind a name", lambda a: call("POST", f"/hub/deployments/{_deployment(a.name)}/stop"),
                     lambda data, a: print(data.get("stopped"), "stopped"), (_NAME,)),
     "check": Command("one-minute speed and quality check", lambda a: follow(call("POST", f"/hub/quickcheck/{_deployment(a.name)}")["job"]),
@@ -439,6 +474,8 @@ def main(argv: Optional[list] = None) -> None:
         # or answer outside it. Other programs read UTF-8; a terminal keeps its own encoding.
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace", **({} if stream.isatty() else {"encoding": "utf-8"}))
+    if hasattr(sys.stdin, "reconfigure") and not sys.stdin.isatty():
+        sys.stdin.reconfigure(encoding="utf-8-sig", errors="replace")  # PowerShell can put a byte-order mark first
     parser = argparse.ArgumentParser(prog="localdeploy", description="LocalDeploy from the terminal (the gateway must be running).")
     sub = parser.add_subparsers(dest="command", required=True)
     for name, command in _COMMANDS.items():

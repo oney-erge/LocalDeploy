@@ -2,19 +2,20 @@
 
 * ``/mcp`` on the gateway itself (streamable HTTP), added by :func:`mount`: a client adds one URL, such as
   ``http://127.0.0.1:8000/mcp``, and installs nothing.
-* ``localdeploy-mcp``: a stdio server for clients that launch a command; it finds the running gateway (discovery.py)
+* ``localdeploy mcp`` (or ``localdeploy-mcp``): a stdio server for clients that launch a command; it finds the running gateway (discovery.py)
   and reads it over loopback.
 
-The tools only read unless ``LOCALDEPLOY_MCP_ALLOW_CHANGES=1`` is set (for ``/mcp`` in the gateway's environment,
-for the stdio server in its own). Then four more can download, start and stop models: an agent cannot do that
-by default, because downloads are large and stopping a model affects every client using it. Searches and fit
-checks are answered by the gateway, which reaches model catalogs only when it is online (``OFFLINE=true`` keeps it
-local)."""
+Three tools change something: they download, start and stop models. The gateway asks the user first, in its UI, unless
+the user chose otherwise (hub/approvals.py); ``LOCALDEPLOY_MCP_ALLOW_CHANGES=true`` allows them without asking (for
+``/mcp`` in the gateway's environment, for the stdio server in its own). Searches and fit checks are answered by the
+gateway, which reaches model catalogs only when it is online (``OFFLINE=true`` keeps it local)."""
 from __future__ import annotations
 
+import asyncio
 import functools
 import logging
 import os
+import time
 from contextlib import asynccontextmanager
 from typing import Any, Callable, Dict, List, Optional
 
@@ -24,6 +25,7 @@ from .utils import env_bool, is_loopback_url
 # Reads of local state answer at once; searches and fit checks may ask remote catalogs through the gateway.
 _QUICK = 20
 _REMOTE = 90
+_ANSWER = 45  # how long a tool waits for the user's answer; many clients give a tool one minute
 
 
 class Gateway:
@@ -103,13 +105,38 @@ def _compact_library(data: Dict[str, Any]) -> Dict[str, Any]:
     return {"items": items, "summary": data.get("summary")}
 
 
-async def _deployment_for(gateway: Gateway, name: str) -> str:
-    """The deployment behind a name such as local/coder; a deployment id is taken as it is."""
-    for entry in (await gateway.request("GET", "/v1/models")).get("data") or []:
-        info = entry.get("localdeploy") if isinstance(entry, dict) and isinstance(entry.get("localdeploy"), dict) else {}
-        if entry.get("id") == name and info.get("deployment"):
-            return str(info["deployment"])
-    return name
+async def _change(gateway: Gateway, change: str, params: Dict[str, Any], reason: str, trusted: bool) -> Dict[str, Any]:
+    """Ask the gateway for a change and wait a while for the user's answer."""
+    asked = await gateway.request("POST", "/hub/agents/requests", timeout=_REMOTE,
+                                  body={"change": change, "params": params, "reason": reason, "trusted": trusted})
+    until = time.monotonic() + _ANSWER
+    while _unfinished(asked["request"]) and time.monotonic() < until:
+        await asyncio.sleep(1)
+        asked = await gateway.request("GET", f"/hub/agents/requests/{asked['request']['id']}")
+    return _outcome(asked)
+
+
+def _unfinished(request: Dict[str, Any]) -> bool:
+    return request["state"] == "waiting" or (request["state"] == "allowed" and request["result"] is None)
+
+
+def _outcome(asked: Dict[str, Any]) -> Dict[str, Any]:
+    """What the agent is told about its request; a refusal or a failure is an error it can read."""
+    request = asked["request"]
+    if request["state"] == "declined":
+        raise RuntimeError(f"The user said no: {request['title']}. Do not ask again unless they bring it up.")
+    if request["state"] == "expired":
+        raise RuntimeError(f"The user did not answer: {request['title']}. Ask again if it is still needed.")
+    if request["state"] == "allowed" and _unfinished(request):
+        return {"status": "allowed", "request": request["id"], "message": "It is being done now. Call job_status with this request."}
+    if _unfinished(request):
+        return {"status": "waiting for the user", "request": request["id"], "message": (
+            f"Nothing has changed yet. Tell the user that LocalDeploy asks them about \"{request['title']}\" at "
+            f"{asked.get('answer_at')}, then call job_status with this request.")}
+    result = request["result"]
+    if result.get("success") is False and not result.get("job"):
+        raise RuntimeError(str(result.get("error") or "LocalDeploy could not do this."))
+    return {"status": "allowed", "request": request["id"], **{k: v for k, v in result.items() if k != "success"}}
 
 
 def _lowlevel(server: Any) -> Any:
@@ -127,9 +154,8 @@ def build_server(gateway: Gateway, allow_changes: Optional[bool] = None) -> Any:
 
     if allow_changes is None:
         allow_changes = env_bool("LOCALDEPLOY_MCP_ALLOW_CHANGES", False)
-    changes = ("get_and_run downloads and starts a model, start_model and stop_model run or stop one, and job_status "
-               "follows their progress; ask the user before a large download or before stopping a model others may use."
-               if allow_changes else "These tools never download, start or stop anything; tell the user to do that in LocalDeploy.")
+    from mcp.types import ToolAnnotations
+
     from . import __version__
 
     # The SDK configures the root logger (a handler at INFO) when the server is created; inside the gateway that would
@@ -139,7 +165,9 @@ def build_server(gateway: Gateway, allow_changes: Optional[bool] = None) -> Any:
     server = Server("LocalDeploy", instructions=(
         "LocalDeploy on this machine: the model names it serves, what is running, the hardware, the local library, and "
         "which models fit. Use search_models or recommend_models to find a model, check_fit to size one file, and "
-        "list_models for the names an OpenAI- or Anthropic-compatible client can call. " + changes))
+        "list_models for the names an OpenAI- or Anthropic-compatible client can call. get_and_run, start_model and "
+        "stop_model change something: unless the user chose otherwise, LocalDeploy asks them first and the tool waits for "
+        "the answer. Give each a reason the user will understand, and follow the work with job_status."))
     root.handlers[:] = handlers
     root.setLevel(level)
     _lowlevel(server).version = __version__  # clients show the server's version, not the SDK's
@@ -148,11 +176,12 @@ def build_server(gateway: Gateway, allow_changes: Optional[bool] = None) -> Any:
     except ImportError:
         from mcp.server.fastmcp.exceptions import ToolError
 
-    def tool() -> Callable:
+    def tool(**hints: bool) -> Callable:
         """``server.tool()`` for a tool whose failures reach the agent as a readable error ("LocalDeploy is not running
         at ..."). mcp 2 answers only a ToolError that way: any other exception became an internal error, and a stdio
-        client got no answer at all."""
-        register = server.tool()
+        client got no answer at all. A tool only reads unless its ``hints`` say otherwise, so a client that asks before
+        every tool can let the reading ones pass."""
+        register = server.tool(annotations=ToolAnnotations(**{"readOnlyHint": True, **hints}))
 
         def wrap(func: Callable) -> Callable:
             @functools.wraps(func)
@@ -275,54 +304,54 @@ def build_server(gateway: Gateway, allow_changes: Optional[bool] = None) -> Any:
         return await gateway.request("GET", "/hub/discover-estimate", {"ref": ref, "use_case": use_case,
                                                                        "context": context}, timeout=_REMOTE)
 
-    if not allow_changes:
-        return server
-
-    @tool()
-    async def get_and_run(ref: str, engine: str, use_case: str = "chat", name: Optional[str] = None,
+    @tool(readOnlyHint=False, destructiveHint=False)
+    async def get_and_run(ref: str, engine: str, reason: str, use_case: str = "chat", name: Optional[str] = None,
                           device: Optional[str] = None, quantize: Optional[str] = None) -> dict:
         """Download a model (if it is not on this machine yet), deploy it on an engine, start it, and give it a name.
-        Downloads can be many gigabytes: confirm with the user first. Returns a job; follow it with job_status.
+        The user is asked first. Returns a job; follow it with job_status.
 
         Args:
             ref: The model, as search_models, recommend_models or the library names it.
             engine: llamacpp, ollama, vllm or strata.
+            reason: Why, in one short sentence the user reads before deciding.
             use_case: coding, chat, vision, long, embed, rerank or fast; sets the context and the default name.
             name: The name clients will call, for example local/coder. Defaults from the use case.
             device: For decision models: auto, cpu or gpu (recommend_models gives one).
             quantize: Make this quantization once from a BF16 file, as recommend_models suggests (for example Q4_K_M).
         """
-        return await gateway.request("POST", "/hub/get-and-run", body={"ref": ref, "engine": engine, "use_case": use_case,
-                                                                       "name": name, "device": device, "quantize": quantize})
+        return await _change(gateway, "get_and_run", {"ref": ref, "engine": engine, "use_case": use_case, "name": name,
+                                                      "device": device, "quantize": quantize}, reason, allow_changes)
 
-    @tool()
-    async def start_model(name: str) -> dict:
-        """Start a deployed model now (it would otherwise start on its first request). Returns a job.
-
-        Args:
-            name: A model name such as local/coder, or a deployment id.
-        """
-        deployment = await _deployment_for(gateway, name)
-        return await gateway.request("POST", f"/hub/deployments/{deployment}/start")
-
-    @tool()
-    async def stop_model(name: str) -> dict:
-        """Stop a running model and free its memory. Every client using it loses it until it starts again: confirm
-        with the user first.
+    @tool(readOnlyHint=False, destructiveHint=False)
+    async def start_model(name: str, reason: str) -> dict:
+        """Start a deployed model now (it would otherwise start on its first request). The user is asked first. Returns a job.
 
         Args:
             name: A model name such as local/coder, or a deployment id.
+            reason: Why, in one short sentence the user reads before deciding.
         """
-        deployment = await _deployment_for(gateway, name)
-        return await gateway.request("POST", f"/hub/deployments/{deployment}/stop")
+        return await _change(gateway, "start_model", {"name": name}, reason, allow_changes)
+
+    @tool(readOnlyHint=False, destructiveHint=True)
+    async def stop_model(name: str, reason: str) -> dict:
+        """Stop a running model and free its memory. Every client using it waits until it has started again. The user is
+        asked first.
+
+        Args:
+            name: A model name such as local/coder, or a deployment id.
+            reason: Why, in one short sentence the user reads before deciding.
+        """
+        return await _change(gateway, "stop_model", {"name": name}, reason, allow_changes)
 
     @tool()
     async def job_status(job_id: str) -> dict:
-        """Show the progress and the last log lines of a job started by get_and_run or start_model.
+        """Show whether the user has answered a request, or the progress and last log lines of a job.
 
         Args:
-            job_id: The id in the job those tools returned.
+            job_id: The request or the job id that get_and_run, start_model or stop_model returned.
         """
+        if job_id.startswith("ask-"):
+            return _outcome(await gateway.request("GET", f"/hub/agents/requests/{job_id}"))
         return await gateway.request("GET", f"/hub/jobs/{job_id}")
 
     return server

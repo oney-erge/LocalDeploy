@@ -38,6 +38,12 @@ Everything the web UI's pages use.
 
 | Method | Path | What it does |
 | --- | --- | --- |
+| `GET` | `/hub/accuracy` | Expected against measured memory and speed for every model measured here, and what a file of it would contain. |
+| `GET` | `/hub/agents` | The requests that wait for the user's answer, and the rule for each kind of change (ask, allow or never). |
+| `POST` | `/hub/agents/requests` | Ask for a change on an agent's behalf. It waits for the user unless a rule already answers it. |
+| `GET` | `/hub/agents/requests/{request_id}` |  |
+| `POST` | `/hub/agents/requests/{request_id}/answer` |  |
+| `POST` | `/hub/agents/rules` |  |
 | `GET` | `/hub/better` | The model behind a name, ranked with the models that would run on this machine. |
 | `POST` | `/hub/better/judge` |  |
 | `GET` | `/hub/better/last` | The last comparison for a name and what came out of it, the questions for the next one, and the job of one that runs now. |
@@ -137,27 +143,27 @@ Hardware, fit checks, status, Ollama install.
 
 | Method | Path | What it does |
 | --- | --- | --- |
-| `POST` | `/system/bakeoff/run` |  |
+| `POST` | `/system/bakeoff/run` | **Removed in 0.12.** Use `POST /hub/compare`. |
 | `POST` | `/system/check-local-gguf` | Validate a local GGUF path before it becomes a llama.cpp profile. |
-| `POST` | `/system/community/export` |  |
-| `POST` | `/system/community/preview` |  |
-| `POST` | `/system/fit-batch` | Fit-classify many parameter counts in one call (single hardware probe), so the catalog can badge every size chip without one request per chip. |
-| `POST` | `/system/fit-check` |  |
-| `POST` | `/system/fit-table` | The same estimate as /system/fit-check, swept across common context lengths in one call - "will this fit at 8K? 32K? 64K?" without one request per tier. |
+| `POST` | `/system/community/export` | **Removed in 0.12.** Use `GET /hub/accuracy`. |
+| `POST` | `/system/community/preview` | **Removed in 0.12.** Use `GET /hub/accuracy`. |
+| `POST` | `/system/fit-batch` | **Removed in 0.12.** Use `GET /hub/discover-estimate`. |
+| `POST` | `/system/fit-check` | **Removed in 0.12.** Use `POST /hub/deployments/{dep_id}/estimate`. |
+| `POST` | `/system/fit-table` | **Removed in 0.12.** Use `GET /hub/discover-estimate`. |
 | `GET` | `/system/hardware` |  |
-| `POST` | `/system/install-ollama` | Best-effort automatic install via winget, plus a start attempt either way. |
+| `POST` | `/system/install-ollama` | **Removed in 0.12.** Use `POST /hub/engines/{name}/install`. |
 | `GET` | `/system/integration-snippets` |  |
 | `POST` | `/system/manifest/export` |  |
-| `POST` | `/system/manifest/recreate` |  |
+| `POST` | `/system/manifest/recreate` | Set the deployment up here, as a job: follow it at ``/hub/jobs/{id}``. |
 | `POST` | `/system/manifest/validate` |  |
 | `GET` | `/system/monitor` |  |
-| `GET` | `/system/ollama-status` |  |
-| `POST` | `/system/quant-advisor` | Estimate every common quant of one model family against the budget. |
-| `POST` | `/system/recommend` |  |
-| `POST` | `/system/recommend/stream` | Same ranking as /system/recommend, streamed as SSE so the UI can show live per-candidate progress instead of a single blocking spinner. |
+| `GET` | `/system/ollama-status` | **Removed in 0.12.** Use `GET /hub/engines`. |
+| `POST` | `/system/quant-advisor` | **Removed in 0.12.** Use `GET /hub/discover-estimate`. |
+| `POST` | `/system/recommend` | **Removed in 0.12.** Use `GET /hub/recommend`. |
+| `POST` | `/system/recommend/stream` | **Removed in 0.12.** Use `GET /hub/recommend`. |
 | `POST` | `/system/set-default` | Persist the chosen profile as the config's default_profile. |
 | `POST` | `/system/set-enabled` | Flip a saved profile's enabled flag so Auto-pick can consider it. |
-| `GET` | `/system/status` |  |
+| `GET` | `/system/status` | **Removed in 0.12.** Use `GET /hub/running`. |
 | `GET` | `/system/update-check` |  |
 
 ## Model lifecycle (profiles)
@@ -166,13 +172,13 @@ Pull, serve, stop, switch and free memory for profiles.
 
 | Method | Path | What it does |
 | --- | --- | --- |
-| `POST` | `/models/delete` | Delete a model from disk (frees disk space). Ollama only. |
+| `POST` | `/models/delete` | **Removed in 0.12.** Use `POST /hub/library/delete`. |
 | `POST` | `/models/free` | Unload every model LocalDeploy has loaded (the 'free memory' reset): Ollama's, Strata, and the servers it started. |
 | `POST` | `/models/import-url` |  |
-| `POST` | `/models/pull` |  |
-| `POST` | `/models/serve` |  |
+| `POST` | `/models/pull` | **Removed in 0.12.** Use `POST /hub/get-and-run`. |
+| `POST` | `/models/serve` | **Removed in 0.12.** Use `POST /hub/deployments/{dep_id}/start`. |
 | `POST` | `/models/stop` |  |
-| `POST` | `/models/switch` |  |
+| `POST` | `/models/switch` | **Removed in 0.12.** Use `POST /hub/names`. |
 
 ## Registry
 
@@ -180,14 +186,14 @@ Installed Ollama models and update checks.
 
 | Method | Path | What it does |
 | --- | --- | --- |
-| `POST` | `/registry/check-updates` |  |
-| `GET` | `/registry/installed` |  |
-| `POST` | `/registry/library-tags` | Every published tag of one Ollama library model - so 'pull this exact quant' is a click on a real tag instead of guessing tag-name conventions. |
-| `GET` | `/registry/providers` | Inventory models exposed by supported loopback inference runtimes. |
-| `POST` | `/registry/recommend` |  |
-| `POST` | `/registry/search-models` | One query, every source: the Ollama library, Hugging Face GGUF repos, and ModelScope GGUF repos, fetched in parallel and returned as one normalized list (source is a field, not a user decision). |
-| `POST` | `/registry/search-ollama-library` | Search the public Ollama library (an empty query returns the popular list). |
-| `POST` | `/registry/starter-pack` |  |
+| `POST` | `/registry/check-updates` | **Removed in 0.12.** Use `GET /hub/discover`. |
+| `GET` | `/registry/installed` | **Removed in 0.12.** Use `GET /hub/library`. |
+| `POST` | `/registry/library-tags` | **Removed in 0.12.** Use `GET /hub/discover/{source}/{key}`. |
+| `GET` | `/registry/providers` | **Removed in 0.12.** Use `GET /hub/external`. |
+| `POST` | `/registry/recommend` | **Removed in 0.12.** Use `GET /hub/recommend`. |
+| `POST` | `/registry/search-models` | **Removed in 0.12.** Use `GET /hub/discover`. |
+| `POST` | `/registry/search-ollama-library` | **Removed in 0.12.** Use `GET /hub/discover`. |
+| `POST` | `/registry/starter-pack` | **Removed in 0.12.** Use `GET /hub/recommend`. |
 
 ## Benchmark
 
@@ -195,9 +201,9 @@ Question sets, runs and report cards.
 
 | Method | Path | What it does |
 | --- | --- | --- |
-| `POST` | `/benchmark` |  |
+| `POST` | `/benchmark` | **Removed in 0.12.** Use `POST /benchmark/run`. |
 | `POST` | `/benchmark/compare` |  |
-| `POST` | `/benchmark/context-sweep` |  |
+| `POST` | `/benchmark/context-sweep` | **Removed in 0.12.** Use `POST /benchmark/run`. |
 | `GET` | `/benchmark/example` |  |
 | `POST` | `/benchmark/export` |  |
 | `GET` | `/benchmark/history` |  |
@@ -213,14 +219,14 @@ Question sets, runs and report cards.
 | Method | Path | What it does |
 | --- | --- | --- |
 | `GET` | `/` | Ollama clients check the server with HEAD / before anything else. A browser asks for a page (Accept: text/html) and is sent to the web UI instead: someone who types the gateway's address wants LocalDeploy, not the heartbeat. |
-| `POST` | `/chat` |  |
-| `POST` | `/estimate` |  |
+| `POST` | `/chat` | **Removed in 0.12.** Use `POST /v1/chat/completions`. |
+| `POST` | `/estimate` | **Removed in 0.12.** Use `POST /v1/chat/completions`. |
 | `GET` | `/favicon.ico` |  |
 | `GET` | `/health` |  |
 | `DELETE GET POST` | `/mcp` | MCP tools for agents (streamable HTTP): models, what fits this machine, what runs. See docs/CLIENTS.md. |
 | `GET` | `/models` |  |
 | `GET` | `/profiles` |  |
-| `POST` | `/profiles/delete` | Remove a profile from the live config (e.g. an orphan or a deleted model). |
-| `POST` | `/profiles/upsert` | Create a profile for `model_id`, or patch an existing profile's tuning. |
+| `POST` | `/profiles/delete` | **Removed in 0.12.** Use `DELETE /hub/deployments/{dep_id}`. |
+| `POST` | `/profiles/upsert` | **Removed in 0.12.** Use `POST /hub/deployments`. |
 | `POST` | `/rerank` |  |
-| `POST` | `/vision` |  |
+| `POST` | `/vision` | **Removed in 0.12.** Use `POST /v1/chat/completions`. |

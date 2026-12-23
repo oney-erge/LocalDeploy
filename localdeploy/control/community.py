@@ -1,4 +1,4 @@
-"""Community benchmark sharing - local-only groundwork (Release R8).
+"""Community benchmark sharing - local-only groundwork (Release R8). Replaced by hub/accuracy.py (retired.py).
 
 LocalDeploy's whole premise is "no telemetry" (see README Privacy & Security).
 A real community dataset needs a hosted server, a moderation/abuse story, and

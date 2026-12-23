@@ -13,8 +13,8 @@ import time
 import uuid
 from typing import Any, Dict, List, Optional, Union
 
-import requests
 
+from ..machine import loopback
 from ..jobs import JobCancelled
 from . import config, scheduler, state
 from .engines import get as get_engine, settings_hash
@@ -45,7 +45,7 @@ def _stream(base: str, body: Dict[str, Any], headers: Dict[str, str], job: Any =
     chunks = 0
     usage: Dict[str, Any] = {}
     text: List[str] = []
-    with requests.post(f"{base}/v1/chat/completions", json=body, headers=headers, stream=True, timeout=(10, 900)) as resp:
+    with loopback.post(f"{base}/v1/chat/completions", json=body, headers=headers, stream=True, timeout=(10, 900)) as resp:
         if not resp.ok:
             raise NoAnswer(f"HTTP {resp.status_code}: {resp.text[:200]}")
         for line in resp.iter_lines():
@@ -110,7 +110,7 @@ def run(dep_id: str, job: Any = None, quality: bool = True) -> Dict[str, Any]:
         times = []
         for _ in range(3):  # the first answer includes warming caches; the median of three is what clients see
             started = time.time()
-            resp = requests.post(f"{base}/v1/systemone", json=body, headers=headers, timeout=600)
+            resp = loopback.post(f"{base}/v1/systemone", json=body, headers=headers, timeout=600)
             times.append(time.time() - started)
             if not resp.ok:
                 raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:200]}")
@@ -125,9 +125,9 @@ def run(dep_id: str, job: Any = None, quality: bool = True) -> Dict[str, Any]:
         texts = [f"def function_{i}(x): return x * {i}  # helper number {i}" for i in range(64)]
         started = time.time()
         if dep["kind"] == "embed":
-            resp = requests.post(f"{base}/v1/embeddings", json={"model": model, "input": texts}, headers=headers, timeout=600)
+            resp = loopback.post(f"{base}/v1/embeddings", json={"model": model, "input": texts}, headers=headers, timeout=600)
         else:
-            resp = requests.post(f"{base}/v1/rerank", json={"model": model, "query": "multiply by seven", "documents": texts}, headers=headers, timeout=600)
+            resp = loopback.post(f"{base}/v1/rerank", json={"model": model, "query": "multiply by seven", "documents": texts}, headers=headers, timeout=600)
         elapsed = time.time() - started
         if not resp.ok:
             raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:200]}")

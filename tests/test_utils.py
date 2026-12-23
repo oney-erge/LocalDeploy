@@ -25,9 +25,9 @@ def test_api_client_base_url_normalizes_bind_all_and_ipv6(monkeypatch: pytest.Mo
 
 def test_api_auth_headers_follow_optional_token(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("API_TOKEN", raising=False)
-    assert api_auth_headers() == {}
+    assert "X-API-Token" not in api_auth_headers()
     monkeypatch.setenv("API_TOKEN", " secret ")
-    assert api_auth_headers() == {"X-API-Token": "secret"}
+    assert api_auth_headers()["X-API-Token"] == "secret"
 
 
 class TestIsLoopbackUrl:

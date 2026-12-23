@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Optional
 
 import requests
 
+from ... import internet
 from . import CatalogError, cached, card, use_cases_for
 
 SITE = "https://ollama.com"
@@ -22,7 +23,7 @@ _HEADERS = {"User-Agent": "LocalDeploy (local model manager)"}
 
 
 def _get(url: str) -> str:
-    resp = requests.get(url, timeout=20, headers=_HEADERS)
+    resp = internet.get(url, timeout=20, headers=_HEADERS)
     resp.raise_for_status()
     return resp.text
 
@@ -148,7 +149,7 @@ def blob_url(tag: str) -> Optional[str]:
     """URL of a tag's model file in Ollama's registry, so its GGUF header can be read before pulling."""
     name, _, version = tag.partition(":")
     repo = name if "/" in name else f"library/{name}"
-    resp = requests.get(f"{REGISTRY}/{repo}/manifests/{version or 'latest'}", timeout=20,
+    resp = internet.get(f"{REGISTRY}/{repo}/manifests/{version or 'latest'}", timeout=20,
                         headers={**_HEADERS, "Accept": "application/vnd.docker.distribution.manifest.v2+json"})
     if not resp.ok:
         return None

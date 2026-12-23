@@ -7,7 +7,7 @@ from typing import Any, Callable, Dict, List, Optional, Union
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
-from ..hub import (better, browse, clients, config, doctor, downloads, estimator, getrun, library, ollama_settings, presets, quality,
+from ..hub import (accuracy, approvals, better, browse, clients, config, doctor, downloads, estimator, getrun, library, ollama_settings, presets, quality,
                    quickcheck, recommender, scheduler, state, tune)
 from ..hub import catalog
 from ..hub.engines import EngineError, get as get_engine, registry
@@ -242,7 +242,11 @@ def _plan_view(dep_id: str) -> Dict[str, Any]:
 
 @router.post("/deployments/{dep_id}/start")
 def deployment_start(dep_id: str) -> Dict[str, Any]:
-    return _job("start", f"Start {dep_id}", lambda job: scheduler.start(dep_id, job=job, reason="started from the UI"), dep_id)
+    return _start(dep_id, "started from the UI")
+
+
+def _start(dep_id: str, why: str) -> Dict[str, Any]:
+    return _job("start", f"Start {dep_id}", lambda job: scheduler.start(dep_id, job=job, reason=why), dep_id)
 
 
 @router.post("/deployments/{dep_id}/stop")
@@ -597,6 +601,12 @@ def measurements_list(deployment: Optional[str] = None) -> Dict[str, Any]:
     return {"success": True, "measurements": state.measurements(deployment)}
 
 
+@router.get("/accuracy")
+def accuracy_report() -> Dict[str, Any]:
+    """Expected against measured memory and speed for every model measured here, and what a file of it would contain."""
+    return _safe(accuracy.report)
+
+
 @router.get("/jobs/{job_id}")
 def job_get(job_id: str) -> Dict[str, Any]:
     job = jobs.get(job_id)
@@ -628,7 +638,7 @@ def discover_estimate(ref: str, use_case: str = "chat", context: Optional[int] =
     def work() -> Dict[str, Any]:
         if context is not None and context <= 0:
             raise ValueError("Context length must be positive.")
-        info = recommender._header_for(ref)  # noqa: SLF001
+        info = recommender.header_for(ref)
         if not info:
             raise ValueError("No GGUF header for this reference (Strata and safetensors models are sized by their engine).")
         limit = int(info.get("context_length") or 0)
@@ -689,6 +699,62 @@ class PickBestRequest(BaseModel):
 def pick_best_route(req: PickBestRequest) -> Dict[str, Any]:
     return _job("get-and-run", f"Best {req.use_case} model for this machine",
                 lambda job: getrun.pick_best(job, req.use_case, req.prefer, req.client_default), f"best:{req.use_case}")
+
+
+# --- changes agents ask for (MCP) -----------------------------------------------------------------------
+
+_AGENT_CHANGES: Dict[str, Callable[[Dict[str, Any]], Dict[str, Any]]] = {
+    "get_and_run": lambda params: get_and_run_route(GetAndRunRequest(**params)),
+    "start_model": lambda params: _start(params["deployment"], "asked for by an agent"),
+    "stop_model": lambda params: _safe(lambda: scheduler.stop(params["deployment"], "asked for by an agent")),
+}
+
+
+@router.get("/agents")
+def agents_overview() -> Dict[str, Any]:
+    """The requests that wait for the user's answer, and the rule for each kind of change (ask, allow or never)."""
+    return {"success": True, "waiting": approvals.waiting(),
+            "rules": [{"change": change, "title": approvals.CHANGES[change], "rule": rule} for change, rule in approvals.rules().items()]}
+
+
+class AgentRule(BaseModel):
+    change: str
+    rule: str
+
+
+@router.post("/agents/rules")
+def agents_rule(req: AgentRule) -> Dict[str, Any]:
+    return _safe(lambda: {"rules": approvals.set_rule(req.change, req.rule)})
+
+
+class AgentAsk(BaseModel):
+    change: str  # get_and_run, start_model or stop_model
+    params: Dict[str, Any] = {}
+    reason: str = ""  # the agent's own words, shown as such
+    trusted: bool = False  # the stdio server's environment has LOCALDEPLOY_MCP_ALLOW_CHANGES=true
+
+
+@router.post("/agents/requests")
+def agents_ask(req: AgentAsk) -> Dict[str, Any]:
+    """Ask for a change on an agent's behalf. It waits for the user unless a rule already answers it."""
+    return _safe(lambda: {"request": approvals.ask(req.change, req.params, req.reason, _AGENT_CHANGES.get(req.change), req.trusted),
+                          "answer_at": f"{clients.gateway_url()}/ui/"})
+
+
+@router.get("/agents/requests/{request_id}")
+def agents_request(request_id: str) -> Dict[str, Any]:
+    return _safe(lambda: {"request": approvals.get(request_id), "answer_at": f"{clients.gateway_url()}/ui/"})
+
+
+class AgentAnswer(BaseModel):
+    allow: bool
+    always: bool = False  # also allow this kind of change from now on
+    seen: Optional[List[str]] = None  # the facts on the screen; when they no longer hold, nothing is done
+
+
+@router.post("/agents/requests/{request_id}/answer")
+def agents_answer(request_id: str, req: AgentAnswer) -> Dict[str, Any]:
+    return _safe(lambda: {"request": approvals.answer(request_id, req.allow, req.always, req.seen)})
 
 
 # --- is there something better? -------------------------------------------------------------------------

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import itertools
 import re
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from . import config, downloads, library, paths, quickcheck, scheduler
 
@@ -73,14 +73,21 @@ def plan(ref: str, engine: str, use_case: str = "chat") -> Dict[str, Any]:
     return {"download": download, "deployment": {"engine": "ollama", "model": tag, "kind": kind}}
 
 
-def _strata_profile(entry: Dict[str, Any]) -> str:
-    """The Strata profile for a catalog entry, created when missing."""
-    from ..strata.profile import build_profile
-
+def _strata_profile_of(entry: Dict[str, Any]) -> Optional[str]:
     for name, profile in config.load_profiles().items():
         block = profile.get("strata") or {}
         if profile.get("backend") == "strata" and block.get("family") == entry.get("family") and block.get("model") == entry.get("model"):
             return name
+    return None
+
+
+def _strata_profile(entry: Dict[str, Any]) -> str:
+    """The Strata profile for a catalog entry, created when missing."""
+    from ..strata.profile import build_profile
+
+    found = _strata_profile_of(entry)
+    if found:
+        return found
     name, profile = build_profile(entry, None)
 
     def mutate(_hub: Dict[str, Any], cfg: Dict[str, Any]) -> None:
@@ -90,7 +97,7 @@ def _strata_profile(entry: Dict[str, Any]) -> str:
     return name
 
 
-def _ensure_llamacpp(job: Any, dep_id: str) -> None:
+def ensure_engine(job: Any, dep_id: str) -> None:
     """A GGUF deployment needs llama.cpp: install the official build here rather than fail a new user's first run."""
     from ..utils import offline_mode
     from .engines import get as get_engine
@@ -107,6 +114,15 @@ def _ensure_llamacpp(job: Any, dep_id: str) -> None:
     llama.install(job)
 
 
+def fetch(job: Any, ref: str, download: Optional[Dict[str, Any]]) -> None:
+    """Download what ``plan`` says is missing, through the download queue."""
+    if download:
+        job.update(phase="download", message=f"Downloading {ref}")
+        item = downloads.enqueue(**download)
+        job.log(f"queued download {item['id']}")
+        downloads.wait(item["id"], job)
+
+
 def default_context(use_case: str, run_ref: str) -> int:
     """The context the fit check and the recommendations assume for ``use_case``, at most the model's trained context.
     Without one llama.cpp takes the whole trained context (262K for Qwen3.5) and several times the memory shown."""
@@ -118,6 +134,40 @@ def default_context(use_case: str, run_ref: str) -> int:
     except Exception:  # noqa: BLE001 - no header: the use case's context stands
         trained = 0
     return min(wanted, trained) if trained else wanted
+
+
+def _fields(planned: Dict[str, Any], run_ref: str, use_case: str, existing: Dict[str, Any], context: Optional[int] = None,
+            device: Optional[str] = None, info: Optional[Dict[str, Any]] = None, size: Optional[int] = None) -> Dict[str, Any]:
+    """What a deployment for ``run_ref`` gets. ``info`` and ``size`` describe the file and place a decision model."""
+    fields = {**planned, "model": run_ref, "title": run_ref, "ttl_minutes": 30}
+    if context:
+        fields["context"] = int(context)
+    elif fields["engine"] == "llamacpp" and fields["kind"] == "chat" and not existing.get("context"):
+        fields["context"] = default_context(use_case, run_ref)
+    if fields["kind"] == "decision":
+        from . import decisions
+
+        chosen = decisions.choose_device(device, (info or {}).get("params_b"), size)
+        if fields["engine"] in decisions.GPU_ONLY_ENGINES:
+            chosen = "gpu"  # vLLM serves decision checkpoints on the GPU only
+        fields["settings"] = {**(existing.get("settings") or {}), **decisions.deployment_settings(chosen)}
+        # On the CPU it is asked on every request and holds about 1 GB of RAM: it stays loaded. On the GPU it keeps the
+        # usual idle stop, so it does not hold GPU memory a language model could use.
+        fields["ttl_minutes"] = 0 if chosen == "cpu" else 30
+    return fields
+
+
+def expected_deployment(ref: str, use_case: str, steps: Dict[str, Any], device: Optional[str] = None,
+                        info: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """The deployment that ``steps`` (from ``plan``) will start, before anything is downloaded or saved. ``info``: the
+    file's header."""
+    known = config.deployments(include_disabled_profiles=True)
+    if steps.get("strata_entry"):
+        dep_id = _strata_profile_of(steps["strata_entry"]) or ""
+        return known.get(dep_id) or {"id": ref, "engine": "strata", "kind": "chat", "model": steps["strata_entry"].get("title")}
+    dep_id = _id_for(ref, steps["deployment"]["engine"], known)
+    existing = known.get(dep_id) or {}
+    return {**existing, **_fields(steps["deployment"], ref, use_case, existing, device=device, info=info), "id": dep_id}
 
 
 def prepare(job: Any, ref: str, engine: str, use_case: str = "chat", context: Optional[int] = None,
@@ -141,11 +191,7 @@ def prepare(job: Any, ref: str, engine: str, use_case: str = "chat", context: Op
             item = downloads.enqueue("strata", ref, {"profile": dep_id})
             downloads.wait(item["id"], job)
     else:
-        if steps["download"]:
-            job.update(phase="download", message=f"Downloading {ref}")
-            item = downloads.enqueue(**steps["download"])
-            job.log(f"queued download {item['id']}")
-            downloads.wait(item["id"], job)
+        fetch(job, ref, steps["download"])
         run_ref = ref
         if quantize:
             from . import decisions
@@ -155,36 +201,40 @@ def prepare(job: Any, ref: str, engine: str, use_case: str = "chat", context: Op
             result["quantized"] = run_ref
         dep_id = _id_for(run_ref, steps["deployment"]["engine"], known)
         existing = known.get(dep_id)
-        fields = {**steps["deployment"], "model": run_ref, "title": run_ref, "ttl_minutes": 30}
-        if context:
-            fields["context"] = int(context)
-        elif fields.get("engine") == "llamacpp" and fields.get("kind", "chat") == "chat" and not (existing or {}).get("context"):
-            fields["context"] = default_context(use_case, run_ref)
-        if use_reserve:
-            fields["use_reserve"] = True
-        if reasoning and fields.get("engine") == "llamacpp" and fields.get("kind", "chat") == "chat":
-            fields["settings"] = {**((existing or {}).get("settings") or {}), "reasoning": reasoning}
-        if fields.get("kind") == "decision":
-            from . import decisions, gguf
+        info = size = None
+        if run_ref.startswith("hf:") and steps["deployment"]["kind"] == "decision":
+            from . import gguf
 
             try:
-                info = gguf.read_cached(paths.models_dir() / run_ref[3:]) if run_ref.startswith("hf:") else None
+                info = gguf.read_cached(paths.models_dir() / run_ref[3:])
             except Exception:  # noqa: BLE001 - the size alone still decides
                 info = None
-            size = (paths.models_dir() / run_ref[3:]).stat().st_size if run_ref.startswith("hf:") else None
-            chosen = decisions.choose_device(device, (info or {}).get("params_b"), size)
-            if fields.get("engine") in decisions.GPU_ONLY_ENGINES:
-                chosen = "gpu"  # vLLM serves decision checkpoints on the GPU only
-            fields["settings"] = {**((existing or {}).get("settings") or {}), **decisions.deployment_settings(chosen)}
-            # On the CPU it is asked on every request and holds about 1 GB of RAM: it stays loaded. On the GPU it keeps the
-            # usual idle stop, so it does not hold GPU memory a language model could use.
-            fields["ttl_minutes"] = 0 if chosen == "cpu" else 30
-            result["device"] = chosen
+            size = (paths.models_dir() / run_ref[3:]).stat().st_size
+        fields = _fields(steps["deployment"], run_ref, use_case, existing or {}, context, device, info, size)
+        if use_reserve:
+            fields["use_reserve"] = True
+        if reasoning and fields["engine"] == "llamacpp" and fields["kind"] == "chat":
+            fields["settings"] = {**((existing or {}).get("settings") or {}), "reasoning": reasoning}
+        if fields["kind"] == "decision":
+            result["device"] = fields["settings"]["device"]
         if not existing or existing.get("source") == "hub":
             config.upsert_deployment(dep_id, {**(existing or {}), **fields} if existing else fields)
     library.forget()
-    _ensure_llamacpp(job, dep_id)
+    ensure_engine(job, dep_id)
     return {**result, "deployment": dep_id, "new": dep_id not in known}
+
+
+def names_for(ref: str, use_case: str, name: Optional[str] = None, take_use_case_name: bool = False) -> List[str]:
+    """The names a model gets: its own, and the use case's (local/coder) when that is free or asked for."""
+    use_case_name = NAME_FOR_USE_CASE.get(use_case)
+    takes_use_case = bool(use_case_name and (take_use_case_name or use_case_name not in config.names()))
+    chosen: List[str] = []
+    # A name of its own unless the use-case name is all that was asked for (pick-best).
+    if name or not (take_use_case_name and takes_use_case):
+        chosen.append(name or f"local/{slug(ref.split('/')[-1].replace('.gguf', ''))}")
+    if takes_use_case and use_case_name not in chosen:
+        chosen.append(str(use_case_name))
+    return chosen
 
 
 def get_and_run(job: Any, ref: str, engine: str, use_case: str = "chat", name: Optional[str] = None,
@@ -197,15 +247,7 @@ def get_and_run(job: Any, ref: str, engine: str, use_case: str = "chat", name: O
     result = prepare(job, ref, engine, use_case, context, device, quantize, use_reserve, reasoning)
     dep_id = result["deployment"]
     names = config.names()
-    result["names"] = []
-    use_case_name = NAME_FOR_USE_CASE.get(use_case)
-    takes_use_case = bool(use_case_name and (take_use_case_name or use_case_name not in names))
-    # A name of its own unless the use-case name is all that was asked for (pick-best).
-    if name or not (take_use_case_name and takes_use_case):
-        chosen = name or f"local/{slug(str(result.get('quantized') or ref).split('/')[-1].replace('.gguf', ''))}"
-        result["names"].append(chosen)
-    if takes_use_case and use_case_name not in result["names"]:
-        result["names"].append(use_case_name)
+    result["names"] = names_for(str(result.get("quantized") or ref), use_case, name, take_use_case_name)
     job.update(phase="start", message=f"Starting {dep_id}")
     if not scheduler.is_running(dep_id):
         try:

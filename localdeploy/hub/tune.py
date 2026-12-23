@@ -13,8 +13,8 @@ from __future__ import annotations
 import time
 from typing import Any, Dict, List, Optional
 
-import requests
 
+from ..machine import loopback
 from . import config, scheduler, state
 from .engines import EngineError, get as get_engine, settings_hash
 
@@ -32,7 +32,7 @@ def agent_prefill_s(base: str, model: str, headers: Dict[str, str]) -> float:
         body = {"model": model, "messages": [{"role": "system", "content": _AGENT_PROMPT}, {"role": "user", "content": question}],
                 "max_tokens": 1, "temperature": 0, "cache_prompt": True, "chat_template_kwargs": {"enable_thinking": False}}
         started = time.time()
-        resp = requests.post(f"{base}/v1/chat/completions", json=body, headers=headers, timeout=900)
+        resp = loopback.post(f"{base}/v1/chat/completions", json=body, headers=headers, timeout=900)
         elapsed = time.time() - started
         if not resp.ok:
             raise EngineError(f"measurement request failed: HTTP {resp.status_code} {resp.text[:200]}")
@@ -72,7 +72,7 @@ def measure(dep_id: str, max_tokens: int = 256, agent: bool = False) -> Dict[str
         body = {"model": model, "messages": [{"role": "user", "content": prompt}], "max_tokens": tokens, "temperature": 0,
                 "seed": 1, "chat_template_kwargs": {"enable_thinking": False}, "cache_prompt": False}
         started = time.time()
-        resp = requests.post(f"{base}/v1/chat/completions", json=body, headers=engine.request_headers(dep), timeout=900)
+        resp = loopback.post(f"{base}/v1/chat/completions", json=body, headers=engine.request_headers(dep), timeout=900)
         elapsed = time.time() - started
         if not resp.ok:
             raise EngineError(f"measurement request failed: HTTP {resp.status_code} {resp.text[:200]}")

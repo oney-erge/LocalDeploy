@@ -48,7 +48,7 @@ def test_port_in_use_sees_a_listening_socket():
 
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+        assert cli.port_in_use("127.0.0.1", port) is False
         listener.listen(1)
-        busy_port = listener.getsockname()[1]
-        assert cli.port_in_use("127.0.0.1", busy_port) is True
-    assert cli.port_in_use("127.0.0.1", busy_port) is False
+        assert cli.port_in_use("127.0.0.1", port) is True

@@ -47,6 +47,29 @@ def _isolate_from_this_machine(monkeypatch, tmp_path):
     monkeypatch.setenv("KILO_CONFIG_PATH", str(tmp_path / "kilo.jsonc"))
 
 
+@pytest.fixture
+def closed_port():
+    """A port where nothing listens for as long as the test runs. It stays taken: a port that is let go can belong to
+    another program a moment later."""
+    import socket
+
+    with socket.socket() as holder:
+        holder.bind(("127.0.0.1", 0))
+        yield holder.getsockname()[1]
+
+
+@pytest.fixture(autouse=True)
+def _a_faked_answer_is_a_running_program(monkeypatch):
+    """LocalDeploy asks a local port whether anything listens before it sends a request there. A test that replaces
+    ``requests.get`` or ``requests.post`` stands in for that program, so its address counts as listening."""
+    import requests
+
+    from localdeploy.machine import loopback
+
+    real, listens = (requests.get, requests.post), loopback.url_listens
+    monkeypatch.setattr(loopback, "url_listens", lambda url: (requests.get, requests.post) != real or listens(url))
+
+
 @pytest.fixture(autouse=True)
 def _isolate_hub(monkeypatch, tmp_path):
     """The hub must never start or stop processes, edit the registry, call WSL, read this machine's model stores,

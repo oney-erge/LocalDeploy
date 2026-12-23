@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional
 
 import requests
 
+from ... import internet
 from . import CatalogError, cache_dir, card, use_cases_for
 
 URL = "https://raw.githubusercontent.com/AlexsJones/llmfit/main/llmfit-core/data/hf_models.json"
@@ -27,7 +28,7 @@ def _load() -> List[Dict[str, Any]]:
     fresh = path.exists() and time.time() - path.stat().st_mtime < WEEK
     if not fresh and not offline_mode():
         try:
-            resp = requests.get(URL, timeout=120)
+            resp = internet.get(URL, timeout=120)
             resp.raise_for_status()
             path.write_bytes(resp.content)
         except requests.RequestException:

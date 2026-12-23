@@ -394,7 +394,7 @@ def _configure_continue() -> Dict[str, Any]:
 
 def _session(app_id: str, model: Optional[str], small_model: Optional[str]) -> Dict[str, Any]:
     """What one session of an agent uses, and the script that starts it."""
-    from .scheduler import _exclusive
+    from .scheduler import runs_alone
 
     names = model_entries()
     model = model or ("local/coder" if "local/coder" in names else sorted(names)[0])
@@ -404,7 +404,7 @@ def _session(app_id: str, model: Optional[str], small_model: Optional[str]) -> D
             raise ValueError(f"Unknown chat model name: {name}. Names: {', '.join(sorted(names))}")
     target = config.resolve(model)
     dep = config.get_deployment(target) if target else {}
-    if dep and _exclusive(dep):
+    if dep and runs_alone(dep):
         small_model = model  # a helper model would stop the main one, which runs alone
     context = int((names[model].get("limit") or {}).get("context") or 131072)
     session: Dict[str, Any] = {"model": model, "small_model": small_model, "context": context}
@@ -435,10 +435,10 @@ def name_for(dep_id: str) -> str:
 def register_deployment(dep_id: str, client: str = "kilo", set_default: bool = True) -> Dict[str, Any]:
     """Make a deployment selectable in a client through its name; optionally make it the client's default.
     A deployment that runs alone (Strata) is also the helper model, so background tasks never stop it."""
-    from .scheduler import _exclusive
+    from .scheduler import runs_alone
 
     name = name_for(dep_id)
-    small = name if _exclusive(config.get_deployment(dep_id)) else None
+    small = name if runs_alone(config.get_deployment(dep_id)) else None
     result = configure(client, set_default=name if set_default else None, small_default=small)
     return {**result, "name": name, "deployment": dep_id}
 

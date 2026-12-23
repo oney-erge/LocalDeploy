@@ -2,11 +2,38 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Link2 } from "lucide-react";
-import { api, ok, type Client } from "../lib/api";
+import { api, ok, type AgentRule, type Agents, type Client } from "../lib/api";
 import { Badge, Button, Card, CardTitle, Field, Select } from "../components/ui";
 import { CodeBlock, CopyButton, ErrorNote, Note, PageHeader } from "../components/common";
 
 type ClientsResponse = { clients: Client[]; gateway: string; names: string[]; mcp?: boolean };
+
+/** What agents may change. The requests themselves show on every page (AgentRequests). */
+function AgentRules() {
+  const queryClient = useQueryClient();
+  const agents = useQuery({ queryKey: ["agents"], queryFn: () => api.get<Agents>("/hub/agents").then(ok) });
+  const save = useMutation({
+    mutationFn: (body: { change: string; rule: string }) => api.post<{ success: boolean; error?: string }>("/hub/agents/rules", body).then(ok),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["agents"] }),
+  });
+  return (
+    <div className="mt-4 border-t border-line pt-3" data-testid="agent-rules">
+      <p className="mb-2 text-sm">They can also change something. When an agent asks, the request shows on every page here:</p>
+      <ErrorNote error={agents.error || save.error} />
+      <div className="grid gap-3 sm:grid-cols-3">
+        {(agents.data?.rules || []).map((entry: AgentRule) => (
+          <Field key={entry.change} label={entry.title}>
+            <Select value={save.isPending && save.variables.change === entry.change ? save.variables.rule : entry.rule} disabled={save.isPending} onChange={(e) => save.mutate({ change: entry.change, rule: e.target.value })}>
+              <option value="ask">Ask me</option>
+              <option value="allow">Always allow</option>
+              <option value="never">Never</option>
+            </Select>
+          </Field>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 /** Agents reach the gateway's own MCP tools with one address; nothing to install. */
 function McpCard({ gateway }: { gateway: string }) {
@@ -15,8 +42,7 @@ function McpCard({ gateway }: { gateway: string }) {
     <Card className="mb-5" data-testid="mcp">
       <CardTitle title="MCP for agents" />
       <p className="mb-3 text-sm text-muted">
-        Agents can look up your models, what fits this machine and what is running. They connect with one address. The
-        tools only read unless LocalDeploy runs with <code>LOCALDEPLOY_MCP_ALLOW_CHANGES=1</code>.
+        Agents can look up your models, what fits this machine and what is running. They connect with one address.
       </p>
       <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
         <Badge>MCP</Badge>
@@ -30,6 +56,7 @@ function McpCard({ gateway }: { gateway: string }) {
         With an API token, add <code>--header "X-API-Token: &lt;token&gt;"</code>. OpenCode, Continue and other clients are
         in docs/CLIENTS.md.
       </p>
+      <AgentRules />
     </Card>
   );
 }

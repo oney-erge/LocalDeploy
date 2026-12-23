@@ -168,7 +168,7 @@ def _run(item: Dict[str, Any], job: Any) -> Dict[str, Any]:
     raise RuntimeError(f"Unknown download kind '{kind}'.")
 
 
-def _expected_ollama_size(tag: str) -> int:
+def expected_ollama_size(tag: str) -> int:
     """The size Discover showed for an Ollama tag, from the cached library listing (nothing is fetched for it)."""
     from .catalog import cached
 
@@ -191,7 +191,7 @@ def _pull_ollama(job: Any, tag: str) -> Dict[str, Any]:
     # Ollama reports each layer (weights, vision projector, template) on its own, by digest, and only once it starts
     # it. Sum the layers against the size Discover showed, so the bar fills once for the whole model instead of
     # restarting per layer.
-    expected = _expected_ollama_size(tag)
+    expected = expected_ollama_size(tag)
     layers: Dict[str, List[int]] = {}
     started, last, shown = time.time(), 0.0, 0.0
     with _ollama.pulling(tag) as pulling:  # leaving the loop ends Ollama's pull

@@ -177,6 +177,28 @@ def test_what_a_request_names_decides_who_answers(engine, monkeypatch):
         assert unknown.status_code == 404 and unknown.json()["error"]["type"] == kind and "ollama pull gpt-4o" in unknown.json()["error"]["message"]
 
 
+def test_after_get_and_run_a_request_needs_no_model(engine, monkeypatch, tmp_path):
+    """A new user has names and no profiles, so nothing was the default and the request failed although a model was there."""
+    where = {"base_url": "http://127.0.0.1:1234/v1"}
+    deployments = {name: {"engine": "external", "model": name, "kind": kind, "settings": where}
+                   for name, kind in (("finder", "embed"), ("coder", "chat"), ("talker", "chat"))}
+    names = {"local/embed": "finder", "local/coder": "coder"}
+    path = tmp_path / "new-user.json"
+    monkeypatch.setenv("CONFIG_PATH", str(path))
+    ask = lambda: client.post("/v1/chat/completions", json={"messages": [{"role": "user", "content": "hi"}]})  # noqa: E731
+
+    path.write_text(json.dumps({"version": 1, "profiles": {}, "hub": {"deployments": {}, "names": {}}}), encoding="utf-8")
+    assert ask().status_code == 404 and "localdeploy pick chat" in ask().json()["error"]["message"]
+    path.write_text(json.dumps({"version": 1, "profiles": {}, "hub": {"deployments": deployments, "names": names}}), encoding="utf-8")
+    assert ask().headers["X-LocalDeploy-Deployment"] == "coder", "the first name that chats"
+    names["local/chat"] = "talker"
+    path.write_text(json.dumps({"version": 1, "profiles": {}, "hub": {"deployments": deployments, "names": names}}), encoding="utf-8")
+    assert ask().headers["X-LocalDeploy-Deployment"] == "talker"
+    names["local/chat"] = "ollama:qwen3:14b"  # a model of Ollama's that nobody set up
+    path.write_text(json.dumps({"version": 1, "profiles": {}, "hub": {"deployments": deployments, "names": names}}), encoding="utf-8")
+    assert ask().headers["X-LocalDeploy-Deployment"] == "ollama:qwen3:14b"
+
+
 def test_the_messages_api_works_with_a_server_that_only_speaks_openai(engine):
     engine.answer = Answer({"content": None, "tool_calls": [{"id": "call_1", "type": "function", "function": {
         "name": "read_file", "arguments": '{"path": "a"}'}}]})

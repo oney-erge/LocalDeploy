@@ -19,7 +19,8 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 import requests
 
-from ...machine import cuda_major, detect_hardware
+from ... import internet
+from ...machine import cuda_major, detect_hardware, loopback
 from .. import download, failures, gguf, paths, system
 from .base import Engine, EngineError, http_ok
 
@@ -190,7 +191,7 @@ def _github_releases() -> List[Dict[str, Any]]:
     headers = {"Accept": "application/vnd.github+json"}
     if os.getenv("GITHUB_TOKEN"):
         headers["Authorization"] = f"Bearer {os.environ['GITHUB_TOKEN']}"
-    resp = requests.get(RELEASES_API, timeout=30, headers=headers)
+    resp = internet.get(RELEASES_API, timeout=30, headers=headers)
     try:
         data = resp.json()
     except ValueError:
@@ -629,7 +630,7 @@ class LlamaCppEngine(Engine):
         base = self.base_url(dep, run)
         saved: List[str] = []
         try:
-            slots = requests.get(f"{base}/slots", timeout=5).json()
+            slots = loopback.get(f"{base}/slots", timeout=5).json()
         except (requests.RequestException, ValueError):
             return saved
         for slot in slots if isinstance(slots, list) else []:
@@ -637,7 +638,7 @@ class LlamaCppEngine(Engine):
             if not (slot.get("n_ctx") and (slot.get("n_past") or slot.get("prompt") or slot.get("next_token"))):
                 continue
             try:
-                resp = requests.post(f"{base}/slots/{sid}?action=save", json={"filename": self._slot_file(dep, sid)}, timeout=120)
+                resp = loopback.post(f"{base}/slots/{sid}?action=save", json={"filename": self._slot_file(dep, sid)}, timeout=120)
                 if resp.ok and int(resp.json().get("n_saved") or 0) > 0:
                     saved.append(self._slot_file(dep, sid))
             except (requests.RequestException, ValueError):
@@ -650,7 +651,7 @@ class LlamaCppEngine(Engine):
         for path in sorted(paths.slots_dir().glob(self._slot_file(dep, 0).replace("slot0", "slot*"))):
             sid = int(re.search(r"slot(\d+)\.bin$", path.name).group(1))  # type: ignore[union-attr]
             try:
-                resp = requests.post(f"{base}/slots/{sid}?action=restore", json={"filename": path.name}, timeout=120)
+                resp = loopback.post(f"{base}/slots/{sid}?action=restore", json={"filename": path.name}, timeout=120)
                 if resp.ok:
                     restored.append(path.name)
             except requests.RequestException:

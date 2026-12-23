@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Sequence
 
 from ..machine import accepts, gpu_memory, process_gpu_mb, ram_memory  # noqa: F401 - part of this module's interface
+from ..utils import program_log
 
 ALLOW_CHANGES = True
 CHANGES: List[str] = []  # what would have happened, recorded when changes are not allowed
@@ -34,8 +35,7 @@ def _guard(action: str) -> None:
 def spawn(cmd: Sequence[str], log_path: Path, env: Optional[Dict[str, str]] = None, cwd: Optional[Path] = None) -> int:
     """Start a detached background process whose output goes to ``log_path``. Returns its PID."""
     _guard(f"spawn {' '.join(map(str, cmd))[:300]}")
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    handle = open(log_path, "ab", buffering=0)
+    handle = program_log(log_path)
     handle.write(f"\n--- {time.strftime('%Y-%m-%d %H:%M:%S')} {' '.join(map(str, cmd))}\n".encode("utf-8", "replace"))
     kwargs: Dict[str, object] = {}
     if sys.platform == "win32":

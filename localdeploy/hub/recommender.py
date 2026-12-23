@@ -64,7 +64,7 @@ def hardware() -> Dict[str, Any]:
             "wsl": system.wsl_available()}
 
 
-def _header_for(ref: str) -> Optional[Dict[str, Any]]:
+def header_for(ref: str) -> Optional[Dict[str, Any]]:
     """GGUF summary for a variant, from disk when present, otherwise from the remote file's header (cached)."""
     from .engines.ollama import ollama_blobs
 
@@ -162,18 +162,25 @@ def _installed_refs() -> Dict[str, str]:
     return out
 
 
+def measured_here(dep: Dict[str, Any]) -> Optional[float]:
+    """Generation speed measured on this machine with the deployment's current settings."""
+    from .engines import settings_hash
+
+    digest = settings_hash(dep)
+    row = state.latest(dep["id"], "decode_tps", digest) or state.latest(dep["id"], "quick_decode_tps", digest)
+    return float(row["value"]) if row else None
+
+
 def _measured_tps(variant: Dict[str, Any], card: Dict[str, Any], hw: Dict[str, Any]) -> tuple[Optional[float], Optional[str]]:
     """Generation speed measured on this machine: a deployment of this model with its current settings, or the
     curated list's measurement when it was taken on the same GPU."""
     from . import config
-    from .engines import settings_hash
 
     for dep in config.deployments(include_disabled_profiles=True).values():
         if dep["id"] == variant.get("deployment") or plain_ref(dep.get("model")) == plain_ref(variant["ref"]):
-            digest = settings_hash(dep)
-            row = state.latest(dep["id"], "decode_tps", digest) or state.latest(dep["id"], "quick_decode_tps", digest)
-            if row:
-                return float(row["value"]), "local"
+            tps = measured_here(dep)
+            if tps:
+                return tps, "local"
     gpu = str(hw.get("gpu") or "").lower()
     for machine, tps in (card.get("measured_tps") or {}).items():
         if gpu.endswith(machine.lower()):  # the same card: not its laptop version or its Ti
@@ -324,7 +331,7 @@ def _evaluate(card: Dict[str, Any], variant: Dict[str, Any], use_case: str, hw: 
         info = None
         if exact:
             try:
-                info = _header_for(variant["ref"])
+                info = header_for(variant["ref"])
             except Exception:  # noqa: BLE001 - fall back to an approximation from the size
                 info = None
         if not info:

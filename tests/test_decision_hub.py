@@ -144,7 +144,7 @@ def test_get_and_run_places_a_decision_model_and_names_it_local_router(with_rout
     monkeypatch.setattr(paths, "models_dir", lambda: tmp_path)
     file = moe_gguf(tmp_path / "ggml-org" / "vllm-d3-lite-GGUF" / "vllm-d3-lite-Q8_0.gguf")
     assert file.exists()
-    monkeypatch.setattr(getrun, "_ensure_llamacpp", lambda job, dep_id: None)
+    monkeypatch.setattr(getrun, "ensure_engine", lambda job, dep_id: None)
     monkeypatch.setattr(scheduler, "start", lambda dep_id, **k: {"status": "running"})
     monkeypatch.setattr(scheduler, "is_running", lambda dep_id: False)
 
@@ -181,7 +181,7 @@ def test_quick_check_asks_a_decision_model_a_question(monkeypatch):
         def json(self):
             return {"answers": ANSWER}
 
-    monkeypatch.setattr(quickcheck.requests, "post", lambda url, json=None, **k: Response())
+    monkeypatch.setattr(quickcheck.loopback.requests, "post", lambda url, json=None, **k: Response())
     out = quickcheck.run("router")
     assert out["passed"] and out["answer"]["choice"] == "code" and "decision_ms" in out
     assert recorded[0][2] == "quick_decision_ms"

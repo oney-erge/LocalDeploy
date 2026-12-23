@@ -15,6 +15,7 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 import requests
 from fastapi.responses import JSONResponse, Response
 
+from ..machine import loopback
 from ..streaming import ClosingStreamingResponse
 from ..utils import env_int, is_loopback_url, prompt_guard_chars, require_gpu_only
 from . import config, scheduler, state
@@ -157,8 +158,8 @@ class NotServed(Exception):
 
 
 def profile_target(model: Optional[str]) -> str:
-    """The deployment for a request that names no hub name: a profile, by its name or its model; the default profile when
-    the request names none; or a model that is in Ollama, by its tag."""
+    """The deployment for a request that names no hub name: a profile, by its name or its model; a model that is in Ollama,
+    by its tag; and when the request names none, the default profile or else the default name."""
     from api_server import load_config, profile_for_openai_model, resolve_profile
 
     from ..backends import decision
@@ -175,6 +176,8 @@ def profile_target(model: Optional[str]) -> str:
             return config.OLLAMA_MODEL + full_tag(asked)
         raise NotServed(f"Model '{asked}' is not available here. GET /v1/models lists what is; `ollama pull {asked}` adds a model of Ollama's.")
     if not profile:
+        if not asked and (found := config.default_chat()):
+            return found
         raise NotServed(str(resolve_profile(settings, {"profile": name})[2]))
     if backend == decision.DECISION_BACKEND:
         raise NotServed(f"'{name}' is a decision model. It answers typed questions at POST /v1/systemone and does not generate text.", 400)
@@ -413,7 +416,7 @@ def forward(dep_id: str, api: str, body: Dict[str, Any]) -> Response:
             headers.setdefault("anthropic-version", "2023-06-01")
         state.touch(dep_id)
         try:
-            upstream = requests.post(f"{base}{_PATHS[api]}", json=upstream_body, headers=headers, stream=stream,
+            upstream = loopback.post(f"{base}{_PATHS[api]}", json=upstream_body, headers=headers, stream=stream,
                                      timeout=(5, int(body.get("timeout_seconds") or dep.get("timeout_seconds") or 7200)),
                                      allow_redirects=False)
         except requests.ConnectionError:

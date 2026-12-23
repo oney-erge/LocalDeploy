@@ -7,8 +7,8 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-import requests
 
+from .. import internet
 from ..utils import offline_mode
 
 
@@ -47,7 +47,7 @@ def fetch(url: str, dest: Path, sha256: Optional[str] = None, job: Any = None, h
     if have:
         req_headers["Range"] = f"bytes={have}-"
     name = label or dest.name
-    with requests.get(url, headers=req_headers, stream=True, timeout=(10, 120), allow_redirects=True) as resp:
+    with internet.get(url, headers=req_headers, stream=True, timeout=(10, 120), allow_redirects=True) as resp:
         if resp.status_code == 416:  # already complete
             pass
         elif resp.status_code not in (200, 206):

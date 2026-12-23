@@ -30,6 +30,7 @@ from urllib.parse import unquote, urlsplit
 
 import requests
 from fastapi import APIRouter
+from .. import internet
 from ..streaming import ClosingStreamingResponse as StreamingResponse  # ends the work when the browser leaves
 from pydantic import BaseModel
 
@@ -356,7 +357,7 @@ def models_import_url(req: ImportUrlRequest):
         try:
             yield _sse({"status": f"starting download for {target_model}", "model": target_model, "source_url": req.url})
             try:
-                response = requests.get(req.url, stream=True, timeout=(10, 60))
+                response = internet.get(req.url, stream=True, timeout=(10, 60))
             except requests.Timeout:
                 yield _sse({"error": f"Connection to {req.url} timed out."})
                 return

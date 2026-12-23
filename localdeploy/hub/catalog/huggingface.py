@@ -6,8 +6,8 @@ import os
 import re
 from typing import Any, Dict, List, Optional
 
-import requests
 
+from ... import internet
 from .. import gguf
 from . import cached, card, use_cases_for
 
@@ -25,7 +25,7 @@ def _headers() -> Dict[str, str]:
 
 
 def _api(path: str, **params: Any) -> Any:
-    resp = requests.get(f"{HF}/api/{path}", params=params, headers=_headers(), timeout=30)
+    resp = internet.get(f"{HF}/api/{path}", params=params, headers=_headers(), timeout=30)
     resp.raise_for_status()
     return resp.json()
 

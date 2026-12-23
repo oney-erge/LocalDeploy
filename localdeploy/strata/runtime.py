@@ -12,8 +12,8 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-import requests
 
+from ..machine import loopback
 from ..backends.strata import auth_headers, served_model_id, strata_health
 from ..utils import is_loopback_url
 from . import catalog, cli, downloads, fit, longrun, monitor
@@ -121,7 +121,7 @@ def _warmup(profile: Dict[str, Any], base: str) -> Dict[str, Any]:
     body = {"model": served_model_id(base, profile) or profile.get("model_id") or "strata",
             "messages": [{"role": "user", "content": "Reply with the single word: ready"}],
             "max_tokens": 24, "reasoning_effort": "none", "stream": False}
-    response = requests.post(f"{base}/v1/chat/completions", json=body, headers=auth_headers(profile), timeout=900)
+    response = loopback.post(f"{base}/v1/chat/completions", json=body, headers=auth_headers(profile), timeout=900)
     response.raise_for_status()
     data = response.json()
     message = (data.get("choices") or [{}])[0].get("message") or {}

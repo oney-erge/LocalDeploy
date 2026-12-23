@@ -15,8 +15,8 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-import requests
 
+from ..machine import loopback
 from ..backends.strata import auth_headers, iter_sse, served_model_id, strata_health
 from . import monitor
 from ..jobs import Job
@@ -59,7 +59,7 @@ def stream_chat(base: str, profile: Dict[str, Any], messages: List[Dict[str, Any
     first_answer: Optional[float] = None
     content, reasoning, usage, finish = [], [], {}, None
     chunks = 0
-    with requests.post(f"{base}/v1/chat/completions", json=body, headers=auth_headers(profile), stream=True, timeout=(5, timeout)) as response:
+    with loopback.post(f"{base}/v1/chat/completions", json=body, headers=auth_headers(profile), stream=True, timeout=(5, timeout)) as response:
         response.raise_for_status()
         for event in iter_sse(response):
             if cancel is not None and cancel.is_set():

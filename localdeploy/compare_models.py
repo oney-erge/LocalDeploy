@@ -17,6 +17,8 @@ from api_server import get_global_limits, load_config, run_local_request
 
 
 from localdeploy import discovery
+from localdeploy.machine import loopback
+from localdeploy.retired import GONE_IN
 from localdeploy.utils import app_home
 
 APP_HOME = app_home()
@@ -54,7 +56,7 @@ def server_base_url() -> str:
 
 def is_server_running() -> bool:
     try:
-        response = requests.get(f"{server_base_url()}/health", headers=discovery.auth_headers(), timeout=10)
+        response = loopback.get(f"{server_base_url()}/health", headers=discovery.auth_headers(), timeout=10)
         return response.ok
     except requests.RequestException:
         return False
@@ -115,7 +117,7 @@ def image_to_base64(path: Path) -> Tuple[Optional[str], Optional[str]]:
 def call_server(endpoint: str, payload: Dict[str, Any], timeout: int) -> Dict[str, Any]:
     url = f"{server_base_url()}/{endpoint.lstrip('/')}"
     try:
-        response = requests.post(url, json=payload, headers=discovery.auth_headers(), timeout=timeout + 10)
+        response = loopback.post(url, json=payload, headers=discovery.auth_headers(), timeout=timeout + 10)
     except requests.Timeout:
         return {
             "success": False,
@@ -405,6 +407,7 @@ def main() -> int:
     parser.add_argument("--context-limit", type=int, help="Requested context limit.")
     parser.add_argument("--timeout", type=int, help="Request timeout seconds.")
     args = parser.parse_args()
+    print(f"This tool goes away in LocalDeploy {GONE_IN}. Use:  localdeploy better local/chat --try <model>", file=sys.stderr)
 
     try:
         config = load_config()

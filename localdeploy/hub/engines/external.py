@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional
 
 import requests
 
-from .. import system
+from ...machine import loopback
 from .base import Engine, EngineError, http_ok
 
 # Usual loopback addresses of popular local servers (the OpenAI path each one uses).
@@ -23,7 +23,7 @@ KNOWN = [
 
 def _models(url: str, timeout: float = 1.5) -> Optional[List[str]]:
     try:
-        resp = requests.get(f"{url}/models", timeout=timeout)
+        resp = loopback.get(f"{url}/models", timeout=timeout)
         if not resp.ok:
             return None
         return [m.get("id") for m in resp.json().get("data") or [] if m.get("id")]
@@ -32,15 +32,12 @@ def _models(url: str, timeout: float = 1.5) -> Optional[List[str]]:
 
 
 def discover() -> List[Dict[str, Any]]:
-    """Known servers that answer right now, with their models. Only ports that are open are probed."""
+    """Known servers that answer right now, with their models."""
     from ..config import engine_settings
 
     extra = [{"name": s.get("name", s["url"]), "url": s["url"].rstrip("/")} for s in engine_settings("external").get("servers") or []]
     found = []
     for server in KNOWN + extra:
-        port = int(server["url"].split(":")[2].split("/")[0])
-        if not system.port_in_use(port):
-            continue
         models = _models(server["url"])
         if models is not None:
             found.append({**server, "models": models})

@@ -50,6 +50,9 @@
 | Fact | Owner | Kept by |
 | --- | --- | --- |
 | GPUs, memory in use, which program holds it, whether a local port answers | `localdeploy/machine/`. Live readings come from the drivers' libraries and are always fresh; facts that do not change, and the few that need a separate program, are remembered for a limited time | `tests/test_machine.py` |
+| What agents may change, and the user's answers | `localdeploy/hub/approvals.py`: every change an MCP tool asks for goes through `POST /hub/agents/requests` |
+| Which older routes go away, and what replaces them | `localdeploy/retired.py`, one table for `/docs`, `docs/API.md`, the answers' headers and Doctor | `tests/test_retired.py` |
+| Every request LocalDeploy sends | `localdeploy/machine/loopback.py` to programs on this computer (one that is not running fails at once), `localdeploy/internet.py` to the internet (none with `OFFLINE=true`). No other module calls `requests` | `tests/test_requests.py`, `scripts/egress_selftest.py` |
 | Where the gateway is (address, process, version, token file) | `localdeploy/discovery.py`: the gateway writes `gateway.json` while it runs, and the CLI, `localdeploy-mcp` and other local tools read it. A file whose process is gone is ignored | `tests/test_discovery.py` |
 | LocalDeploy's own files: `.env`, `config.json`, logs, reports | `utils.app_home()`, never the package folder | `tests/test_discovery.py`, `scripts/wheel_check.py` |
 | Hub state, managed models, engine builds, tokens | `hub/paths.py`, in the data folder | |
@@ -84,7 +87,7 @@
 - One scheduler (`localdeploy.hub.scheduler`) owns every model server LocalDeploy starts: hub deployments and `"managed": true` llama.cpp profiles, which `localdeploy.backends.llamacpp_managed` maps onto it. A request holds a lease on its deployment until its response is handled (for a stream, until it ends). A deployment with an active request or an uncertain request outcome is not evicted to make room, stopped when idle, or replaced; when nothing else can make room, the new model is refused with that reason.
 - A timeout or lost connection can leave server-side generation running. Status exposes `outcome_uncertain`; the scheduler refuses automatic switch/stop until the process is known dead (stopped by force, or found exited). LocalDeploy stops the managed profiles' servers during shutdown; hub deployments keep running and are adopted by the next start. A stop failure retains the run record rather than claiming memory was released. Free memory leaves a busy server running and names it.
 - Native Serve/Stop/Switch use the same owner for managed profiles. Stop checks the requested profile under the owner lock and never stops a different or externally managed server. Ollama and externally managed profiles retain their own lifecycle and existing controls.
-- Installed runtime, reachable server, loaded model, active request, and observed unload are different facts. `GET /system/status` includes the managed runtime snapshot; compatible inference routes retain their existing response shape.
+- Installed runtime, reachable server, loaded model, active request, and observed unload are different facts. `GET /health` includes the managed runtime snapshot; compatible inference routes retain their existing response shape.
 
 Focused coverage lives in `tests/test_llamacpp_managed.py`, `tests/test_hub.py` and model-control tests. Leases are process-local: multiple LocalDeploy processes are not coordinated. Real llama.cpp, GPU release, and behavior after a disconnected client require target-platform verification.
 

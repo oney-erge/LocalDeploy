@@ -118,7 +118,8 @@ def _ttl(dep: Dict[str, Any]) -> int:
     return get_engine(dep["engine"]).default_ttl_minutes
 
 
-def _exclusive(dep: Dict[str, Any]) -> bool:
+def runs_alone(dep: Dict[str, Any]) -> bool:
+    """Whether everything else is stopped for it (Strata), unless the deployment itself says otherwise."""
     if dep.get("exclusive") is not None:
         return bool(dep["exclusive"])
     return get_engine(dep["engine"]).exclusive_default
@@ -220,7 +221,7 @@ def _resident(dep: Dict[str, Any], run: Dict[str, Any]) -> Dict[str, Any]:
         "dep_id": dep["id"], "engine": dep["engine"], "model": dep.get("model"), "pid": run.get("pid"), "port": run.get("port"),
         "vram_mb": run.get("vram_mb"), "ram_mb": run.get("ram_mb"), "last_used": run.get("last_used") or run.get("ready_at") or 0,
         "started_at": run.get("started_at"), "pinned": bool(dep.get("pin")), "busy": busy(dep["id"]),
-        "exclusive": _exclusive(dep) if dep.get("engine") else False,
+        "exclusive": runs_alone(dep) if dep.get("engine") else False,
         "ttl_minutes": _ttl(dep) if dep.get("engine") else None, "status": run.get("status") or "running",
         "source": dep.get("source"), "log_path": run.get("log_path"),
         "kind": dep.get("kind", "chat"), "companion": _companion(dep) if dep.get("engine") else False,
@@ -272,14 +273,15 @@ def is_running(dep_id: str) -> bool:
 # --- admission -------------------------------------------------------------------------------------
 
 def plan(dep: Dict[str, Any], current: Optional[List[Dict[str, Any]]] = None, machine: Optional[Dict[str, Any]] = None,
-         protect: Optional[set] = None) -> Dict[str, Any]:
+         protect: Optional[set] = None, estimate: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Which residents must go so ``dep`` fits. Does not change anything.
 
-    ``protect`` lists deployments that must stay (the other members of a group being started)."""
+    ``protect`` lists deployments that must stay (the other members of a group being started). ``estimate``: the memory it
+    takes, for a model whose file is not here yet."""
     protect = protect or set()
     machine = machine or estimator.budget()
     current = [r for r in (current if current is not None else residents()) if r["dep_id"] != dep["id"]]
-    est = estimator.estimate(dep, machine=machine)
+    est = estimator.estimate(dep, machine=machine) if estimate is None else estimate
     need_vram = int(est.get("vram_mb") or 0)
     # A GPU reading may be available without a process RAM reading for that launch.
     need_ram = int((est.get("estimated_ram_mb") if est.get("ram_mb") is None else est["ram_mb"]) or 0)
@@ -292,7 +294,7 @@ def plan(dep: Dict[str, Any], current: Optional[List[Dict[str, Any]]] = None, ma
     free_ram = max(0, available_ram - reserve_ram)
     evict: List[Dict[str, Any]] = []
     blocked: List[str] = []
-    if _exclusive(dep):
+    if runs_alone(dep):
         evict = [r for r in current if not _held(r) and not r.get("companion")]
         blocked = [r["dep_id"] for r in current if _held(r) and not r.get("companion")]
     elif _companion(dep):
@@ -304,7 +306,7 @@ def plan(dep: Dict[str, Any], current: Optional[List[Dict[str, Any]]] = None, ma
         return {"fits": False, "estimate": est, "evict": [],
                 "reason": f"Deployments that are pinned or answering a request are in the way: {', '.join(blocked)}. "
                           "Wait for the request, or unpin or stop them first."}
-    if _exclusive(dep):
+    if runs_alone(dep):
         # It runs alone and sizes itself to the memory it finds (Strata fills the GPU with expert cache), so everything
         # else is stopped and the engine's own memory check decides whether it can start.
         return {"fits": True, "estimate": est, "evict": evict, "reason": "runs alone" + (f": stopping {', '.join(r['dep_id'] for r in evict)}" if evict else "")}
@@ -448,7 +450,7 @@ def start(dep_id: str, job: Any = None, reason: str = "requested", protect: Opti
             raise NoRoom(decision["reason"], bool(decision.get("use_reserve")))
         for victim in decision["evict"]:
             # Sleeping keeps the weights in RAM; a deployment that runs alone needs that RAM too, so stop instead.
-            if victim.get("exclusive") or _exclusive(dep) or not get_engine(victim["engine"]).supports_sleep:
+            if victim.get("exclusive") or runs_alone(dep) or not get_engine(victim["engine"]).supports_sleep:
                 stop(victim["dep_id"], f"making room for {dep_id}", job)
             else:
                 get_engine(victim["engine"]).sleep(config.get_deployment(victim["dep_id"]), state.get_run(victim["dep_id"]) or {})

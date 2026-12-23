@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import os
-import socket
 import subprocess
 import sys
 import threading
@@ -14,8 +13,8 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 
 TOOLS = {"status", "list_models", "running_models", "hardware", "library", "search_models", "recommend_models", "check_fit",
-         "decide", "find_better_model"}
-ACTIONS = {"get_and_run", "start_model", "stop_model", "job_status"}
+         "decide", "find_better_model", "job_status"}
+CHANGES = {"get_and_run", "start_model", "stop_model"}
 MCP_HEADERS = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
 
 
@@ -61,7 +60,7 @@ def _gateway(routes):
 def _mcp(url, token="", allow_changes=False):
     """The MCP server over stdio, initialized; yields a call(method, params) function."""
     env = dict(os.environ, LOCALDEPLOY_URL=url, API_TOKEN=token, LOCALDEPLOY_MCP_ALLOW_CHANGES="1" if allow_changes else "0")
-    process = subprocess.Popen([sys.executable, "-m", "localdeploy.mcp_server"], stdin=subprocess.PIPE,
+    process = subprocess.Popen([sys.executable, "-m", "localdeploy", "mcp"], stdin=subprocess.PIPE,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", env=env)
     ids = iter(range(1, 1000))
 
@@ -86,10 +85,13 @@ def _text(result):
     return " ".join(part.get("text", "") for part in result.get("content", []))
 
 
-def test_mcp_server_lists_its_read_only_tools_and_models():
+def test_mcp_server_lists_its_tools_and_models():
     pytest.importorskip("mcp")
     with _gateway({"/v1/models": {"data": [{"id": "local/chat"}]}}) as (url, seen), _mcp(url, "test-token") as call:
-        assert {tool["name"] for tool in call("tools/list", {})["tools"]} == TOOLS
+        tools = {tool["name"]: tool.get("annotations") or {} for tool in call("tools/list", {})["tools"]}
+        assert set(tools) == TOOLS | CHANGES
+        # A client that asks before every tool can let these pass.
+        assert {name for name, hints in tools.items() if hints.get("readOnlyHint")} == TOOLS
         result = call("tools/call", {"name": "list_models", "arguments": {}})
         assert "local/chat" in json.dumps(result) and not result.get("isError")
     assert seen[0]["token"] == "test-token"
@@ -111,12 +113,9 @@ def test_mcp_tools_report_a_refused_operation_as_an_error():
     assert result.get("isError") and "Unknown use case 'cooking'" in _text(result)
 
 
-def test_mcp_tools_say_when_localdeploy_is_not_running():
+def test_mcp_tools_say_when_localdeploy_is_not_running(closed_port):
     pytest.importorskip("mcp")
-    with socket.socket() as probe:  # a free port: nothing listens on it once the probe is closed
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
-    with _mcp(f"http://127.0.0.1:{port}") as call:
+    with _mcp(f"http://127.0.0.1:{closed_port}") as call:
         result = call("tools/call", {"name": "status", "arguments": {}})
     assert result.get("isError") and "LocalDeploy is not running" in _text(result)
 
@@ -124,23 +123,41 @@ def test_mcp_tools_say_when_localdeploy_is_not_running():
 def test_mcp_server_refuses_a_gateway_that_is_not_local():
     pytest.importorskip("mcp")
     env = dict(os.environ, LOCALDEPLOY_URL="http://example.com:8000")
-    result = subprocess.run([sys.executable, "-m", "localdeploy.mcp_server"], env=env, capture_output=True, text=True,
+    result = subprocess.run([sys.executable, "-m", "localdeploy", "mcp"], env=env, capture_output=True, text=True,
                             timeout=30, stdin=subprocess.DEVNULL)
     assert result.returncode != 0 and "loopback" in result.stderr
 
 
-def test_mcp_action_tools_need_an_explicit_opt_in():
+def _asked(state, result=None):
+    return {"success": True, "answer_at": "http://127.0.0.1:8000/ui/",
+            "request": {"id": "ask-1", "title": "Stop local/chat", "state": state, "result": result}}
+
+
+def test_mcp_changes_wait_for_the_users_answer():
     pytest.importorskip("mcp")
-    models = {"data": [{"id": "local/chat", "localdeploy": {"deployment": "dep-1"}}]}
-    routes = {"/v1/models": models, "/hub/deployments/dep-1/stop": {"success": True, "stopped": "dep-1"}}
+    routes = {"/hub/agents/requests": _asked("waiting"), "/hub/agents/requests/ask-1": _asked("allowed", {"success": True, "stopped": "dep-1"})}
+    stop = {"name": "stop_model", "arguments": {"name": "local/chat", "reason": "You asked me to free memory."}}
     with _gateway(routes) as (url, seen):
         with _mcp(url) as call:
-            assert {tool["name"] for tool in call("tools/list", {})["tools"]} == TOOLS
+            result = call("tools/call", stop)
+            assert not result.get("isError") and "dep-1" in _text(result)
+            routes["/hub/agents/requests/ask-1"] = _asked("declined")
+            refused = call("tools/call", stop)
+            assert refused.get("isError") and "The user said no: Stop local/chat" in _text(refused)
+            routes["/hub/agents/requests"] = _asked("allowed", {"success": False, "error": "local/chat is answering a request."})
+            failed = call("tools/call", stop)
+            assert failed.get("isError") and "is answering a request" in _text(failed)
+            routes["/hub/agents/requests/ask-1"] = _asked("waiting")
+            later = call("tools/call", {"name": "job_status", "arguments": {"job_id": "ask-1"}})
+            assert "waiting for the user" in _text(later) and "http://127.0.0.1:8000/ui/" in _text(later)
+            routes["/hub/agents/requests/ask-1"] = _asked("allowed")  # the user said yes and the model is still stopping
+            later = _text(call("tools/call", {"name": "job_status", "arguments": {"job_id": "ask-1"}}))
+            assert "being done now" in later and "waiting for the user" not in later
         with _mcp(url, allow_changes=True) as call:
-            assert {tool["name"] for tool in call("tools/list", {})["tools"]} == TOOLS | ACTIONS
-            result = call("tools/call", {"name": "stop_model", "arguments": {"name": "local/chat"}})
-    assert not result.get("isError") and "dep-1" in _text(result)
-    assert [(s["method"], s["path"]) for s in seen] == [("GET", "/v1/models"), ("POST", "/hub/deployments/dep-1/stop")]
+            call("tools/call", stop)
+    asked = [entry["body"] for entry in seen if entry["method"] == "POST"]
+    assert asked[0] == {"change": "stop_model", "params": {"name": "local/chat"}, "reason": "You asked me to free memory.", "trusted": False}
+    assert asked[-1]["trusted"] is True, "the stdio server's own environment allows changes"
 
 
 def test_mcp_short_forms_keep_what_an_agent_needs():
@@ -174,7 +191,7 @@ def test_gateway_serves_the_tools_at_mcp_for_this_machine_only():
     with TestClient(api_server.app, base_url="http://127.0.0.1:8000") as client:
         init = _rpc(client, "initialize", {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}})
         assert init.status_code == 200 and init.json()["result"]["serverInfo"]["name"] == "LocalDeploy"
-        assert {tool["name"] for tool in _rpc(client, "tools/list", {}).json()["result"]["tools"]} == TOOLS
+        assert {tool["name"] for tool in _rpc(client, "tools/list", {}).json()["result"]["tools"]} == TOOLS | CHANGES
         result = _rpc(client, "tools/call", {"name": "list_models", "arguments": {}}).json()["result"]
         assert not result.get("isError") and '"models"' in _text(result)
         assert _rpc(client, "tools/list", {}, {"Host": "attacker.example"}).status_code == 421  # DNS rebinding

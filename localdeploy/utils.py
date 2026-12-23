@@ -3,7 +3,7 @@ from __future__ import annotations
 import base64
 import os
 from pathlib import Path
-from typing import Any, Dict, Iterator
+from typing import Any, BinaryIO, Dict, Iterator
 from urllib.parse import urlparse
 
 from pydantic import BaseModel
@@ -32,6 +32,21 @@ def app_home() -> Path:
     if (INSTALL_ROOT / "config.example.json").is_file():
         return INSTALL_ROOT
     return Path.home() / ".localdeploy"
+
+
+LOG_BYTES = 20_000_000
+
+
+def program_log(path: Path) -> BinaryIO:
+    """The file a program that LocalDeploy starts writes its output to, continued from the last start. A large one is put
+    aside as ``<name>.old.log`` first, in place of the one before: a server that is started often reached 695 MB."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        if path.stat().st_size > LOG_BYTES:
+            path.replace(path.with_suffix(".old.log"))
+    except OSError:
+        pass  # no log yet, or the program before still writes to it
+    return open(path, "ab", buffering=0)
 
 
 def web_dir() -> Path:
@@ -98,10 +113,14 @@ def api_token() -> str:
     return (os.getenv("API_TOKEN") or "").strip()
 
 
+OWN_AGENT = "LocalDeploy"
+
+
 def api_auth_headers() -> Dict[str, str]:
-    """Headers for bundled clients calling LocalDeploy's own HTTP API."""
+    """Headers for bundled clients calling LocalDeploy's own HTTP API. The name keeps them out of the note about
+    programs that call older routes (retired.py)."""
     token = api_token()
-    return {"X-API-Token": token} if token else {}
+    return {"User-Agent": OWN_AGENT, **({"X-API-Token": token} if token else {})}
 
 
 def api_client_base_url(host: str | None = None, port: str | int | None = None) -> str:

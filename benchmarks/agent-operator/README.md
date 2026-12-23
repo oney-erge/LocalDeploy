@@ -24,8 +24,8 @@
 > The live results further down (6 of 15 cases passed in the real assistant) used the real prompts and are not affected.
 
 An agent such as YBM asks its model for one decision at a time: which tool to call, with what input, or whether the
-job is done. A general quality score does not predict that. The model that ranks first in
-[docs/MODELS.md](../../docs/MODELS.md) (Qwen3-VL 8B) still made up file names and job ids in live YBM runs. So this
+job is done. A general quality score does not predict that. The model that ranked first in
+[LocalDeploy's general benchmark of July 2026](https://github.com/oney-erge/LocalDeploy/blob/v0.10.0/docs/MODELS.md) (Qwen3-VL 8B) still made up file names and job ids in live YBM runs. So this
 benchmark replays the decisions a real YBM install has already made and scores them.
 
 Hardware: RTX 3080 Laptop (8 GB), Ryzen 9 5900HS, 39 GB RAM. Everything here is Q4_K_M, 16K context.

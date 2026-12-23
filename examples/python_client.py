@@ -1,16 +1,13 @@
 """Minimal Python client examples for LocalDeploy.
 
-Run the API first:
-    .\\scripts\\start.ps1
-
-Then:
+Start LocalDeploy first, then:
     python examples/python_client.py
 """
 from __future__ import annotations
 
 import os
 import sys
-from typing import Any, Dict
+from typing import Dict, List
 
 import requests
 
@@ -26,24 +23,19 @@ def auth_headers() -> Dict[str, str]:
     return {"Authorization": f"Bearer {token}"} if token else {}
 
 
-def list_profiles() -> Dict[str, Any]:
-    response = requests.get(f"{BASE_URL}/profiles", headers=auth_headers(), timeout=10)
+def list_models() -> List[str]:
+    """The models that chat. Others embed, rerank or decide."""
+    response = requests.get(f"{BASE_URL}/v1/models", headers=auth_headers(), timeout=10)
     response.raise_for_status()
-    return response.json()
+    return [model["id"] for model in response.json()["data"] if model["localdeploy"]["kind"] == "chat"]
 
 
-def chat(prompt: str, max_output_tokens: int = 128) -> str:
-    payload = {
-        "prompt": prompt,
-        "safe_mode": True,
-        "max_output_tokens": max_output_tokens,
-    }
-    response = requests.post(f"{BASE_URL}/chat", json=payload, headers=auth_headers(), timeout=180)
-    response.raise_for_status()
-    data = response.json()
-    if not data.get("success"):
-        raise RuntimeError(f"LocalDeploy error: {data.get('error')}")
-    return str(data.get("response") or "")
+def chat(prompt: str, model: str) -> str:
+    body = {"model": model, "messages": [{"role": "user", "content": prompt}], "max_tokens": 128}
+    response = requests.post(f"{BASE_URL}/v1/chat/completions", json=body, headers=auth_headers(), timeout=180)
+    if not response.ok:
+        raise RuntimeError(response.json()["error"]["message"])
+    return response.json()["choices"][0]["message"]["content"]
 
 
 def openai_sdk_chat(prompt: str, model: str) -> str:
@@ -55,9 +47,6 @@ def openai_sdk_chat(prompt: str, model: str) -> str:
         from openai import OpenAI
     except ImportError:
         return "(openai SDK not installed; pip install openai)"
-
-    if not model:
-        return "(no default profile; pull a model first)"
 
     client = OpenAI(base_url=f"{BASE_URL}/v1", api_key=api_token() or "not-used-locally")
     response = client.chat.completions.create(
@@ -73,24 +62,24 @@ def openai_sdk_chat(prompt: str, model: str) -> str:
 
 def main() -> int:
     try:
-        profiles = list_profiles()
+        models = list_models()
     except requests.RequestException as exc:
         print(f"Could not reach LocalDeploy at {BASE_URL}: {exc}")
-        print("Start it with: .\\scripts\\start.ps1")
+        print("Start it with: localdeploy   (or run.bat, run.command or run.sh in a source checkout)")
+        return 1
+    if not models:
+        print("There is no model yet. Get one:  localdeploy pick chat")
         return 1
 
-    default_profile = str(profiles.get("default_profile") or "")
-    print(f"Default profile: {default_profile or '(none)'}")
-    enabled = [name for name, p in profiles.get("profiles", {}).items() if p.get("enabled")]
-    print(f"Enabled profiles: {', '.join(enabled) or '(none)'}")
+    print(f"Models: {', '.join(models)}")
     print()
 
-    print("Native /chat ->")
-    print(chat("Reply with one short sentence: what is your role?"))
+    print("requests ->")
+    print(chat("Reply with one short sentence: what is your role?", models[0]))
     print()
 
     print("OpenAI SDK ->")
-    print(openai_sdk_chat("Name three small open-weight LLMs.", default_profile))
+    print(openai_sdk_chat("Name three small open-weight LLMs.", models[0]))
     return 0
 
 

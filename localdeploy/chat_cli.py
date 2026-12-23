@@ -13,7 +13,9 @@ from dotenv import load_dotenv
 
 
 from localdeploy import discovery
-from localdeploy.utils import app_home
+from localdeploy.machine import loopback
+from localdeploy.retired import GONE_IN
+from localdeploy.utils import app_home, program_log
 
 APP_HOME = app_home()
 load_dotenv(APP_HOME / ".env")
@@ -25,7 +27,7 @@ def default_base_url() -> str:
 
 def server_health(base_url: str) -> Optional[Dict[str, Any]]:
     try:
-        response = requests.get(f"{base_url.rstrip('/')}/health", headers=discovery.auth_headers(), timeout=5)
+        response = loopback.get(f"{base_url.rstrip('/')}/health", headers=discovery.auth_headers(), timeout=5)
         if response.ok:
             return dict(response.json())
     except requests.RequestException:
@@ -37,15 +39,11 @@ def start_server(base_url: str) -> Optional[subprocess.Popen[Any]]:
     if server_health(base_url):
         return None
 
-    logs_dir = APP_HOME / "logs"
-    logs_dir.mkdir(parents=True, exist_ok=True)
-    stdout = (logs_dir / "chat_cli_api_server.out.log").open("a", encoding="utf-8")
-    stderr = (logs_dir / "chat_cli_api_server.err.log").open("a", encoding="utf-8")
     process = subprocess.Popen(
         [sys.executable, "-m", "localdeploy.cli", "--no-browser"],
         cwd=str(APP_HOME),
-        stdout=stdout,
-        stderr=stderr,
+        stdout=program_log(APP_HOME / "logs" / "chat_cli_api_server.out.log"),
+        stderr=program_log(APP_HOME / "logs" / "chat_cli_api_server.err.log"),
         creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
     )
 
@@ -58,7 +56,7 @@ def start_server(base_url: str) -> Optional[subprocess.Popen[Any]]:
 
 def print_profiles(base_url: str) -> int:
     try:
-        response = requests.get(f"{base_url.rstrip('/')}/profiles", headers=discovery.auth_headers(), timeout=10)
+        response = loopback.get(f"{base_url.rstrip('/')}/profiles", headers=discovery.auth_headers(), timeout=10)
         response.raise_for_status()
         data = response.json()
     except requests.RequestException as exc:
@@ -96,7 +94,7 @@ def send_chat(
 
     started = time.perf_counter()
     try:
-        response = requests.post(
+        response = loopback.post(
             f"{base_url.rstrip('/')}/chat",
             json=payload,
             headers=discovery.auth_headers(),
@@ -213,6 +211,7 @@ def main() -> int:
     parser.add_argument("--profiles", action="store_true", help="List configured profiles and exit.")
     parser.add_argument("--start-server", action="store_true", help="Start api_server.py if it is not already running.")
     args = parser.parse_args()
+    print(f"This tool goes away in LocalDeploy {GONE_IN}. Use:  localdeploy chat   or   localdeploy run local/chat \"...\"", file=sys.stderr)
 
     if args.start_server:
         start_server(args.base_url)

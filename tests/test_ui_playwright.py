@@ -505,6 +505,74 @@ def test_chat_reports_a_token_limit_before_the_answer(ui):
     answer.get_by_role("alert").get_by_text("The model reached its token limit before answering.", exact=False).wait_for()
 
 
+def test_an_agents_request_shows_on_every_page_until_the_user_answers(ui, config_copy, monkeypatch):
+    from localdeploy.control import hub
+    from localdeploy.hub import approvals, config, scheduler
+
+    config.upsert_deployment("asked-for", {"engine": "ollama", "model": "qwen3:8b", "kind": "chat"})
+    config.set_name("local/asked-for", "asked-for")
+    stopped = []
+    monkeypatch.setattr(scheduler, "is_running", lambda dep_id: True)
+    monkeypatch.setattr(scheduler, "stop", lambda dep_id, reason: stopped.append(dep_id) or {"stopped": dep_id})
+
+    def ask():
+        return approvals.ask("stop_model", {"name": "local/asked-for"}, "You asked for a bigger model.", hub._AGENT_CHANGES["stop_model"])  # noqa: SLF001
+
+    try:
+        page = ui.open("library")
+        ask()
+        card = page.get_by_test_id("agent-request")
+        card.get_by_text("An agent asks: Stop local/asked-for").wait_for()  # appears by itself on the open page
+        assert "qwen3:8b on Ollama" in card.inner_text() and "The agent says: “You asked for a bigger model.”" in card.inner_text()
+        assert page.title() == "(1) LocalDeploy"
+        page.set_viewport_size({"width": 360, "height": 800})
+        assert page.evaluate("document.documentElement.scrollWidth") <= 360, "the card fits a phone"
+        page.set_viewport_size({"width": 1440, "height": 1000})
+        card.get_by_role("button", name="No", exact=True).click()
+        card.wait_for(state="detached")
+        assert stopped == [] and page.title() == "LocalDeploy"
+
+        ask()
+        page.get_by_role("button", name="Always allow stopping").click()
+        page.get_by_text("You allowed this.").wait_for()
+        assert stopped == ["asked-for"]
+        page.get_by_role("button", name="Close").click()
+
+        page = ui.open("clients")
+        rule = page.get_by_label("Stop models")
+        assert rule.input_value() == "allow"
+        rule.select_option("never")
+        page.wait_for_function("() => document.querySelector('[data-testid=agent-rules] select:not(:disabled)')")
+        assert approvals.rules() == {"get_and_run": "ask", "start_model": "ask", "stop_model": "never"}
+    finally:
+        config.delete_deployment("asked-for")
+
+
+def test_estimates_are_shown_next_to_what_was_measured_and_saved_as_a_file(ui):
+    def pair(expected, measured):
+        return {"expected": expected, "measured": measured, "off_percent": round(100 * (expected - measured) / measured)}
+
+    shared = {"format": "localdeploy-estimates-1", "models": [{"quant": "Q4_K_M"}]}
+    ui.fake_json("**/hub/accuracy", {"success": True, "typical": {"memory": 7, "speed": 12}, "too_low": {"off_percent": -9, "deployment": "coder"}, "shared": shared,
+                                     "rows": [{"deployment": "coder", "engine": "llamacpp", "context": 32768, "placement": "gpu", "details": {"params_b": 9, "quant": "Q4_K_M"},
+                                               "vram_mb": pair(6700, 7363), "ram_mb": None, "speed_tps": pair(58, 52)}]})
+    page = ui.open("benchmark")
+    page.get_by_role("tab", name="Estimates").click()
+    card = page.get_by_test_id("estimates")
+    card.get_by_text("Half of the memory estimates are within 7%.").wait_for()
+    text = card.inner_text()
+    assert "coder, by 9%" in text and "6.5 GB → 7.2 GB -9%" in text and "+12%" in text and "9B · Q4_K_M · 32K context" in text
+    with page.expect_download() as download:
+        card.get_by_role("button", name="Save as a file").click()
+    assert download.value.suggested_filename == "localdeploy-estimates.json"
+    assert json.loads(Path(download.value.path()).read_text(encoding="utf-8")) == shared
+
+    ui.fake_json("**/hub/accuracy", {"success": True, "rows": [], "typical": {"memory": None, "speed": None}, "too_low": None, "shared": shared})
+    page.reload(wait_until="networkidle")
+    page.get_by_role("tab", name="Estimates").click()
+    page.get_by_text("Nothing measured yet.").wait_for()
+
+
 def test_clients_connect_and_snippets(ui):
     # Which apps are installed depends on the machine, so the list is fixed here; the snippets come from the gateway.
     ui.fake_json("**/hub/clients", {"success": True, "gateway": ui.base, "names": ["local/chat", "local/coder"], "clients": [

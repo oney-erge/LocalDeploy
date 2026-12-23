@@ -247,7 +247,7 @@ function NamesCard({ data }: { data: DeploymentsResponse }) {
             <li key={name} className="flex flex-wrap items-center gap-2">
               <code className="min-w-40 rounded bg-panel-2 px-1.5 py-0.5 text-sm">{name}</code>
               <span className="text-muted">→</span>
-              <Select className="min-w-0 flex-1" value={target} aria-label={`Deployment behind ${name}`} onChange={(e) => set.mutate({ name, deployment: e.target.value })}>
+              <Select className="min-w-40 flex-1" value={target} aria-label={`Deployment behind ${name}`} onChange={(e) => set.mutate({ name, deployment: e.target.value })}>
                 {!deps.some((d) => d.id === target) && <option value={target}>{target} (missing)</option>}
                 {deps.map((d) => (
                   <option key={d.id} value={d.id}>
@@ -546,7 +546,7 @@ function NewDeployment() {
 }
 
 function Manifests({ deployments }: { deployments: Deployment[] }) {
-  const ollamaProfiles = deployments.filter((d) => d.source === "profile" && d.engine === "ollama");
+  const own = deployments.filter((d) => d.engine !== "external" && d.engine !== "strata");  // those set up their models themselves
   const [profile, setProfile] = useState("");
   const [text, setText] = useState("");
   const exported = useMutation({
@@ -566,16 +566,16 @@ function Manifests({ deployments }: { deployments: Deployment[] }) {
   });
   const checked = validate.variables?.text === text ? validate.data : undefined;
   const recreate = useMutation({
-    mutationFn: (manifest: object) => api.post<{ success: boolean; error?: string; message?: string }>("/system/manifest/recreate", { manifest }).then(ok),
+    mutationFn: (manifest: object) => api.post<{ success: boolean; error?: string; job: Job }>("/system/manifest/recreate", { manifest }).then(ok),
   });
   return (
     <Card>
-      <CardTitle title="Deployment manifests" hint="Record an Ollama profile's exact model digest, settings and hardware, then recreate it on another machine." />
+      <CardTitle title="Deployment manifests" hint="Write down a deployment (its model file, engine, settings and what was measured here) and set it up the same way on another computer." />
       <div className="flex flex-wrap items-end gap-2">
-        <Field label="Profile">
+        <Field label="Deployment">
           <Select value={profile} onChange={(e) => setProfile(e.target.value)}>
             <option value="">Choose…</option>
-            {ollamaProfiles.map((d) => (
+            {own.map((d) => (
               <option key={d.id} value={d.id}>
                 {d.id}
               </option>
@@ -609,13 +609,13 @@ function Manifests({ deployments }: { deployments: Deployment[] }) {
         <ErrorNote error={(validate.variables?.text === text && validate.error) || recreate.error} />
         {checked?.diffs?.map((d) => (
           <p key={d.text} className="text-sm">
-            <Badge tone={d.symbol === "ok" ? "good" : d.symbol === "warn" ? "warn" : "muted"} className="mr-1">
+            <Badge tone={d.symbol === "ok" ? "good" : d.symbol === "warn" || d.symbol === "bad" ? d.symbol : "muted"} className="mr-1">
               {d.symbol}
             </Badge>
             {d.text}
           </p>
         ))}
-        {recreate.data?.message && <Note>{recreate.data.message}</Note>}
+        {recreate.data?.job && <JobView jobId={recreate.data.job.id} />}
       </div>
     </Card>
   );

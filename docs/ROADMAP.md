@@ -25,16 +25,16 @@ left are two ways to write the same thing down, and older routes that do what ne
 
    Checked by sending the same requests to a set of real configurations before and after, and comparing what the engine
    receives.
-2. **One release of overlap.** The profile routes (`/chat`, `/vision`, `/benchmark`, `/profiles`) keep working and say what
-   replaces them. The next release removes them, with the second recommender and the second estimator.
-3. **`server.py` is split by API family**, and the four root modules move into the package.
+2. **The older routes go.** Version 0.11 marks 31 of them, among them `/chat` and `/vision`, and says what replaces each one
+   ([API reference](API.md)). Version 0.12 removes them, with the second recommender and the second estimator.
+3. **`server.py` is split by API family.**
 
 ## Then
 
 | What | Done when |
 |---|---|
-| **How good the estimates are:** estimated against measured memory and speed, by machine, from measurements LocalDeploy already keeps | A page shows it, and a file of it can be shared by choice |
-| **Changes by agents are approved in the UI** instead of by an environment variable, and LocalDeploy is in the MCP registry | An agent can ask, a person decides, and the answer is remembered |
+| **Better estimates from other computers:** the Estimates page saves a file that anyone can attach to a report | The numbers in `docs/` come from more than one computer, and each correction names the reports it rests on |
+| **LocalDeploy is in the MCP registry**, now that changes by agents wait for the user's answer | A client that searches the registry finds and connects it |
 | **AMD, Intel and several GPUs** get the same memory budget as one NVIDIA card | Checked on real machines; testers are welcome |
 | **Signed installers** for Windows and macOS | There is demand for them; certificates cost money every year |
 

@@ -40,6 +40,7 @@ DEFAULTS: Dict[str, Any] = {
     "names_before": {},
     "groups": {},
     "routers": {},
+    "agents": {},  # what agents may change: approvals.py
 }
 _WRITE_LOCK = threading.Lock()
 KEEP_CONFIG_BACKUPS = 30
@@ -299,6 +300,15 @@ def _remember_names(hub: Dict[str, Any], before: Dict[str, str]) -> None:
 
 def names() -> Dict[str, str]:
     return _targets(hub_section())
+
+
+def default_chat() -> Optional[str]:
+    """The deployment that answers a request without a model when no default profile does: local/chat, the name Get & run
+    gives a first model, else the first name that chats."""
+    known = deployments()
+    chats = {name: dep_id for name, dep_id in names().items()
+             if dep_id.startswith(OLLAMA_MODEL) or (known.get(dep_id) or {}).get("kind", "") == "chat"}
+    return chats.get("local/chat") or next(iter(chats.values()), None)
 
 
 def names_before(known: Optional[Dict[str, Dict[str, Any]]] = None) -> Dict[str, str]:

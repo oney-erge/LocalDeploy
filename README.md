@@ -147,3 +147,6 @@ questions, and keeps your tools pointed at the right model as you change it.
 | [Contributing](https://github.com/oney-erge/LocalDeploy/blob/main/CONTRIBUTING.md) | Development setup and checks |
 
 MIT licensed. Built by [Oney Erge](https://oneyerge.com).
+
+<!-- The MCP registry reads the next line on PyPI, to see that the package and server.json belong together. -->
+<!-- mcp-name: io.github.oney-erge/localdeploy -->

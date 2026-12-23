@@ -81,7 +81,7 @@ def test_call_chat_sends_configured_api_token(monkeypatch):
     case = _TestCase("token", "security", "hello", lambda _text: 1.0, "test")
     result = benchmark.call_chat("http://127.0.0.1:8000", "profile", {}, case, 5)
     assert result["success"] is True
-    assert captured["headers"] == {"X-API-Token": "benchmark-secret"}
+    assert captured["headers"]["X-API-Token"] == "benchmark-secret"
 
 
 def test_unknown_grader_type_raises():

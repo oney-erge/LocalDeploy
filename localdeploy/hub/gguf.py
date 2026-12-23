@@ -13,7 +13,8 @@ import struct
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-import requests
+
+from .. import internet
 
 GGUF_MAGIC = b"GGUF"
 _SCALARS = {0: "<B", 1: "<b", 2: "<H", 3: "<h", 4: "<I", 5: "<i", 6: "<f", 7: "<?", 10: "<Q", 11: "<q", 12: "<d"}
@@ -49,7 +50,7 @@ class _RemoteReader:
                 raise GGUFError("GGUF header is larger than the remote read limit.")
             start = len(self.buf)
             end = start + self.chunk - 1
-            resp = requests.get(self.url, headers={**self.headers, "Range": f"bytes={start}-{end}"}, timeout=30, allow_redirects=True)
+            resp = internet.get(self.url, headers={**self.headers, "Range": f"bytes={start}-{end}"}, timeout=30, allow_redirects=True)
             if resp.status_code not in (200, 206):
                 raise GGUFError(f"HTTP {resp.status_code} reading {self.url}")
             match = re.search(r"/(\d+)$", resp.headers.get("Content-Range", ""))

@@ -86,7 +86,7 @@ def show_model(model: str) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
     """Return Ollama's model metadata, including quant and context parameters."""
     try:
         base = base_url()
-        response = requests.post(f"{base}/api/show", json={"model": model}, timeout=(CONNECT_SECONDS, 10))
+        response = loopback.post(f"{base}/api/show", json={"model": model}, timeout=(CONNECT_SECONDS, 10))
         response.raise_for_status()
         data = response.json()
         return data if isinstance(data, dict) else None, None
@@ -155,7 +155,7 @@ def load_model(
     payload: Dict[str, Any] = {"model": model, "keep_alive": keep_alive}
     if num_gpu is not None:
         payload["options"] = {"num_gpu": num_gpu}
-    response = requests.post(
+    response = loopback.post(
         f"{base}/api/generate",
         json=payload,
         timeout=_load_timeout(num_gpu),
@@ -167,7 +167,7 @@ def load_model(
 def unload_model(model: str) -> Dict[str, Any]:
     """Unload a model immediately via keep_alive=0."""
     base = base_url()
-    response = requests.post(
+    response = loopback.post(
         f"{base}/api/generate",
         json={"model": model, "keep_alive": 0},
         timeout=30,
@@ -182,8 +182,8 @@ def delete_model(model: str) -> Dict[str, Any]:
     for tag in _list_tags()[0]:
         name = str(tag["name"])
         if model_tag(name) != name and model_tag(name) == full_tag(model):
-            requests.delete(f"{base}/api/delete", json={"name": name}, timeout=30).raise_for_status()
-    response = requests.delete(f"{base}/api/delete", json={"name": model}, timeout=30)
+            loopback.delete(f"{base}/api/delete", json={"name": name}, timeout=30).raise_for_status()
+    response = loopback.delete(f"{base}/api/delete", json={"name": model}, timeout=30)
     # Ollama returns 200 (often with an empty body) on success, 404 if absent.
     if response.status_code == 404:
         raise BackendCallError(f"Model '{model}' is not installed.")
@@ -217,7 +217,7 @@ def installed(tag: str) -> bool:
 def weights(tag: str) -> Optional[str]:
     """The file a model runs from ("sha256-..."), as the running Ollama tells it."""
     try:
-        response = requests.post(f"{base_url()}/api/show", json={"model": tag}, timeout=(CONNECT_SECONDS, 5))
+        response = loopback.post(f"{base_url()}/api/show", json={"model": tag}, timeout=(CONNECT_SECONDS, 5))
         found = re.search(r"^FROM .*?(sha256-[0-9a-f]+)", str(response.json().get("modelfile") or ""), re.MULTILINE)
     except (BackendCallError, requests.RequestException, ValueError):
         return None
@@ -226,7 +226,7 @@ def weights(tag: str) -> Optional[str]:
 
 def set_parameters(model: str, parameters: Dict[str, Any], tag: str) -> None:
     """Make ``tag`` the same model with these parameters. Ollama shares the files, so this takes milliseconds."""
-    response = requests.post(f"{base_url()}/api/create", timeout=60, json={
+    response = loopback.post(f"{base_url()}/api/create", timeout=60, json={
         "model": tag, "from": model, "parameters": parameters, "stream": False})
     response.raise_for_status()
 
@@ -247,7 +247,7 @@ def pulling(model: str) -> Iterator[Iterator[Dict[str, Any]]]:
 def pull_stream(model: str) -> Iterator[Dict[str, Any]]:
     """Yield progress events from `ollama pull` (JSON lines)."""
     base = base_url()
-    with requests.post(
+    with loopback.post(
         f"{base}/api/pull",
         json={"name": model, "stream": True},
         stream=True,
@@ -272,7 +272,7 @@ def blob_exists(digest: str) -> bool:
     retry after a partial import doesn't re-upload the whole file."""
     base = base_url()
     try:
-        response = requests.head(f"{base}/api/blobs/sha256:{digest}", timeout=10)
+        response = loopback.head(f"{base}/api/blobs/sha256:{digest}", timeout=10)
         return response.status_code == 200
     except requests.RequestException:
         return False
@@ -283,7 +283,7 @@ def push_blob(file_path: Path, digest: str) -> None:
     from /api/create. Streams from disk - never loads the whole file into memory."""
     base = base_url()
     with open(file_path, "rb") as fh:
-        response = requests.post(f"{base}/api/blobs/sha256:{digest}", data=fh, timeout=(10, 1800))
+        response = loopback.post(f"{base}/api/blobs/sha256:{digest}", data=fh, timeout=(10, 1800))
     # 201 = created, 200 = already present (some Ollama versions no-op instead of 4xx).
     if response.status_code not in (200, 201):
         raise BackendCallError(f"Ollama rejected the uploaded blob (HTTP {response.status_code}): {response.text[:300]}")
@@ -293,7 +293,7 @@ def create_stream(model: str, files: Dict[str, str]) -> Iterator[Dict[str, Any]]
     """Yield progress events from `ollama create` given already-pushed blobs
     (`files` maps a filename to its 'sha256:<digest>')."""
     base = base_url()
-    with requests.post(
+    with loopback.post(
         f"{base}/api/create",
         json={"model": model, "files": files, "stream": True},
         stream=True,

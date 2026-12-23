@@ -23,6 +23,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter
 from pydantic import BaseModel
 
+from .. import internet
 from ..backends.openai_compatible import list_openai_models
 from ..utils import BackendCallError, get_backend_base_url, offline_mode
 from . import _ollama
@@ -287,7 +288,7 @@ def search_ollama_library(req: LibrarySearchRequest) -> Dict[str, Any]:
     import requests
 
     try:
-        resp = requests.get(
+        resp = internet.get(
             "https://ollama.com/search",
             params={"q": req.query.strip()},
             headers={"User-Agent": "LocalDeploy (+https://github.com/oney-erge/LocalDeploy)"},
@@ -361,7 +362,7 @@ def library_tags(req: LibraryTagsRequest) -> Dict[str, Any]:
     import requests
 
     try:
-        resp = requests.get(
+        resp = internet.get(
             f"https://ollama.com/library/{family}/tags",
             headers={"User-Agent": "LocalDeploy (+https://github.com/oney-erge/LocalDeploy)"},
             timeout=15,
@@ -399,7 +400,7 @@ def _library_rows(query: str, limit: int) -> Tuple[List[Dict[str, Any]], Optiona
     import requests
 
     try:
-        resp = requests.get(
+        resp = internet.get(
             "https://ollama.com/search",
             params={"q": query},
             headers={"User-Agent": "LocalDeploy (+https://github.com/oney-erge/LocalDeploy)"},
@@ -515,7 +516,7 @@ def _modelscope_list_gguf_files(repo_id: str) -> Tuple[List[Dict[str, Any]], Opt
     import requests
 
     try:
-        resp = requests.get(
+        resp = internet.get(
             _MODELSCOPE_FILES_URL.format(repo_id=repo_id),
             params={"Revision": "master", "Recursive": "True"},
             headers={"User-Agent": "LocalDeploy (+https://github.com/oney-erge/LocalDeploy)"},
@@ -622,7 +623,7 @@ def _modelscope_rows(query: str, limit: int) -> Tuple[List[Dict[str, Any]], Opti
 
     search_text = f"{query} gguf".strip() if "gguf" not in query.lower() else query
     try:
-        resp = requests.get(
+        resp = internet.get(
             _MODELSCOPE_SEARCH_URL,
             params={"search": search_text, "sort": "downloads", "page_number": 1, "page_size": max(1, limit)},
             headers={"User-Agent": "LocalDeploy (+https://github.com/oney-erge/LocalDeploy)"},

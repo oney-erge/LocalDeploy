@@ -1,0 +1,40 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.oney-erge/localdeploy",
+  "title": "LocalDeploy",
+  "description": "Find the local AI models that fit your machine, and run them. You approve every change.",
+  "repository": {
+    "url": "https://github.com/oney-erge/LocalDeploy",
+    "source": "github"
+  },
+  "websiteUrl": "https://oneyerge.com/projects/localdeploy/",
+  "version": "0.10.0",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "registryBaseUrl": "https://pypi.org",
+      "identifier": "localdeploy",
+      "version": "0.10.0",
+      "runtimeHint": "uvx",
+      "packageArguments": [
+        { "type": "positional", "value": "mcp" }
+      ],
+      "transport": { "type": "stdio" },
+      "environmentVariables": [
+        {
+          "name": "LOCALDEPLOY_URL",
+          "description": "Address of a running LocalDeploy on this machine. Without it, the running one is looked up.",
+          "format": "string",
+          "isRequired": false
+        },
+        {
+          "name": "API_TOKEN",
+          "description": "The token, when LocalDeploy was started with one.",
+          "format": "string",
+          "isRequired": false,
+          "isSecret": true
+        }
+      ]
+    }
+  ]
+}

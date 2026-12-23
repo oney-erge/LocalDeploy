@@ -65,4 +65,4 @@ Run one file with `pytest tests/test_guardrails.py -v`.
 - `test_packaging.py` checks package metadata and shipped assets.
 - `test_updates.py`, `test_community.py`, and `test_utils.py` cover release checks, local benchmark sharing, paths, and URL rules.
 
-These tests do not replace a live backend check. Use `compare_models.py` or the web benchmark with a local runtime when validating model-specific behavior.
+These tests do not replace a live backend check. Use `localdeploy better` or the web benchmark with a local runtime when validating model-specific behavior.
