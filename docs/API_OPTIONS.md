@@ -231,15 +231,17 @@ The API defaults are intentionally conservative. Use `compare_models.py` for nor
 
 ## Limits Resolution Order
 
-For every request, the server combines three sources in this order. The final value is always bounded by the profile and global caps. A request cannot raise a server-side limit.
+**Names and deployments** (such as `local/coder`): the model's context window is the limit, for the prompt and for the answer. `GLOBAL_MAX_PROMPT_CHARS` and `GLOBAL_MAX_OUTPUT_TOKENS` lower it for every model when they are set. A prompt over one million characters is refused for windows up to 125K tokens, and over eight characters per token for larger ones.
+
+**Profiles in `config.json`** keep the fixed limits below. For every request, the server combines three sources in this order. The final value is always bounded by the profile and global caps. A request cannot raise a server-side limit.
 
 ### 1. Global caps
 
 These environment variables are read by `get_global_limits` in `api_server.py`:
 
-   - `GLOBAL_MAX_PROMPT_CHARS` (default 20000)
+   - `GLOBAL_MAX_PROMPT_CHARS` (20000 for profiles when not set)
    - `GLOBAL_MAX_RESPONSE_SCHEMA_CHARS` (default 400000; the size of a `response_format` JSON schema, which the backend enforces and which is not counted as prompt)
-   - `GLOBAL_MAX_OUTPUT_TOKENS` (default 2048)
+   - `GLOBAL_MAX_OUTPUT_TOKENS` (2048 for profiles when not set)
    - `GLOBAL_MAX_IMAGES` (default 8; hard server ceiling)
    - `GLOBAL_MAX_IMAGE_MB` (default 10)
    - `REQUEST_TIMEOUT_SECONDS` (default 180)

@@ -498,6 +498,46 @@ def test_gateway_routes_hub_names_to_the_engine(hub_config, monkeypatch):
     assert "local/coder" in models and "gemma3_4b_ollama_safe" in models
 
 
+@pytest.mark.parametrize("path, body", [
+    ("/v1/messages", {"system": [{"type": "text", "text": "s" * 27_000}], "tools": [{"name": "f", "description": "t" * 40_000}]}),
+    ("/v1/chat/completions", {"tools": [{"type": "function", "function": {"name": "f", "description": "t" * 67_000}}]}),
+])
+def test_a_coding_agent_works_on_a_default_install(hub_config, monkeypatch, path, body):
+    """Claude Code's first message is 67,000 characters and asks for up to 32,000 tokens. The default limits of the
+    old profiles (20,000 characters, 2,048 tokens) refused it."""
+    sent = []
+    monkeypatch.setattr(proxy.requests, "post", lambda url, json=None, **k: sent.append(json) or _Upstream({"ok": True}))
+    monkeypatch.setattr(engine_base.Engine, "supports_anthropic", True)
+    monkeypatch.delenv("GLOBAL_MAX_PROMPT_CHARS", raising=False)
+    monkeypatch.delenv("GLOBAL_MAX_OUTPUT_TOKENS", raising=False)
+    request = {"model": "local/coder", "max_tokens": 32_000, "messages": [{"role": "user", "content": "hi"}], **body}
+    client = TestClient(api_server.app)
+    assert client.post(path, json=request).status_code == 200 and sent[-1]["max_tokens"] == 32_000
+    # A limit somebody set still applies, and the refusal says which one it is.
+    monkeypatch.setenv("GLOBAL_MAX_PROMPT_CHARS", "20000")
+    refused = client.post(path, json=request)
+    assert refused.status_code == 400 and "GLOBAL_MAX_PROMPT_CHARS in .env" in refused.json()["error"]["message"]
+    monkeypatch.setenv("GLOBAL_MAX_PROMPT_CHARS", "200000")
+    monkeypatch.setenv("GLOBAL_MAX_OUTPUT_TOKENS", "4096")
+    assert client.post(path, json=request).headers["X-LocalDeploy-Max-Tokens-Clamped"] == "4096"
+
+
+def test_doctor_offers_to_remove_the_old_request_limits(hub_config, monkeypatch, tmp_path):
+    env = tmp_path / "home" / ".env"
+    env.parent.mkdir()
+    env.write_text("API_PORT=8000\nGLOBAL_MAX_PROMPT_CHARS=20000\nGLOBAL_MAX_OUTPUT_TOKENS=2048\n", encoding="utf-8")
+    monkeypatch.setattr(doctor, "app_home", lambda: env.parent)
+    monkeypatch.setenv("GLOBAL_MAX_PROMPT_CHARS", "20000")
+    monkeypatch.setenv("GLOBAL_MAX_OUTPUT_TOKENS", "2048")
+    issue = doctor.check_request_limits()[0]
+    assert "GLOBAL_MAX_PROMPT_CHARS: 20000" in issue["detail"]
+    assert doctor.apply_fix("request-limits")["result"]["saved"]
+    assert doctor.check_request_limits() == [] and "API_PORT=8000" in env.read_text(encoding="utf-8")
+    assert list((env.parent / "logs" / "backups").glob(".env.*")), "a backup is kept"
+    monkeypatch.setenv("GLOBAL_MAX_PROMPT_CHARS", "400000")
+    assert doctor.check_request_limits() == [], "a limit agents can work with is the owner's choice"
+
+
 def test_a_forwarded_request_holds_its_deployment_until_the_answer_is_passed_on(hub_config, monkeypatch):
     seen = {}
 

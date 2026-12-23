@@ -15,7 +15,7 @@ import requests
 from fastapi.responses import JSONResponse, Response
 
 from ..streaming import ClosingStreamingResponse
-from ..utils import is_loopback_url
+from ..utils import env_int, is_loopback_url, prompt_guard_chars
 from . import config, scheduler, state
 from .engines import EngineError, get as get_engine
 
@@ -117,9 +117,24 @@ def target(model: Optional[str]) -> Optional[str]:
     return config.resolve(model) if isinstance(model, str) else None
 
 
-def forward(dep_id: str, api: str, body: Dict[str, Any]) -> Response:
-    from api_server import get_global_limits
+def limits(dep: Dict[str, Any]) -> Dict[str, Any]:
+    """{prompt_chars, output_tokens, set_by}: what a deployment accepts. The lowest limit somebody set, in .env or in the
+    profile; without one its context window decides. Coding agents send 60,000 characters before the first question
+    and write files of thousands of tokens, so there is no small default."""
+    profile = dep.get("profile") or {}
 
+    def lowest(variable: str, field: str) -> Any:
+        found = [(value, source) for value, source in ((env_int(variable, 0), f"{variable} in .env"),
+                                                       (int(profile.get(field) or 0), f"{field} of the profile")) if value > 0]
+        return min(found) if found else (None, None)
+
+    prompt, set_by = lowest("GLOBAL_MAX_PROMPT_CHARS", "max_prompt_chars")
+    if prompt is None:
+        prompt, set_by = prompt_guard_chars(int(dep.get("context") or 0)), "the model's context window"
+    return {"prompt_chars": prompt, "output_tokens": lowest("GLOBAL_MAX_OUTPUT_TOKENS", "max_output_tokens")[0], "set_by": set_by}
+
+
+def forward(dep_id: str, api: str, body: Dict[str, Any]) -> Response:
     anthropic = api == "messages"
     try:
         dep = config.get_deployment(dep_id)
@@ -138,17 +153,14 @@ def forward(dep_id: str, api: str, body: Dict[str, Any]) -> Response:
 
         if not enable_strata():
             return _error(404, "The Strata backend is disabled. Set ENABLE_STRATA=true.", anthropic)
-    limits = dict(get_global_limits())
+    allowed = limits(dep)
     profile = dep.get("profile") or {}
-    # A profile's own limits apply on top of the global ones.
-    for key in ("max_prompt_chars", "max_output_tokens"):
-        if profile.get(key):
-            limits[key] = min(int(profile[key]), int(limits[key]))
     if api in ("chat", "messages", "decide"):
         size = (_text_size(body.get("state")) + _text_size(body.get("questions")) if api == "decide" else
                 _text_size(body.get("messages")) + _text_size(body.get("system")) + _text_size(body.get("tools")))
-        if size > int(limits["max_prompt_chars"]):
-            return _error(400, f"Prompt is too large: {size} characters exceeds configured limit {limits['max_prompt_chars']}.", anthropic)
+        if size > allowed["prompt_chars"]:
+            return _error(400, f"Prompt is too large: {size} characters exceeds configured limit {allowed['prompt_chars']} "
+                               f"({allowed['set_by']}).", anthropic)
     try:
         # A lease keeps the deployment from being evicted, idle-stopped or switched until the answer is passed on.
         run = scheduler.acquire(dep_id, reason=f"request for {body.get('model')}")
@@ -180,9 +192,9 @@ def forward(dep_id: str, api: str, body: Dict[str, Any]) -> Response:
         if dep["engine"] == "ollama" and api in ("chat", "responses"):
             _thinking_off_for_ollama(upstream_body)
         clamped = None
-        cap = int(limits["max_output_tokens"])
+        cap = allowed["output_tokens"]
         for key in ("max_tokens", "max_completion_tokens"):
-            if isinstance(upstream_body.get(key), int) and upstream_body[key] > cap:
+            if cap and isinstance(upstream_body.get(key), int) and upstream_body[key] > cap:
                 upstream_body[key] = clamped = cap
         stream = bool(upstream_body.get("stream"))
         headers = dict(engine.request_headers(dep))
