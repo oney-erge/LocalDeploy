@@ -227,6 +227,24 @@ that on the labeled set in `examples/decision/`, including how many messages a c
 Decision profiles are for `/v1/systemone` only; the chat endpoints reject them with a message
 saying so, and `/health` lists the decision models currently loaded.
 
+## Stable for other programs
+
+Programs built on LocalDeploy can rely on these answers. A field or path here is kept for at least two releases after its
+replacement exists, and `tests/test_client_contract.py` checks each one. Other routes serve the web UI and may change with it.
+
+| Ask | To | Read |
+|---|---|---|
+| `GET /health` | see that LocalDeploy runs; needs no token | status 200 |
+| `GET /v1/models` | choose a model | `data[].id`, and in `data[].localdeploy`: `kind` (`chat`, `embed`, `rerank`, `decision`, `router`), `backend`, `model_id`, `supports_vision` |
+| `GET /models` | see which Ollama models are installed | `ollama.models` |
+| `POST /v1/chat/completions` | talk to a model | the OpenAI answer |
+| `POST /v1/systemone` | ask a decision model | `answers.<question>`: `choice`, `confidence` and `probabilities`, or `noul` |
+| `GET /system/hardware` | know the machine | `success`, `gpus[].name`, `.vram_total_mb`, `.vram_free_mb`, `system.ram_total_mb` |
+| `POST /models/free` | give the GPU to something else | `success`, `unloaded` (how many), `error` |
+| `POST /models/stop` with `{"profile": "<id>"}` | unload one model; the id is one from `/v1/models` | `success`, `error` |
+
+With an API token set, send it as `Authorization: Bearer <token>`.
+
 ## Context Testing
 
 The API defaults are intentionally conservative. Use `compare_models.py` for normal comparisons. For probing larger contexts, increase limits in your local `config.json` or test directly against Ollama with `num_ctx` before changing API defaults.

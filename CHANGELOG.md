@@ -14,6 +14,13 @@ All notable changes to this project should be documented here.
 - **A context window too small for an agent** is said before it starts: Claude Code and Codex send 16,000 to 19,000 tokens
   before your first word.
 
+### For programs that use LocalDeploy
+
+- **A list of stable answers** (docs/API_OPTIONS.md, "Stable for other programs"), each checked by a test.
+- **Names can be chosen and stopped like profiles.** `/v1/models` now says for names such as `local/vision` which engine and
+  model serve them and whether they take images, and `/models/stop` accepts them. A program that looks for a vision model
+  found only profiles before.
+
 ## 0.10.0 - 2026-12-23
 
 The first run works on a busy machine. LocalDeploy reads the machine once instead of starting helper programs for every page,

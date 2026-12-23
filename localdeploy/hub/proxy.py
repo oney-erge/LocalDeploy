@@ -297,7 +297,10 @@ def _record(dep: Dict[str, Any], name: str, api: str, ok: bool, elapsed: float, 
 
 
 def models_list() -> list:
-    """Hub names and hub deployments for /v1/models."""
+    """Hub names and routers for /v1/models. ``backend``, ``model_id`` and ``supports_vision`` are what a profile's entry calls
+    them (server.py): other programs choose a model by these, and it must not matter to them which of the two serves it."""
+    from .clients import takes_images
+
     out = []
     running = {r["dep_id"] for r in scheduler.residents(max_age=10)}
     deps = config.deployments()
@@ -305,7 +308,8 @@ def models_list() -> list:
         dep = deps.get(dep_id) or {}
         out.append({"id": name, "object": "model", "created": 0, "owned_by": "localdeploy",
                     "localdeploy": {"deployment": dep_id, "engine": dep.get("engine"), "kind": dep.get("kind", "chat"),
-                                    "model": dep.get("model"), "loaded": dep_id in running, "context": dep.get("context")}})
+                                    "model": dep.get("model"), "loaded": dep_id in running, "context": dep.get("context"),
+                                    "backend": dep.get("engine"), "model_id": dep.get("model"), "supports_vision": bool(dep) and takes_images(dep)}})
     from .routing import routers
 
     for name, spec in sorted(routers().items()):  # local/auto: clients call it like any chat model

@@ -778,6 +778,15 @@ def models_serve(req: ServeRequest) -> Dict[str, Any]:
 
 @router.post("/models/stop")
 def models_stop(req: StopRequest) -> Dict[str, Any]:
+    from ..hub import config as hub_config, scheduler
+    from ..hub.engines import EngineError
+
+    named = hub_config.resolve(req.profile or req.model)  # a name such as local/vision, or a hub deployment
+    if named:
+        try:
+            return {"success": True, "status": "unloaded", "confirmed": True, **scheduler.stop(named)}
+        except EngineError as exc:  # it is answering a request
+            return {"success": False, "status": "busy", "error": str(exc)}
     try:
         backend, model_id, profile = _resolve_target(req.profile, req.model, "ollama")
     except ValueError as exc:

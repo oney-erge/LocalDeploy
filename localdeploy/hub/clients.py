@@ -111,6 +111,24 @@ def config_files() -> Dict[str, str]:
 
 # --- what each name looks like to a client ----------------------------------------------------------
 
+def takes_images(dep: Dict[str, Any]) -> bool:
+    """Whether a chat deployment can look at pictures: what is on disk decides, and a profile's own word otherwise."""
+    from .engines import get as get_engine
+
+    if dep.get("kind", "chat") != "chat":
+        return False
+    try:
+        if dep["engine"] == "ollama":
+            from .engines.ollama import ollama_blobs
+
+            return bool(ollama_blobs(str(dep.get("model"))).get("projector"))
+        if dep["engine"] == "llamacpp":
+            return bool(get_engine("llamacpp").resolve_model(dep).get("mmproj"))  # type: ignore[attr-defined]
+    except Exception:  # noqa: BLE001 - the model is not on this machine
+        return False
+    return bool((dep.get("profile") or {}).get("supports_vision"))
+
+
 def _capabilities(dep: Dict[str, Any]) -> Dict[str, Any]:
     from .engines import get as get_engine
 
@@ -120,23 +138,11 @@ def _capabilities(dep: Dict[str, Any]) -> Dict[str, Any]:
         info = engine.model_info(dep)
     except Exception:  # noqa: BLE001
         pass
-    vision = False
-    if dep["engine"] == "ollama":
-        from .engines.ollama import ollama_blobs
-
-        vision = bool(ollama_blobs(str(dep.get("model"))).get("projector"))
-    elif dep["engine"] == "llamacpp":
-        try:
-            vision = bool(engine.resolve_model(dep).get("mmproj"))  # type: ignore[attr-defined]
-        except Exception:  # noqa: BLE001
-            vision = False
-    elif dep["engine"] == "strata":
-        vision = bool((dep.get("profile") or {}).get("supports_vision"))
     from .estimator import context_for
 
     context = int(dep.get("context") or (engine.context(dep) if hasattr(engine, "context") else context_for(dep, info)))  # type: ignore[attr-defined]
     arch = str((info or {}).get("arch") or "")
-    return {"context": context, "vision": vision, "reasoning": arch.startswith(("qwen3", "qwen35", "qwen4", "deepseek", "gpt-oss")) or dep["engine"] == "strata"}
+    return {"context": context, "vision": takes_images(dep), "reasoning": arch.startswith(("qwen3", "qwen35", "qwen4", "deepseek", "gpt-oss")) or dep["engine"] == "strata"}
 
 
 def client_names(standard_only: bool = False) -> Dict[str, str]:
