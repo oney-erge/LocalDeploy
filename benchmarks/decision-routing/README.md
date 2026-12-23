@@ -38,6 +38,7 @@ and the time. The metrics, computed by [scripts/decision_bench.py](../../scripts
 | `runs/2026-10-28-pytorch/` | first runs: d1 and Laya through PyTorch, and the LLM on the 98 messages (an earlier scoring that did not read the status task type; superseded by `llm-main.json`) |
 | `runs/2026-10-29-comparison/` | 18 model and format choices on CPU and GPU, through llama.cpp, one run each |
 | `runs/2026-10-29-validation/` | repeats, held-out runs, start-up, idle and under-load tests, the LLM on both sets, and d3-lite on the GPU with the short wording (`*-bench.json`, written by `decision_bench.py`) |
+| `COMPARISON.md` | the first round: 18 model and format choices, with every measure |
 | `summary.csv` | one line per validation run |
 | `analysis.json` | intervals, paired tests and the routing-mode simulation |
 | `environment.md` | hardware, software versions and model files |
@@ -50,7 +51,7 @@ text, expected and accepted routes, choice, probabilities and time.
 
 All on 8 CPU threads unless marked GPU; decision models are Q4_K_M GGUF files in llama.cpp. Intervals are 95% Wilson
 intervals. "Tasks as chat" adds both sets. Full per-run numbers: [summary.csv](summary.csv); the first 18-configuration
-comparison is in [docs/MODELS.md](../../docs/MODELS.md#decision-models).
+comparison is in [COMPARISON.md](COMPARISON.md).
 
 | Model | Runs on | 98 messages | 43 held-out | Median time | p95 | Tasks as chat | Memory in use |
 |---|---|---:|---:|---:|---:|---:|---:|

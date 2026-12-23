@@ -25,7 +25,7 @@ router = APIRouter()
 # A small, curated catalog of well-known dense instruct models spanning
 # ~0.5B -> 72B. Deliberately short so recommendations stay trustworthy. `tier`
 # is a hand-curated 1-5 quality rating (5 = best-in-class for its size class),
-# informed by this repo's own benchmark results (docs/MODELS.md) plus general
+# informed by this repo's own benchmark of July 2026 (docs/MODELS.md at v0.10.0) plus general
 # community consensus for sizes not benchmarked here. `params_b` is set
 # explicitly (not parsed from the tag) so MoE / odd naming can't throw the
 # VRAM estimate off; every entry below is a dense model.

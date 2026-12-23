@@ -10,7 +10,7 @@
 | [HUB.md](HUB.md) | Finding models, running several at once, names, groups, the library, the recommender |
 | [CLIENTS.md](CLIENTS.md) | Connecting Kilo Code, OpenCode, Continue, Claude Code, Ollama-only apps and SDKs |
 | [STRATA.md](STRATA.md) | Very large mixture-of-experts models on one GPU with Strata |
-| [MODELS.md](MODELS.md) | Benchmark runs, the reference profiles and decision models |
+| [MODELS.md](MODELS.md) | What our own benchmarks found: models for an agent, decision models, quantization |
 | [RECOMMENDED_MODELS.md](RECOMMENDED_MODELS.md) | The curated model list (generated) |
 | [UI.md](UI.md) | The web UI, tab by tab |
 | [CLI.md](CLI.md) | `localdeploy` model commands, the chat helper and model comparison from the terminal |

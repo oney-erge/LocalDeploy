@@ -30,5 +30,5 @@ use through LocalDeploy gave a file with the same SHA-256 as the one benchmarked
 | `d1-3B-Q4_K_M.gguf` | published, [LiquidAI/d1-3B-GGUF](https://huggingface.co/LiquidAI/d1-3B-GGUF) | LFM Open License v1.0 | 1,597 MiB | `16aff27ea2eefdc32b9897f43854a5d3170c1dc8dccb9c756905af30a4e22402` |
 
 The other files in `runs/2026-10-29-comparison` (Julia-1, Laya, d1-omni-600M, d3-edge, Kev, lev and the remaining
-quantizations) were deleted after that run to free disk space; their names and sources are listed in
-[docs/MODELS.md](../../docs/MODELS.md#decision-models).
+quantizations) were deleted after that run to free disk space; their names and sizes are listed in
+[COMPARISON.md](COMPARISON.md).

@@ -320,7 +320,7 @@ class HttpAdapter(_Adapter):
         return DecisionError(f"decision server at {self.url} answered HTTP {response.status_code}: {response.text[:300]}")
 
 
-LLAMACPP_TESTED_BUILD = 11976  # the llama.cpp release the comparison in docs/MODELS.md used
+LLAMACPP_TESTED_BUILD = 11976  # the llama.cpp release that benchmarks/decision-routing used
 LLAMACPP_GET = (
     "On Windows: winget install ggml.llamacpp (or winget upgrade ggml.llamacpp). On macOS: brew install llama.cpp. "
     "Or download a release from https://github.com/ggml-org/llama.cpp/releases and set LLAMACPP_SERVER_PATH "
