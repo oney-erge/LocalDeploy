@@ -61,13 +61,25 @@ All notable changes to this project should be documented here.
 
 ### Older routes
 
-- **30 routes that newer ones replace are marked and go away in 0.12**, among them `/chat`, `/vision`, `/models/serve` and
+- **31 routes that newer ones replace are marked and go away in 0.12**, among them `/chat`, `/vision`, `/models/serve` and
   `/system/recommend`. They still work. Their answers say what to use instead, the [API reference](docs/API.md) lists every
   replacement, and Doctor names the program that still calls one, so you see it before you update. The routes that
   [other programs can rely on](docs/API_OPTIONS.md#stable-for-other-programs) stay.
 - **`localdeploy chat`** is a conversation in the terminal. It replaces `scripts\chat.ps1`, which goes away in 0.12 as well, like
   `compare_models.py`, which `localdeploy better` replaces.
+- **The benchmark loses three things in 0.12:** the `device` and `timeout` options of `/benchmark/run`, and `benchmark.py` as a
+  command. A deployment says itself where it runs, and a model that leaves four questions in a row unanswered is given up on.
 - **The examples** use `/v1/chat/completions`.
+
+### The same setup on another computer
+
+- **Recreate works.** On the Run page it always ended with "LocalDeploy returned an invalid JSON response", whatever the
+  manifest said. It now runs as a job with its progress, and ends with a question to the model.
+- **Every deployment can be written down**, on every engine LocalDeploy starts itself; before, only a profile for Ollama. The
+  manifest has the model's reference and the digest of its file, the engine's version, the settings and the measured speed. It
+  has no paths, and a path or program in a manifest you received is ignored.
+- **The check before Recreate** names what is different here: another file under the same name, less memory (with a context that
+  fits), an engine that is not installed. A deployment or name you already have is not replaced.
 
 ### Requests
 

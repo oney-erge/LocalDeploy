@@ -154,7 +154,7 @@ Hardware, fit checks, status, Ollama install.
 | `POST` | `/system/install-ollama` | **Removed in 0.12.** Use `POST /hub/engines/{name}/install`. |
 | `GET` | `/system/integration-snippets` |  |
 | `POST` | `/system/manifest/export` |  |
-| `POST` | `/system/manifest/recreate` |  |
+| `POST` | `/system/manifest/recreate` | Set the deployment up here, as a job: follow it at ``/hub/jobs/{id}``. |
 | `POST` | `/system/manifest/validate` |  |
 | `GET` | `/system/monitor` |  |
 | `GET` | `/system/ollama-status` | **Removed in 0.12.** Use `GET /hub/engines`. |
@@ -203,7 +203,7 @@ Question sets, runs and report cards.
 | --- | --- | --- |
 | `POST` | `/benchmark` | **Removed in 0.12.** Use `POST /benchmark/run`. |
 | `POST` | `/benchmark/compare` |  |
-| `POST` | `/benchmark/context-sweep` |  |
+| `POST` | `/benchmark/context-sweep` | **Removed in 0.12.** Use `POST /benchmark/run`. |
 | `GET` | `/benchmark/example` |  |
 | `POST` | `/benchmark/export` |  |
 | `GET` | `/benchmark/history` |  |

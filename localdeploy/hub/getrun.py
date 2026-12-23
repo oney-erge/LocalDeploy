@@ -97,7 +97,7 @@ def _strata_profile(entry: Dict[str, Any]) -> str:
     return name
 
 
-def _ensure_llamacpp(job: Any, dep_id: str) -> None:
+def ensure_engine(job: Any, dep_id: str) -> None:
     """A GGUF deployment needs llama.cpp: install the official build here rather than fail a new user's first run."""
     from ..utils import offline_mode
     from .engines import get as get_engine
@@ -112,6 +112,15 @@ def _ensure_llamacpp(job: Any, dep_id: str) -> None:
         raise RuntimeError("llama.cpp is not installed, and OFFLINE=true blocks downloading it. Install it from Settings when online.")
     job.update(phase="engine", message="Installing llama.cpp, the official build for this machine")
     llama.install(job)
+
+
+def fetch(job: Any, ref: str, download: Optional[Dict[str, Any]]) -> None:
+    """Download what ``plan`` says is missing, through the download queue."""
+    if download:
+        job.update(phase="download", message=f"Downloading {ref}")
+        item = downloads.enqueue(**download)
+        job.log(f"queued download {item['id']}")
+        downloads.wait(item["id"], job)
 
 
 def default_context(use_case: str, run_ref: str) -> int:
@@ -182,11 +191,7 @@ def prepare(job: Any, ref: str, engine: str, use_case: str = "chat", context: Op
             item = downloads.enqueue("strata", ref, {"profile": dep_id})
             downloads.wait(item["id"], job)
     else:
-        if steps["download"]:
-            job.update(phase="download", message=f"Downloading {ref}")
-            item = downloads.enqueue(**steps["download"])
-            job.log(f"queued download {item['id']}")
-            downloads.wait(item["id"], job)
+        fetch(job, ref, steps["download"])
         run_ref = ref
         if quantize:
             from . import decisions
@@ -215,7 +220,7 @@ def prepare(job: Any, ref: str, engine: str, use_case: str = "chat", context: Op
         if not existing or existing.get("source") == "hub":
             config.upsert_deployment(dep_id, {**(existing or {}), **fields} if existing else fields)
     library.forget()
-    _ensure_llamacpp(job, dep_id)
+    ensure_engine(job, dep_id)
     return {**result, "deployment": dep_id, "new": dep_id not in known}
 
 

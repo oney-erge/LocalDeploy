@@ -21,6 +21,7 @@ ROUTES: Dict[str, str] = {
     "POST /vision": _CHAT,
     "POST /estimate": _CHAT,
     "POST /benchmark": "POST /benchmark/run",
+    "POST /benchmark/context-sweep": "POST /benchmark/run",
     "POST /profiles/upsert": "POST /hub/deployments",
     "POST /profiles/delete": "DELETE /hub/deployments/{dep_id}",
     "POST /models/pull": "POST /hub/get-and-run",

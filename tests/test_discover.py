@@ -214,7 +214,7 @@ def test_get_and_run_uses_the_context_the_fit_check_assumed(monkeypatch, tmp_pat
     monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "config.json"))
     monkeypatch.setattr(getrun, "plan", lambda ref, engine, use_case: {
         "download": None, "deployment": {"engine": "llamacpp", "model": ref, "kind": "chat"}})
-    monkeypatch.setattr(getrun, "_ensure_llamacpp", lambda job, dep_id: None)
+    monkeypatch.setattr(getrun, "ensure_engine", lambda job, dep_id: None)
     monkeypatch.setattr(scheduler, "is_running", lambda dep: True)
     trained = {"Qwen3.5-0.8B-Q4_K_M.gguf": 262144, "Small-Q4_K_M.gguf": 8192}
     monkeypatch.setattr(gguf, "read_cached", lambda p: {"context_length": trained[Path(p).name]})
@@ -383,7 +383,7 @@ def test_get_and_run_keeps_start_anyway_and_the_reasoning_default_on_the_deploym
     monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "config.json"))
     monkeypatch.setattr(getrun, "plan", lambda ref, engine, use_case: {
         "download": None, "deployment": {"engine": "llamacpp", "model": ref, "kind": "chat"}})
-    monkeypatch.setattr(getrun, "_ensure_llamacpp", lambda job, dep_id: None)
+    monkeypatch.setattr(getrun, "ensure_engine", lambda job, dep_id: None)
     monkeypatch.setattr(gguf, "read_cached", lambda p: {"context_length": 262144})
     monkeypatch.setattr(scheduler, "is_running", lambda dep: False)
 
