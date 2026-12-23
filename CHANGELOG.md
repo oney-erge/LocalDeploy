@@ -2,7 +2,11 @@
 
 All notable changes to this project should be documented here.
 
-## Unreleased
+## 0.10.0 - 2026-12-23
+
+The first run works on a busy machine. LocalDeploy reads the machine once instead of starting helper programs for every page,
+recommends a model even while other programs hold the memory, and its command line finds it on any port. Nothing to do when
+upgrading: files older versions wrote into the installed package are moved to the home folder at the first start.
 
 ### Faster, and one answer about this machine
 
@@ -14,9 +18,9 @@ All notable changes to this project should be documented here.
 - **A program that is not running no longer costs 2 seconds** each time LocalDeploy looks for it: Windows retries a refused
   local connection, and LocalDeploy now asks it not to.
 - **Starting LocalDeploy no longer starts WSL.** On Windows with WSL installed, looking for vLLM and Afterimage booted its
-  virtual machine at every start, which takes gigabytes of RAM and could stall a PC that was short of memory. LocalDeploy now
-  asks only a WSL that is already running and otherwise repeats what it saw last time; Settings has **Look in WSL**. When
-  Docker Desktop's own distribution is the default, which cannot run these engines, the next one is used.
+  virtual machine at every start, which takes gigabytes of RAM. LocalDeploy now asks only a WSL that is already running and
+  otherwise repeats what it saw last time; Settings has **Look in WSL**. When Docker Desktop's own distribution is the
+  default, which cannot run these engines, the next one is used.
 - **Model files are read once.** What LocalDeploy learns from a GGUF header is kept across restarts.
 - **Laptops with integrated graphics:** the card with its own memory is always the one models are planned for. Free RAM
   behind Intel or AMD integrated graphics could outrank it, and a 14 GB model "fit" an 8 GB card.
@@ -59,6 +63,8 @@ All notable changes to this project should be documented here.
 
 ### Fixes
 
+- **Installers refuse to clean up through links.** An unfinished `.venv` that is a link or junction is left alone, so what it
+  points to is never deleted (#157).
 - **Strata from an installed package** reads `.env` in the home folder; it looked in site-packages.
 - **Pick the best model for me and Discover no longer demote the best model while another one is loaded:** the
   ranking used only the memory free at that moment, so with an idle model holding GPU memory, Qwen3.8 27B "did not
