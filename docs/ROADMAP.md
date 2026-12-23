@@ -34,7 +34,7 @@ left are two ways to write the same thing down, and older routes that do what ne
 | What | Done when |
 |---|---|
 | **How good the estimates are:** estimated against measured memory and speed, by machine, from measurements LocalDeploy already keeps | A page shows it, and a file of it can be shared by choice |
-| **Changes by agents are approved in the UI** instead of by an environment variable, and LocalDeploy is in the MCP registry | An agent can ask, a person decides, and the answer is remembered |
+| **LocalDeploy is in the MCP registry**, now that changes by agents wait for the user's answer | A client that searches the registry finds and connects it |
 | **AMD, Intel and several GPUs** get the same memory budget as one NVIDIA card | Checked on real machines; testers are welcome |
 | **Signed installers** for Windows and macOS | There is demand for them; certificates cost money every year |
 

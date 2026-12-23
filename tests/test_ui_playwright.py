@@ -505,6 +505,50 @@ def test_chat_reports_a_token_limit_before_the_answer(ui):
     answer.get_by_role("alert").get_by_text("The model reached its token limit before answering.", exact=False).wait_for()
 
 
+def test_an_agents_request_shows_on_every_page_until_the_user_answers(ui, config_copy, monkeypatch):
+    from localdeploy.control import hub
+    from localdeploy.hub import approvals, config, scheduler
+
+    config.upsert_deployment("asked-for", {"engine": "ollama", "model": "qwen3:8b", "kind": "chat"})
+    config.set_name("local/asked-for", "asked-for")
+    stopped = []
+    monkeypatch.setattr(scheduler, "is_running", lambda dep_id: True)
+    monkeypatch.setattr(scheduler, "stop", lambda dep_id, reason: stopped.append(dep_id) or {"stopped": dep_id})
+
+    def ask():
+        return approvals.ask("stop_model", {"name": "local/asked-for"}, "You asked for a bigger model.", hub._AGENT_CHANGES["stop_model"])  # noqa: SLF001
+
+    try:
+        page = ui.open("library")
+        ask()
+        card = page.get_by_test_id("agent-request")
+        card.get_by_text("An agent asks: Stop local/asked-for").wait_for()  # appears by itself on the open page
+        assert "qwen3:8b on Ollama" in card.inner_text() and "The agent says: “You asked for a bigger model.”" in card.inner_text()
+        assert page.title() == "(1) LocalDeploy"
+        page.set_viewport_size({"width": 360, "height": 800})
+        assert page.evaluate("document.documentElement.scrollWidth") <= 360, "the card fits a phone"
+        page.set_viewport_size({"width": 1440, "height": 1000})
+        ui.shot("agent-request")
+        card.get_by_role("button", name="No", exact=True).click()
+        card.wait_for(state="detached")
+        assert stopped == [] and page.title() == "LocalDeploy"
+
+        ask()
+        page.get_by_role("button", name="Always allow stopping").click()
+        page.get_by_text("You allowed this.").wait_for()
+        assert stopped == ["asked-for"]
+        page.get_by_role("button", name="Close").click()
+
+        page = ui.open("clients")
+        rule = page.get_by_label("Stop models")
+        assert rule.input_value() == "allow"
+        rule.select_option("never")
+        page.wait_for_function("() => document.querySelector('[data-testid=agent-rules] select:not(:disabled)')")
+        assert approvals.rules() == {"get_and_run": "ask", "start_model": "ask", "stop_model": "never"}
+    finally:
+        config.delete_deployment("asked-for")
+
+
 def test_clients_connect_and_snippets(ui):
     # Which apps are installed depends on the machine, so the list is fixed here; the snippets come from the gateway.
     ui.fake_json("**/hub/clients", {"success": True, "gateway": ui.base, "names": ["local/chat", "local/coder"], "clients": [

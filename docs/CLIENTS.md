@@ -88,8 +88,15 @@ The tools:
 | `find_better_model` | Whether another model probably serves a name such as `local/coder` better on this machine |
 | `check_fit` | Whether one GGUF file fits, from its header, before downloading it |
 | `decide` | Ask a decision model a typed question about a text: each option's probability, without writing text |
+| `get_and_run` | **Asks you first.** Downloads, sets up and starts a model |
+| `start_model`, `stop_model` | **Ask you first.** Run or stop a model that is set up |
+| `job_status` | Whether you have answered a request, and how far the work is |
 
-They only read. With `LOCALDEPLOY_MCP_ALLOW_CHANGES=true` in the gateway's environment (or the stdio server's), four more appear: `get_and_run` downloads, deploys and starts a model, `start_model` and `stop_model` run or stop one, and `job_status` follows their progress. Leave it off unless you want an agent to download gigabytes or stop a model other clients use. Searches, recommendations and fit checks reach model catalogs through the gateway, so they follow its `OFFLINE` setting. If LocalDeploy is not running, the stdio tools say so. `ENABLE_MCP=false` removes the `/mcp` endpoint.
+When an agent wants to change something, the request appears on every page of LocalDeploy: what it does, how much it downloads and from where, which name would use another model, which model would be stopped, and the reason the agent gives. Nothing happens until you answer: **Allow once**, **Always allow** for that kind of change, or **No**. The tool waits 45 seconds for the answer; after that the agent tells you where to look and asks again with `job_status`. A request is gone when LocalDeploy restarts.
+
+The Clients page has the rule for each kind of change: ask me (the default), always allow, or never. On a computer without a screen, `LOCALDEPLOY_MCP_ALLOW_CHANGES=true` in the gateway's environment (or the stdio server's) allows every kind that has no rule of its own. The reading tools are marked as such (`readOnlyHint`), so a client that asks before each tool can let them pass. This guards the tools, not the computer: an agent that may run commands can call LocalDeploy's HTTP API like any other program here, unless you set `API_TOKEN` and keep it from the agent.
+
+Searches, recommendations and fit checks reach model catalogs through the gateway, so they follow its `OFFLINE` setting. If LocalDeploy is not running, the stdio tools say so. `ENABLE_MCP=false` removes the `/mcp` endpoint.
 
 ## Kilo Code
 

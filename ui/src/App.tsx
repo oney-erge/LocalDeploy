@@ -6,6 +6,7 @@ import { api, jobDone, ok, onUnauthorized, setToken, type Job } from "./lib/api"
 import { cn } from "./lib/format";
 import { Button, Dialog, Field, Input, Spinner, TooltipProvider } from "./components/ui";
 import { Empty, ErrorNote, JobView } from "./components/common";
+import { AgentRequests } from "./components/AgentRequests";
 
 // Each page loads when it is first opened, so the first screen does not wait for the chat or chart libraries.
 const HomePage = lazy(() => import("./pages/Home"));
@@ -218,6 +219,7 @@ function Shell() {
           ))}
         </nav>
         <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 md:px-8">
+          <AgentRequests />
           <Routed>
           <Suspense fallback={<Spinner label="Loading…" />}>
           <Routes>

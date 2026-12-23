@@ -40,6 +40,7 @@ DEFAULTS: Dict[str, Any] = {
     "names_before": {},
     "groups": {},
     "routers": {},
+    "agents": {},  # what agents may change: approvals.py
 }
 _WRITE_LOCK = threading.Lock()
 KEEP_CONFIG_BACKUPS = 30

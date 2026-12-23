@@ -125,6 +125,21 @@ export type Job = {
   metrics?: { bytes?: number; total_bytes?: number; speed_mb_s?: number; eta_seconds?: number; use_reserve?: boolean } | null;
 };
 
+// --- changes agents ask for ------------------------------------------------------------------------------------
+
+export type AgentRequest = {
+  id: string;
+  change: string;
+  title: string;
+  facts: string[];  // what LocalDeploy knows about it
+  reason: string;  // the agent's own words
+  state: "waiting" | "allowed" | "declined";
+  asked_at: number;
+  result: { success?: boolean; error?: string; job?: Job } | null;
+};
+export type AgentRule = { change: string; title: string; rule: "ask" | "allow" | "never" };
+export type Agents = { success: boolean; error?: string; waiting: AgentRequest[]; rules: AgentRule[] };
+
 export const jobDone = (job: Job) => !["queued", "running"].includes(job.state);
 
 export async function getJob(id: string): Promise<Job> {

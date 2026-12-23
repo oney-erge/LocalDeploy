@@ -38,6 +38,11 @@ Everything the web UI's pages use.
 
 | Method | Path | What it does |
 | --- | --- | --- |
+| `GET` | `/hub/agents` | The requests that wait for the user's answer, and the rule for each kind of change (ask, allow or never). |
+| `POST` | `/hub/agents/requests` | Ask for a change on an agent's behalf. It waits for the user unless a rule already answers it. |
+| `GET` | `/hub/agents/requests/{request_id}` |  |
+| `POST` | `/hub/agents/requests/{request_id}/answer` |  |
+| `POST` | `/hub/agents/rules` |  |
 | `GET` | `/hub/better` | The model behind a name, ranked with the models that would run on this machine. |
 | `POST` | `/hub/better/judge` |  |
 | `GET` | `/hub/better/last` | The last comparison for a name and what came out of it, the questions for the next one, and the job of one that runs now. |

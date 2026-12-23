@@ -19,6 +19,15 @@ All notable changes to this project should be documented here.
   same way everywhere.
 - **Two files with long, similar names** could get the same deployment, so that getting the second replaced the first.
 
+### Agents ask before they change something
+
+- **An agent can now ask to download, start or stop a model, and you decide in LocalDeploy.** The request shows on every page,
+  with the download's size and source, the name that would use another model, and what would be stopped. Allow it once,
+  always allow that kind, or say no; the agent gets the answer. The Clients page has the rules: ask me, always allow, never.
+  Before, these tools existed only with `LOCALDEPLOY_MCP_ALLOW_CHANGES=true`, and then nobody was asked. That setting still
+  works, for a computer without a screen.
+- **The tools that only read say so** (`readOnlyHint`), so an agent's own permission question can be limited to the others.
+
 ### Coding agents
 
 - **`localdeploy connect claude`** (or `codex`, `opencode`, `kilo`, `continue`) puts your models into a coding agent with one

@@ -247,7 +247,7 @@ function NamesCard({ data }: { data: DeploymentsResponse }) {
             <li key={name} className="flex flex-wrap items-center gap-2">
               <code className="min-w-40 rounded bg-panel-2 px-1.5 py-0.5 text-sm">{name}</code>
               <span className="text-muted">→</span>
-              <Select className="min-w-0 flex-1" value={target} aria-label={`Deployment behind ${name}`} onChange={(e) => set.mutate({ name, deployment: e.target.value })}>
+              <Select className="min-w-40 flex-1" value={target} aria-label={`Deployment behind ${name}`} onChange={(e) => set.mutate({ name, deployment: e.target.value })}>
                 {!deps.some((d) => d.id === target) && <option value={target}>{target} (missing)</option>}
                 {deps.map((d) => (
                   <option key={d.id} value={d.id}>

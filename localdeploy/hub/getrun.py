@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import itertools
 import re
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from . import config, downloads, library, paths, quickcheck, scheduler
 
@@ -187,6 +187,19 @@ def prepare(job: Any, ref: str, engine: str, use_case: str = "chat", context: Op
     return {**result, "deployment": dep_id, "new": dep_id not in known}
 
 
+def names_for(ref: str, use_case: str, name: Optional[str] = None, take_use_case_name: bool = False) -> List[str]:
+    """The names a model gets: its own, and the use case's (local/coder) when that is free or asked for."""
+    use_case_name = NAME_FOR_USE_CASE.get(use_case)
+    takes_use_case = bool(use_case_name and (take_use_case_name or use_case_name not in config.names()))
+    chosen: List[str] = []
+    # A name of its own unless the use-case name is all that was asked for (pick-best).
+    if name or not (take_use_case_name and takes_use_case):
+        chosen.append(name or f"local/{slug(ref.split('/')[-1].replace('.gguf', ''))}")
+    if takes_use_case and use_case_name not in chosen:
+        chosen.append(str(use_case_name))
+    return chosen
+
+
 def get_and_run(job: Any, ref: str, engine: str, use_case: str = "chat", name: Optional[str] = None,
                 context: Optional[int] = None, take_use_case_name: bool = False, client_default: Optional[str] = None,
                 check: bool = True, device: Optional[str] = None, quantize: Optional[str] = None,
@@ -197,15 +210,7 @@ def get_and_run(job: Any, ref: str, engine: str, use_case: str = "chat", name: O
     result = prepare(job, ref, engine, use_case, context, device, quantize, use_reserve, reasoning)
     dep_id = result["deployment"]
     names = config.names()
-    result["names"] = []
-    use_case_name = NAME_FOR_USE_CASE.get(use_case)
-    takes_use_case = bool(use_case_name and (take_use_case_name or use_case_name not in names))
-    # A name of its own unless the use-case name is all that was asked for (pick-best).
-    if name or not (take_use_case_name and takes_use_case):
-        chosen = name or f"local/{slug(str(result.get('quantized') or ref).split('/')[-1].replace('.gguf', ''))}"
-        result["names"].append(chosen)
-    if takes_use_case and use_case_name not in result["names"]:
-        result["names"].append(use_case_name)
+    result["names"] = names_for(str(result.get("quantized") or ref), use_case, name, take_use_case_name)
     job.update(phase="start", message=f"Starting {dep_id}")
     if not scheduler.is_running(dep_id):
         try:
