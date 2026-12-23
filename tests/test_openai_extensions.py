@@ -73,6 +73,57 @@ def test_hub_responses_puts_parallel_function_calls_in_one_assistant_turn(monkey
     assert [c["id"] for c in messages[1]["tool_calls"]] == ["call_a", "call_b"]
 
 
+def test_hub_responses_serve_codex(monkeypatch):
+    """The shapes Codex 0.149 sends and reads, recorded from the program itself."""
+    from fastapi.responses import JSONResponse, StreamingResponse
+    from localdeploy.hub import proxy
+
+    monkeypatch.setattr(api_server, "_hub_target", lambda name: "deployment")
+    captured = []
+    calls = [{"id": "call_9", "type": "function", "function": {"name": "mcp__docs__fetch", "arguments": "{}"}},
+             {"id": "call_10", "type": "function", "function": {"name": "exec_command", "arguments": "{}"}}]
+
+    def forward(dep_id, kind, body):
+        captured.append(body)
+        if not body["stream"]:
+            return JSONResponse({"choices": [{"message": {"content": None, "tool_calls": calls}}]})
+        data = {"choices": [{"delta": {"tool_calls": [{**c, "index": i} for i, c in enumerate(calls)]}}]}
+        return StreamingResponse(iter([f"data: {json.dumps(data)}\n\ndata: [DONE]\n\n"]), media_type="text/event-stream")
+
+    monkeypatch.setattr(proxy, "forward", forward)
+    text = lambda kind, value: [{"type": kind, "text": value}]  # noqa: E731
+    body = {
+        "model": "local/coder", "instructions": "You are Codex.", "tool_choice": "auto",
+        "tools": [
+            {"type": "function", "name": "exec_command", "description": "run", "parameters": {"type": "object"}, "strict": False},
+            {"type": "namespace", "name": "mcp__docs", "description": "docs", "tools": [
+                {"type": "function", "name": "fetch", "description": "get", "parameters": {"type": "object"}}]},
+            {"type": "web_search", "external_web_access": False}],
+        "input": [
+            {"type": "message", "role": "developer", "content": text("input_text", "Permissions")},
+            {"type": "message", "role": "user", "content": text("input_text", "Read the docs")},
+            {"type": "reasoning", "summary": [], "encrypted_content": "opaque"},
+            {"type": "message", "role": "assistant", "content": text("output_text", "I will look.")},
+            {"type": "function_call", "call_id": "call_1", "namespace": "mcp__docs", "name": "fetch", "arguments": "{}"},
+            {"type": "function_call_output", "call_id": "call_1", "output": text("input_text", "The page")}],
+    }
+    answer = client.post("/v1/responses", json=body)
+    assert answer.status_code == 200
+    sent = captured[0]
+    assert [t["function"]["name"] for t in sent["tools"]] == ["exec_command", "mcp__docs__fetch"], "web_search has nobody to run it"
+    assert [m["role"] for m in sent["messages"]] == ["system", "developer", "user", "assistant", "tool"]
+    assert sent["messages"][3]["content"] == text("text", "I will look.")
+    assert sent["messages"][3]["tool_calls"][0]["function"]["name"] == "mcp__docs__fetch"
+    assert sent["messages"][4]["content"] == "The page"
+    expected = [("mcp__docs", "fetch"), (None, "exec_command")]
+    assert [(o.get("namespace"), o["name"]) for o in answer.json()["output"]] == expected
+    streamed = client.post("/v1/responses", json={**body, "stream": True}).text
+    done = json.loads(streamed.split("event: response.completed\ndata: ")[1].split("\n")[0])["response"]["output"]
+    assert [(o.get("namespace"), o["name"]) for o in done] == expected
+    client.post("/v1/responses", json={**body, "tool_choice": {"type": "function", "namespace": "mcp__docs", "name": "fetch"}})
+    assert captured[-1]["tool_choice"] == {"type": "function", "function": {"name": "mcp__docs__fetch"}}
+
+
 def test_hub_responses_stream_asks_for_usage_and_names_the_profile(monkeypatch):
     from fastapi.responses import StreamingResponse
     from localdeploy.hub import proxy

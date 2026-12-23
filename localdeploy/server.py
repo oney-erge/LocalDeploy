@@ -1827,6 +1827,43 @@ def system_one(request: SystemOneRequest) -> Any:
     return body
 
 
+def _responses_tools(request: OpenAIResponseRequest) -> Tuple[List[Dict[str, Any]], Dict[str, Tuple[str, str]]]:
+    """(the tools a chat model can call, {name the model sees: (namespace, name) the client knows it by}).
+
+    Codex groups some tools (its MCP servers) in namespaces, which chat models do not have. A tool the provider would run
+    itself, such as web_search, is left out: nothing here can run it."""
+    tools: List[Dict[str, Any]] = []
+    grouped: Dict[str, Tuple[str, str]] = {}
+
+    def add(tool: Dict[str, Any], name: str) -> None:
+        tools.append({"type": "function", "function": {"name": name, "description": tool.get("description"),
+                                                       "parameters": tool.get("parameters") or {}}})
+
+    for tool in request.tools or []:
+        if tool.get("type") == "function" and "function" in tool:  # Chat Completions' shape
+            tools.append(tool)
+        elif tool.get("type") == "function":
+            add(tool, str(tool.get("name")))
+        elif tool.get("type") == "namespace":
+            for member in tool.get("tools") or []:
+                if isinstance(member, dict) and member.get("type") == "function":
+                    name = _grouped_name(tool.get("name"), member.get("name"))
+                    grouped[name] = (str(tool.get("name")), str(member.get("name")))
+                    add(member, name)
+    return tools, grouped
+
+
+def _grouped_name(namespace: Any, name: Any) -> str:
+    return f"{namespace}__{name}" if namespace else str(name)
+
+
+def _responses_text(content: Any) -> str:
+    """A tool's output is text or a list of parts; a chat model's tool message is text."""
+    if isinstance(content, list):
+        return "\n".join(str(part["text"]) for part in content if isinstance(part, dict) and part.get("text"))
+    return str(content or "")
+
+
 def _responses_chat_request(request: OpenAIResponseRequest) -> OpenAIChatCompletionRequest:
     messages: List[Dict[str, Any]] = []
     if request.instructions:
@@ -1839,15 +1876,18 @@ def _responses_chat_request(request: OpenAIResponseRequest) -> OpenAIChatComplet
                 continue
             if item.get("type") == "function_call":
                 call = {"id": item.get("call_id") or item.get("id"), "type": "function",
-                        "function": {"name": item.get("name"), "arguments": item.get("arguments") or "{}"}}
+                        "function": {"name": _grouped_name(item.get("namespace"), item.get("name")), "arguments": item.get("arguments") or "{}"}}
                 previous = messages[-1] if messages else None
                 # Parallel calls belong to one assistant turn: chat templates that alternate roles, or that pair
                 # tool results with the turn before them, reject or drop consecutive assistant messages.
-                if previous and previous.get("role") == "assistant" and previous.get("tool_calls"):
-                    previous["tool_calls"].append(call)
+                # The same goes for what the model said just before it called a tool.
+                if previous and previous.get("role") == "assistant":
+                    previous["tool_calls"] = [*(previous.get("tool_calls") or []), call]
                 else:
                     messages.append({"role": "assistant", "content": None, "tool_calls": [call]})
                 continue
+            if item.get("type") not in (None, "message", "function_call_output"):
+                continue  # reasoning, a hosted search, ...: history that only the provider that wrote it can read
             role = str(item.get("role") or "user")
             content = item.get("content")
             if isinstance(content, list):
@@ -1856,7 +1896,7 @@ def _responses_chat_request(request: OpenAIResponseRequest) -> OpenAIChatComplet
                     if not isinstance(part, dict):
                         continue
                     value = dict(part)
-                    if value.get("type") == "input_text":
+                    if value.get("type") in ("input_text", "output_text"):
                         value["type"] = "text"
                     elif value.get("type") == "input_image":
                         value["type"] = "image_url"
@@ -1865,7 +1905,7 @@ def _responses_chat_request(request: OpenAIResponseRequest) -> OpenAIChatComplet
                 content = translated
             if item.get("type") == "function_call_output":
                 role = "tool"
-                content = item.get("output") or ""
+                content = _responses_text(item.get("output"))
             messages.append(
                 {
                     "role": role,
@@ -1874,29 +1914,16 @@ def _responses_chat_request(request: OpenAIResponseRequest) -> OpenAIChatComplet
                     "name": item.get("name"),
                 }
             )
-    tools = []
-    for tool in request.tools or []:
-        if not isinstance(tool, dict):
-            continue
-        if tool.get("type") == "function" and "function" not in tool:
-            tools.append(
-                {
-                    "type": "function",
-                    "function": {
-                        "name": tool.get("name"),
-                        "description": tool.get("description"),
-                        "parameters": tool.get("parameters") or {},
-                    },
-                }
-            )
-        else:
-            tools.append(tool)
+    tools, _ = _responses_tools(request)
+    choice = request.tool_choice
+    if isinstance(choice, dict) and choice.get("name"):  # one tool, named in the Responses shape
+        choice = {"type": "function", "function": {"name": _grouped_name(choice.get("namespace"), choice["name"])}}
     return OpenAIChatCompletionRequest(
         model=request.model,
         profile=request.profile,
         messages=[OpenAIChatMessage(**item) for item in messages],
         tools=tools or None,
-        tool_choice=request.tool_choice,
+        tool_choice=choice if tools else None,
         max_tokens=request.max_output_tokens,
         temperature=request.temperature,
         top_p=request.top_p,
@@ -1919,14 +1946,17 @@ def _responses_payload(
                 "content": [{"type": "output_text", "text": content, "annotations": []}],
             }
         )
+    _, grouped = _responses_tools(request)
     for index, tool_call in enumerate(normalize_tool_calls(result.get("tool_calls") or [])):
         function = tool_call.get("function") or {}
+        namespace, name = grouped.get(str(function.get("name")), (None, function.get("name")))
         output.append(
             {
                 "type": "function_call",
                 "id": tool_call.get("id") or f"fc_{index}",
                 "call_id": tool_call.get("id") or f"call_{index}",
-                "name": function.get("name"),
+                **({"namespace": namespace} if namespace else {}),
+                "name": name,
                 "arguments": function.get("arguments") or "{}",
                 "status": "completed",
             }

@@ -101,7 +101,9 @@ tool message. Ollama and tool-capable loopback OpenAI-compatible runtimes are su
 `POST /v1/responses` accepts string or message-list `input`, optional `instructions`, function
 tools, and `max_output_tokens`. Non-streaming responses return `output_text` plus message or
 `function_call` output items. Streaming emits progressive typed Responses SSE events, including
-`response.output_text.delta`, function-call argument events, and `response.completed`.
+`response.output_text.delta`, function-call argument events, and `response.completed`. Tools grouped in a `namespace`, as
+Codex sends them, are offered to the model as `namespace__name` and returned under their own names. Tools the provider would
+run itself, such as `web_search`, are left out.
 
 `POST /v1/embeddings` accepts a string or list of strings and `encoding_format` of `float` or
 `base64`. Ollama uses `/api/embed` with a legacy fallback; other local providers use their
