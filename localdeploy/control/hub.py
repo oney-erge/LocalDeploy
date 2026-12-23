@@ -12,6 +12,7 @@ from ..hub import (browse, clients, config, doctor, downloads, estimator, getrun
 from ..hub import catalog
 from ..hub.engines import EngineError, get as get_engine, registry
 from .. import jobs
+from ..streaming import aclose_quietly, event_data
 
 router = APIRouter(prefix="/hub")
 
@@ -416,7 +417,6 @@ async def client_test(req: ClientRequest) -> Dict[str, Any]:
     from starlette.concurrency import run_in_threadpool
 
     from ..hub import proxy
-    import codecs
     import json
 
     from ..hub import routing
@@ -449,36 +449,28 @@ async def client_test(req: ClientRequest) -> Dict[str, Any]:
         except (TypeError, ValueError):
             return {"success": False, "error": "The model request failed."}
         return {"success": False, "error": _error_text(data)}
-    decoder = codecs.getincrementaldecoder("utf-8")()
-    buffer = ""
     parts = []
     reasoned = False  # a model that ignores /no_think can spend the whole test budget reasoning: it still answered
     complete = False
     try:
-        async for chunk in response.body_iterator:
-            buffer += decoder.decode(chunk) if isinstance(chunk, bytes) else chunk
-            buffer = buffer.replace("\r\n", "\n")
-            while "\n\n" in buffer:
-                event, buffer = buffer.split("\n\n", 1)
-                data = "\n".join(line[5:].lstrip() for line in event.split("\n") if line.startswith("data:"))
-                if data == "[DONE]":
-                    complete = True
-                elif data:
-                    try:
-                        parsed = json.loads(data)
-                    except ValueError:
-                        return {"success": False, "error": "The model returned an invalid stream."}
-                    if not isinstance(parsed, dict):
-                        return {"success": False, "error": "The model returned an invalid stream."}
-                    if parsed.get("error"):
-                        return {"success": False, "error": _error_text(parsed)}
-                    for choice in parsed.get("choices") or []:
-                        delta = (choice.get("delta") if isinstance(choice, dict) else None) or {}
-                        parts.append(delta.get("content") or "")
-                        reasoned = reasoned or bool(delta.get("reasoning_content") or delta.get("reasoning"))
+        async for data in event_data(response.body_iterator):
+            if data == "[DONE]":
+                complete = True
+            else:
+                try:
+                    parsed = json.loads(data)
+                except ValueError:
+                    return {"success": False, "error": "The model returned an invalid stream."}
+                if not isinstance(parsed, dict):
+                    return {"success": False, "error": "The model returned an invalid stream."}
+                if parsed.get("error"):
+                    return {"success": False, "error": _error_text(parsed)}
+                for choice in parsed.get("choices") or []:
+                    delta = (choice.get("delta") if isinstance(choice, dict) else None) or {}
+                    parts.append(delta.get("content") or "")
+                    reasoned = reasoned or bool(delta.get("reasoning_content") or delta.get("reasoning"))
     finally:
-        if hasattr(response.body_iterator, "aclose"):
-            await response.body_iterator.aclose()
+        await aclose_quietly(response.body_iterator)
     answer = "".join(parts)
     if not complete:
         return {"success": False, "error": "The model stream ended early."}

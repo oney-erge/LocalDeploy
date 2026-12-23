@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import base64
-import codecs
 import hmac
 import json
 import math
@@ -37,7 +36,7 @@ from localdeploy.backends.openai_compatible import (
     stream_openai_compatible,
 )
 from localdeploy.backends.strata import call_strata, strata_health_cached
-from localdeploy.streaming import ClosingStreamingResponse, aclose_quietly
+from localdeploy.streaming import ClosingStreamingResponse, aclose_quietly, event_data
 from localdeploy.utils import (
     BackendCallError,
     api_token,
@@ -2229,47 +2228,38 @@ def _responses_hub(request: OpenAIResponseRequest, chat_request: OpenAIChatCompl
         text_parts: List[str] = []
         tool_state: Dict[int, Dict[str, Any]] = {}
         usage: Dict[str, Any] = {}
-        buffer = ""
-        decoder = codecs.getincrementaldecoder("utf-8")()
         message_id = f"msg_{int(time.time() * 1000)}"
         message_started = False
         completed = False
         finish_reason = None
         try:
-            async for chunk in upstream.body_iterator:
-                buffer += decoder.decode(chunk) if isinstance(chunk, bytes) else chunk
-                buffer = buffer.replace("\r\n", "\n")
-                while "\n\n" in buffer:
-                    event, buffer = buffer.split("\n\n", 1)
-                    data = "\n".join(line[5:].lstrip() for line in event.split("\n") if line.startswith("data:"))
-                    if data == "[DONE]":
-                        completed = True
+            async for data in event_data(upstream.body_iterator):
+                if data == "[DONE]":
+                    completed = True
+                    continue
+                parsed = json.loads(data)
+                if not isinstance(parsed, dict):
+                    raise RuntimeError("The model returned an invalid stream.")
+                if parsed.get("error"):
+                    error = parsed["error"]
+                    raise RuntimeError(str(error.get("message") or error) if isinstance(error, dict) else str(error))
+                if isinstance(parsed.get("usage"), dict):
+                    usage.update(parsed["usage"])
+                for choice in parsed.get("choices") or []:
+                    if not isinstance(choice, dict):
                         continue
-                    if not data:
-                        continue
-                    parsed = json.loads(data)
-                    if not isinstance(parsed, dict):
-                        raise RuntimeError("The model returned an invalid stream.")
-                    if parsed.get("error"):
-                        error = parsed["error"]
-                        raise RuntimeError(str(error.get("message") or error) if isinstance(error, dict) else str(error))
-                    if isinstance(parsed.get("usage"), dict):
-                        usage.update(parsed["usage"])
-                    for choice in parsed.get("choices") or []:
-                        if not isinstance(choice, dict):
-                            continue
-                        finish_reason = choice.get("finish_reason") or finish_reason
-                        delta = choice.get("delta") or {}
-                        piece = delta.get("content") or ""
-                        if piece:
-                            if not message_started:
-                                message_started = True
-                                yield _responses_sse("response.output_item.added", {"output_index": 0, "item": {"id": message_id, "type": "message", "role": "assistant", "status": "in_progress", "content": []}})
-                                yield _responses_sse("response.content_part.added", {"item_id": message_id, "output_index": 0, "content_index": 0, "part": {"type": "output_text", "text": "", "annotations": []}})
-                            text_parts.append(piece)
-                            yield _responses_sse("response.output_text.delta", {"item_id": message_id, "output_index": 0, "content_index": 0, "delta": piece})
-                        if delta.get("tool_calls"):
-                            _merge_tool_call_deltas(tool_state, delta["tool_calls"])
+                    finish_reason = choice.get("finish_reason") or finish_reason
+                    delta = choice.get("delta") or {}
+                    piece = delta.get("content") or ""
+                    if piece:
+                        if not message_started:
+                            message_started = True
+                            yield _responses_sse("response.output_item.added", {"output_index": 0, "item": {"id": message_id, "type": "message", "role": "assistant", "status": "in_progress", "content": []}})
+                            yield _responses_sse("response.content_part.added", {"item_id": message_id, "output_index": 0, "content_index": 0, "part": {"type": "output_text", "text": "", "annotations": []}})
+                        text_parts.append(piece)
+                        yield _responses_sse("response.output_text.delta", {"item_id": message_id, "output_index": 0, "content_index": 0, "delta": piece})
+                    if delta.get("tool_calls"):
+                        _merge_tool_call_deltas(tool_state, delta["tool_calls"])
             if not completed:
                 raise RuntimeError("The model response ended before completion.")
             if not "".join(text_parts).strip() and not tool_state:

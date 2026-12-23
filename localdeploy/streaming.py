@@ -12,6 +12,7 @@ when it is closed, and its ``finally`` runs at once.
 """
 from __future__ import annotations
 
+import codecs
 from typing import Any, AsyncIterator, Iterator, TypeVar
 
 import anyio
@@ -57,6 +58,19 @@ async def aclose_quietly(iterator: Any) -> None:
                 await aclose()
             except Exception:  # noqa: BLE001 - closing is cleanup; the response is already over
                 pass
+
+
+async def event_data(chunks: AsyncIterator[Any]) -> AsyncIterator[str]:
+    """The data of each server-sent event of a stream, once the event is complete. OpenAI's last one is "[DONE]"."""
+    decode = codecs.getincrementaldecoder("utf-8")().decode
+    buffer = ""
+    async for chunk in chunks:
+        buffer = (buffer + (decode(chunk) if isinstance(chunk, bytes) else chunk)).replace("\r\n", "\n")
+        while "\n\n" in buffer:
+            event, buffer = buffer.split("\n\n", 1)
+            data = "\n".join(line[5:].lstrip() for line in event.split("\n") if line.startswith("data:"))
+            if data:
+                yield data
 
 
 class ClosingStreamingResponse(StreamingResponse):

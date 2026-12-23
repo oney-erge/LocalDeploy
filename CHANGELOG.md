@@ -20,6 +20,9 @@ All notable changes to this project should be documented here.
   so a deployment set to 32,768 tokens ran with Ollama's own default (4,096 in our test) and refused a longer prompt, such as
   a coding agent's first message. LocalDeploy now gives such a deployment a tag of its own in Ollama, which shares the
   model's files.
+- **Apps that speak Ollama's API get what other apps get.** Everything else in the gateway stood still while a model was loading
+  for one of them; a model could be replaced in the middle of its answer; the request limits and the Monitor's log did
+  not know about these requests; and a problem was an unexplained error 500.
 
 ### Installing
 
