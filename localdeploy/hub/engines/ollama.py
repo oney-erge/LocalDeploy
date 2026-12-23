@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional
 
 import requests
 
+from ...backends.ollama import context_tag, full_tag, without_context_tags
 from ...control import _ollama
 from ...machine import loopback
 from .. import gguf, paths, system
@@ -116,7 +117,8 @@ class OllamaEngine(Engine):
 
     # --- model files ---------------------------------------------------------------------------------
     def library_items(self) -> List[Dict[str, Any]]:
-        manifests = read_manifests()
+        found = read_manifests()
+        manifests = {tag: found[tag] for tag in without_context_tags(found)}
         refcount: Dict[str, int] = {}
         for entry in manifests.values():
             for layer in entry["layers"]:
@@ -183,24 +185,46 @@ class OllamaEngine(Engine):
     def launch(self, dep: Dict[str, Any], port: int, job: Any = None) -> Dict[str, Any]:
         self.ensure_running(job)
         base = _ollama.base_url()
-        model = str(dep["model"])
+        model = self.upstream_model(dep, {})
+        if model != dep["model"]:  # made again at every start, so it follows a newer download of the model
+            try:
+                _ollama.set_context(str(dep["model"]), int(dep["context"]), model)
+            except requests.RequestException as exc:
+                why = exc.response.text[:300] if exc.response is not None else exc
+                raise EngineError(f"Ollama could not set the context of {dep['model']} to {dep['context']} tokens: {why}") from exc
         if dep.get("kind") == "embed":
             resp = requests.post(f"{base}/api/embed", json={"model": model, "input": "warm up", "keep_alive": self._keep_alive(dep)}, timeout=600)
         else:
             resp = requests.post(f"{base}/api/generate", json={"model": model, "keep_alive": self._keep_alive(dep)}, timeout=1200)
         if not resp.ok:
-            raise EngineError(f"Ollama could not load {model}: {resp.text[:300]}")
+            raise EngineError(f"Ollama could not load {dep['model']}: {resp.text[:300]}")
         return {"pid": None, "port": int(base.rsplit(":", 1)[-1]), "base_url": base}
 
     def running(self) -> List[Dict[str, Any]]:
         models, err = _ollama.list_running()
         if err:
             return []
-        return [{"model": m.get("name"), "context": m.get("context_length"), "vram_mb": int((m.get("size_vram") or 0) / 1048576),
+        return [{"model": m.get("name"), "tag": m.get("tag"), "context": m.get("context_length"), "vram_mb": int((m.get("size_vram") or 0) / 1048576),
                  "ram_mb": int(max(0, (m.get("size") or 0) - (m.get("size_vram") or 0)) / 1048576)} for m in models]
 
+    def same_model(self, dep: Dict[str, Any], loaded: Dict[str, Any]) -> bool:
+        return full_tag(str(dep.get("model") or "")) == str(loaded.get("model"))
+
+    def holds(self, dep: Dict[str, Any], loaded: Dict[str, Any]) -> bool:
+        tag = self.upstream_model(dep, {})
+        if loaded.get("tag") == tag:
+            return True
+        if not self.same_model(dep, loaded) or not manifest_for_tag(tag):
+            return False  # without its tag there is nothing to send a request to, even when the model itself is loaded
+        # Loaded under another tag: one loaded copy answers for every tag with the same context.
+        wanted, actual = int(dep.get("context") or 0), loaded.get("context")
+        if not wanted or not actual:
+            return True
+        most = int((self.model_info(dep) or {}).get("context_length") or 0)  # Ollama stops at what the model was trained for
+        return int(actual) == (min(wanted, most) if most else wanted)
+
     def ready(self, dep: Dict[str, Any], run: Dict[str, Any]) -> bool:
-        return any(m["model"] == dep.get("model") for m in self.running())
+        return any(self.holds(dep, m) for m in self.running())
 
     def stop(self, dep: Dict[str, Any], run: Dict[str, Any]) -> None:
         try:
@@ -210,7 +234,7 @@ class OllamaEngine(Engine):
 
     def footprint(self, dep: Dict[str, Any], run: Dict[str, Any]) -> Dict[str, Optional[int]]:
         for m in self.running():
-            if m["model"] == dep.get("model"):
+            if self.holds(dep, m):
                 return {"vram_mb": m["vram_mb"], "ram_mb": m["ram_mb"], "context": m.get("context")}
         return {"vram_mb": None, "ram_mb": None}
 
@@ -218,7 +242,7 @@ class OllamaEngine(Engine):
         return _ollama.base_url()
 
     def upstream_model(self, dep: Dict[str, Any], run: Dict[str, Any]) -> str:
-        return str(dep["model"])
+        return context_tag(str(dep["model"]), int(dep["context"])) if dep.get("context") else str(dep["model"])
 
     def tune_candidates(self, dep: Dict[str, Any], info: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
         return []  # Ollama's speed settings are server-wide; see Settings → Ollama.

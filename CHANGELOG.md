@@ -14,6 +14,13 @@ All notable changes to this project should be documented here.
 - **A context window too small for an agent** is said before it starts: Claude Code and Codex send 16,000 to 19,000 tokens
   before your first word.
 
+### Ollama
+
+- **A model runs with the context window you set.** Ollama takes no context with a request on its OpenAI and Anthropic APIs,
+  so a deployment set to 32,768 tokens ran with Ollama's own default (4,096 in our test) and refused a longer prompt, such as
+  a coding agent's first message. LocalDeploy now gives such a deployment a tag of its own in Ollama, which shares the
+  model's files.
+
 ### Installing
 
 - **LocalDeploy installs next to other Python packages.** It asked for one exact version of each dependency, which clashed with

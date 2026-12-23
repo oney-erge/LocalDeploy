@@ -16,6 +16,7 @@ from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 import requests
 
+from ..backends.ollama import full_tag, model_tag, without_context_tags
 from ..machine import loopback
 from ..utils import BackendCallError, is_loopback_url, strip_trailing_slash
 
@@ -33,7 +34,13 @@ def base_url() -> str:
 
 
 def list_installed() -> Tuple[List[Dict[str, Any]], Optional[str]]:
-    """Installed models via /api/tags. Returns ([], error) when unreachable."""
+    """Installed models via /api/tags, without LocalDeploy's context tags. Returns ([], error) when unreachable."""
+    tags, error = _list_tags()
+    shown = set(without_context_tags(str(tag["name"]) for tag in tags))
+    return [tag for tag in tags if str(tag["name"]) in shown], error
+
+
+def _list_tags() -> Tuple[List[Dict[str, Any]], Optional[str]]:
     try:
         base = base_url()
     except BackendCallError as exc:
@@ -89,7 +96,7 @@ def show_model(model: str) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
 
 
 def list_running() -> Tuple[List[Dict[str, Any]], Optional[str]]:
-    """Currently loaded models via /api/ps. Returns ([], error) when unreachable."""
+    """Currently loaded models via /api/ps, by the name of the model. Returns ([], error) when unreachable."""
     try:
         base = base_url()
     except BackendCallError as exc:
@@ -105,7 +112,8 @@ def list_running() -> Tuple[List[Dict[str, Any]], Optional[str]]:
     for item in response.json().get("models", []):
         out.append(
             {
-                "name": item.get("name"),
+                "name": model_tag(str(item.get("name") or "")) or None,
+                "tag": item.get("name"),
                 "size": item.get("size"),
                 "size_vram": item.get("size_vram"),
                 "context_length": item.get("context_length"),
@@ -168,8 +176,12 @@ def unload_model(model: str) -> Dict[str, Any]:
 
 
 def delete_model(model: str) -> Dict[str, Any]:
-    """Delete a model from disk via /api/delete (frees disk space)."""
+    """Delete a model from disk via /api/delete (frees disk space), with the context tags that share its files."""
     base = base_url()
+    for tag in _list_tags()[0]:
+        name = str(tag["name"])
+        if model_tag(name) != name and model_tag(name) == full_tag(model):
+            requests.delete(f"{base}/api/delete", json={"name": name}, timeout=30).raise_for_status()
     response = requests.delete(f"{base}/api/delete", json={"name": model}, timeout=30)
     # Ollama returns 200 (often with an empty body) on success, 404 if absent.
     if response.status_code == 404:
@@ -194,6 +206,13 @@ def unload_all() -> Tuple[int, Optional[str]]:
         except (BackendCallError, requests.RequestException):
             continue  # best-effort; keep unloading the rest
     return unloaded, None
+
+
+def set_context(model: str, context: int, tag: str) -> None:
+    """Make ``tag`` the same model with its own context window. Ollama shares the files, so this takes milliseconds."""
+    response = requests.post(f"{base_url()}/api/create", timeout=60, json={
+        "model": tag, "from": model, "parameters": {"num_ctx": int(context)}, "stream": False})
+    response.raise_for_status()
 
 
 @contextmanager

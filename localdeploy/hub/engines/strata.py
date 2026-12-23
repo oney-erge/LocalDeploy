@@ -122,6 +122,10 @@ class StrataEngine(Engine):
     def base_url(self, dep: Dict[str, Any], run: Dict[str, Any]) -> str:
         return base_url_of(_profile(dep))
 
+    def holds(self, dep: Dict[str, Any], loaded: Dict[str, Any]) -> bool:
+        profile = dep.get("profile")
+        return not profile or str(loaded.get("model")) == str(runtime.launch_id(profile))
+
     def upstream_model(self, dep: Dict[str, Any], run: Dict[str, Any]) -> str:
         profile = _profile(dep)
         return served_model_id(base_url_of(profile), profile) or str(profile.get("model_id") or dep["id"])

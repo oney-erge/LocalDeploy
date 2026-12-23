@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import struct
 import threading
 import time
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
 
 import requests
 
@@ -17,6 +18,34 @@ from ..utils import (
     require_gpu_only,
     strip_trailing_slash,
 )
+
+
+# On its OpenAI and Anthropic APIs, Ollama runs a model with the context window in the model's own parameters and takes none
+# from the request. So a deployment with a context gets a tag of its own next to the model's: it holds that one parameter
+# and shares the files. Everything that lists models leaves these tags out and speaks of the model.
+_CONTEXT_TAG = re.compile(r"^(?P<tag>.+)-localdeploy-ctx\d+$")
+
+
+def full_tag(name: str) -> str:
+    """The name as Ollama lists it: "tiny" is "tiny:latest"."""
+    return name if ":" in name.rsplit("/", 1)[-1] else f"{name}:latest"
+
+
+def context_tag(name: str, context: int) -> str:
+    return f"{full_tag(name)}-localdeploy-ctx{int(context)}"
+
+
+def model_tag(name: str) -> str:
+    """The model behind a context tag; any other name as it is."""
+    found = _CONTEXT_TAG.match(name)
+    return found["tag"] if found else name
+
+
+def without_context_tags(names: Iterable[str]) -> List[str]:
+    """Names of models. A context tag whose model was removed stays listed, because it is what holds the files now."""
+    listed = list(names)
+    known = set(listed)
+    return [name for name in listed if model_tag(name) == name or model_tag(name) not in known]
 
 
 def ollama_format(response_format: Any) -> Any:
@@ -393,7 +422,7 @@ def ollama_models(base_url: str) -> Tuple[List[str], Optional[str]]:
         response = loopback.get(f"{strip_trailing_slash(base_url)}/api/tags", timeout=(0.5, 3))
         response.raise_for_status()
         data = response.json()
-        return [item.get("name", "") for item in data.get("models", []) if item.get("name")], None
+        return without_context_tags(item["name"] for item in data.get("models", []) if item.get("name")), None
     except requests.ConnectionError:
         return [], f"Ollama is not reachable at {base_url}."
     except Exception as exc:

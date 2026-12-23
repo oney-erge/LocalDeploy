@@ -356,8 +356,8 @@ async def chat(request: Request) -> Response:
     if not dep:
         return _ollama_passthrough("/api/chat", body, stream)
     if dep["engine"] == "ollama":
-        scheduler.ensure_ready(dep_id, reason="Ollama-compatible request")
-        return _ollama_passthrough("/api/chat", {**body, "model": dep["model"]}, stream)
+        run = scheduler.ensure_ready(dep_id, reason="Ollama-compatible request")
+        return _ollama_passthrough("/api/chat", {**body, "model": get_engine("ollama").upstream_model(dep, run)}, stream)
     started = time.time()
     engine = get_engine(dep["engine"])
     try:
@@ -386,8 +386,8 @@ async def generate(request: Request) -> Response:
     if not dep:
         return _ollama_passthrough("/api/generate", body, stream)
     if dep["engine"] == "ollama":
-        scheduler.ensure_ready(dep_id, reason="Ollama-compatible request")
-        return _ollama_passthrough("/api/generate", {**body, "model": dep["model"]}, stream)
+        run = scheduler.ensure_ready(dep_id, reason="Ollama-compatible request")
+        return _ollama_passthrough("/api/generate", {**body, "model": get_engine("ollama").upstream_model(dep, run)}, stream)
     if not body.get("prompt"):
         # An empty prompt is how Ollama clients load a model.
         scheduler.ensure_ready(dep_id, reason="Ollama-compatible load")
@@ -410,8 +410,8 @@ async def embed(request: Request) -> Response:
     if not dep:
         return _ollama_passthrough("/api/embed", body, stream=False)
     if dep["engine"] == "ollama":
-        scheduler.ensure_ready(dep_id, reason="Ollama-compatible request")
-        return _ollama_passthrough("/api/embed", {**body, "model": dep["model"]}, stream=False)
+        run = scheduler.ensure_ready(dep_id, reason="Ollama-compatible request")
+        return _ollama_passthrough("/api/embed", {**body, "model": get_engine("ollama").upstream_model(dep, run)}, stream=False)
     texts = body.get("input")
     texts = [texts] if isinstance(texts, str) else list(texts or [])
     engine = get_engine(dep["engine"])

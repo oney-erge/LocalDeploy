@@ -182,14 +182,12 @@ def _residents(deps: Optional[Dict[str, Dict[str, Any]]] = None) -> List[Dict[st
         seen.add(dep_id)
     # Ollama: every loaded model, whoever loaded it.
     ollama = get_engine("ollama")
-    by_model: Dict[str, Dict[str, Any]] = {}
-    for dep in deps.values():
-        if dep["engine"] == "ollama" and not dep.get("duplicate_of"):
-            current = by_model.get(str(dep.get("model")))
-            if current is None or (dep.get("source") == "hub" and current.get("source") != "hub"):
-                by_model[str(dep.get("model"))] = dep
+    own = sorted((d for d in deps.values() if d["engine"] == "ollama"),
+                 key=lambda d: (d.get("source") != "hub", bool(d.get("duplicate_of"))))
     for loaded in ollama.running():
-        dep = by_model.get(str(loaded["model"])) or {"id": f"ollama:{loaded['model']}", "engine": "ollama", "model": loaded["model"], "source": "external"}
+        same = [d for d in own if ollama.same_model(d, loaded)]
+        dep = next((d for d in same if ollama.holds(d, loaded)), same[0] if same else None)
+        dep = dep or {"id": f"ollama:{loaded['model']}", "engine": "ollama", "model": loaded["model"], "source": "external"}
         run = runs.get(dep["id"]) or {}
         item = _resident(dep, run)
         item.update({"vram_mb": loaded["vram_mb"], "ram_mb": loaded["ram_mb"], "measured": True})
@@ -435,17 +433,11 @@ READY_GRACE_S = 120
 
 
 def _engine_runs(engine: Any, dep: Dict[str, Any]) -> bool:
-    """Whether a self-managed engine (Strata, Ollama) reports this deployment's model as loaded."""
+    """Whether a self-managed engine (Strata, Ollama) reports this deployment as loaded."""
     try:
-        loaded = engine.running()
+        return any(engine.holds(dep, item) for item in engine.running())
     except Exception:  # noqa: BLE001
         return False
-    if dep["engine"] == "strata":
-        from ..strata import runtime as strata_runtime
-
-        launch = strata_runtime.launch_id(dep.get("profile") or {}) if dep.get("profile") else None
-        return any(str(item.get("model")) == str(launch) for item in loaded) if launch else bool(loaded)
-    return any(str(item.get("model")) == str(dep.get("model")) for item in loaded)
 
 
 def start(dep_id: str, job: Any = None, reason: str = "requested", protect: Optional[set] = None) -> Dict[str, Any]:

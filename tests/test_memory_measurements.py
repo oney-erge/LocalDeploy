@@ -135,7 +135,7 @@ def test_wsl_does_not_measure_launcher_ram(monkeypatch):
 
 def test_ollama_only_shows_the_server_reported_context(devices, monkeypatch):
     dep = {"id": "demo", "model": "demo", "engine": "ollama", "context": 32768}
-    model = {"name": "demo", "context_length": 4096, "size_vram": 1024**3}
+    model = {"name": "demo:latest-localdeploy-ctx32768", "context_length": 4096, "size_vram": 1024**3}
     monkeypatch.setattr(ollama.OllamaEngine, "running", _ollama_running)
     response = SimpleNamespace(raise_for_status=lambda: None, json=lambda: {"models": [model]})
     monkeypatch.setattr(ollama._ollama.loopback, "get", lambda *args, **kwargs: response)

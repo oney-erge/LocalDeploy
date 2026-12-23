@@ -86,6 +86,10 @@ class Engine:
         [{model, vram_mb, ram_mb}]."""
         return []
 
+    def holds(self, dep: Dict[str, Any], loaded: Dict[str, Any]) -> bool:
+        """Whether ``loaded``, one entry of running(), is this deployment as it is set up."""
+        return str(loaded.get("model")) == str(dep.get("model"))
+
     def footprint(self, dep: Dict[str, Any], run: Dict[str, Any]) -> Dict[str, Optional[int]]:
         """Measured memory of a running deployment when the engine can report it exactly."""
         return {"vram_mb": None, "ram_mb": system.process_rss_mb(run.get("pid"))}
