@@ -29,6 +29,11 @@ All notable changes to this project should be documented here.
   reach for that reason is named too. A start refused for lack of memory names the program as well.
 - **Speed predictions use the card's real memory bandwidth**, as its driver reports it. A laptop RTX 3080 was counted as
   the desktop card, which doubled its predicted speed.
+- **A model planned for the CPU stays off the GPU.** With the GPU full, LocalDeploy said a small model "runs on the CPU", but
+  llama.cpp then placed it by its own margin and took 1 GB of the 1.3 GB left. A start now follows the plan: nothing on the GPU,
+  or, when part of the model fits, the memory you keep free for other programs stays free.
+- **A model you have used before still starts on a busy PC.** After its first start LocalDeploy knew its measured GPU memory and
+  refused it whenever that was not free, although it would have run on the CPU.
 - **Ollama is started when a model needs it**, instead of asking you to start it and try again.
 
 ### Command line and other local tools
@@ -38,8 +43,8 @@ All notable changes to this project should be documented here.
   said it was not running. An API token is found the same way, by a file only you can read.
 - **Every command takes `--json`**, for scripts and agents: the answer on stdout, progress on stderr, exit code 1 on failure.
 - **Failures are one readable line.** With an API token set, `localdeploy status` ended in `KeyError: 'budget'`; `localdeploy names`
-  in a Windows pipe ended in `UnicodeEncodeError`; an unknown name was sent on as if it were a deployment. Hints name
-  `localdeploy`, not a script only a source checkout has.
+  in a Windows pipe ended in `UnicodeEncodeError`; a model that could not start printed a Python traceback; an unknown name was
+  sent on as if it were a deployment. Hints name `localdeploy`, not a script only a source checkout has.
 - **Starting LocalDeploy twice opens the running one** instead of a second gateway managing the same models.
 - **Nothing is written into the installed package.** Hub logs, quality reports and your own Strata catalog went into
   site-packages, where an upgrade loses them. They now live in the home folder, and the catalog and reports are moved there.

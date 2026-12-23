@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -164,3 +165,19 @@ def test_output_survives_a_windows_pipe(gateway, command):
     text = done.stdout.decode("utf-8")
     if command[0] in ("search", "run"):
         assert "→" in text
+
+
+def test_a_failed_job_tells_its_user_the_reason_and_the_server_log_the_place(caplog):
+    from localdeploy import jobs
+
+    def refuse(job):
+        raise RuntimeError("Not enough memory: close blender to make room.")
+
+    job = jobs.submit("start", "Start a model", refuse)
+    for _ in range(100):
+        if job.to_dict()["state"] == "failed":
+            break
+        time.sleep(0.02)
+    shown = "\n".join(job.to_dict()["log"])
+    assert "close blender" in shown and "Traceback" not in shown
+    assert any(record.exc_info for record in caplog.records), "the traceback is kept for whoever reads the server's log"

@@ -554,6 +554,13 @@ class LlamaCppEngine(Engine):
         cmd.extend(str(a) for a in (settings.get("extra_args") or []))
         return cmd
 
+    def as_planned(self, dep: Dict[str, Any], placement: str, reserve_mb: int) -> Dict[str, Any]:
+        """--fit keeps 1 GB free, and puts buffers and the projector on the GPU even when no layer fits there."""
+        if any(self._settings(dep).get(key) is not None for key in ("gpu_layers", "n_cpu_moe", "fit_target_mb")):
+            return dep  # its owner chose
+        chosen = {"gpu_layers": 0} if placement == "cpu" else {"fit_target_mb": reserve_mb}
+        return {**dep, "settings": {**(dep.get("settings") or {}), **chosen}}
+
     def _explicit_placement(self, dep: Dict[str, Any], settings: Dict[str, Any], context: Any, has: Any) -> List[str]:
         """What --fit would choose, from the model file and the VRAM free now: every layer on the GPU, or MoE experts
         of the first layers in RAM, or as many whole layers as fit."""

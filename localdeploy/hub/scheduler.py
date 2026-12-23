@@ -325,7 +325,7 @@ def plan(dep: Dict[str, Any], current: Optional[List[Dict[str, Any]]] = None, ma
         freed_ram += int(candidate.get("ram_mb") or 0)
     fits_vram = need_vram <= free_vram + freed_vram
     fits_ram = need_ram <= free_ram + freed_ram
-    partial_ok = dep["engine"] in ("llamacpp", "ollama") and est.get("basis") == "gguf"
+    partial_ok = dep["engine"] in ("llamacpp", "ollama") and est.get("basis") in ("gguf", "measured")
     if not fits_vram and partial_ok and fits_ram:
         # llama.cpp --fit and Ollama place what does not fit in RAM; accept a slower start over refusing.
         # Change only the budget. The cache layout, projector and launch settings still apply.
@@ -472,8 +472,10 @@ def start(dep_id: str, job: Any = None, reason: str = "requested", protect: Opti
                 get_engine(victim["engine"]).sleep(vdep, vrun)  # type: ignore[arg-type]
                 state.save_run(victim["dep_id"], status="sleeping")
                 state.event("slept", f"{victim['dep_id']} put to sleep for {dep_id}", victim["dep_id"])
+        to_launch = dep
         if decision.get("degraded"):
             _log(job, decision["reason"])
+            to_launch = engine.as_planned(dep, decision["degraded"]["placement"], int(estimator.budget()["vram_reserve_mb"]))
         if hasattr(engine, "prepare") and dep.get("engine") == "afterimage" and not (state.latest(dep_id, "prepared")):
             engine.prepare(dep, job)  # type: ignore[attr-defined]
             state.record(dep_id, settings_hash(dep), "prepared", 1)
@@ -487,7 +489,7 @@ def start(dep_id: str, job: Any = None, reason: str = "requested", protect: Opti
         _log(job, f"starting {dep_id} on {engine.title}" + (f" port {port}" if port else ""))
         invalidate()
         digest = settings_hash(dep)
-        launched = engine.launch(dep, port, job)
+        launched = engine.launch(to_launch, port, job)
         run = state.save_run(dep_id, engine=dep["engine"], status="starting", started_at=started_at, last_used=started_at,
                              settings_hash=digest, **launched)
         deadline = time.time() + READY_TIMEOUT

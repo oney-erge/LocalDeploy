@@ -223,9 +223,12 @@ def estimate(dep: Dict[str, Any], vram_budget_mb: Optional[int] = None, machine:
     """Memory estimate for a deployment.
 
     ``vram_budget_mb`` is the VRAM the deployment may use (default: the whole GPU minus the reserve),
-    so the same call answers "does it fit this machine" and "does it fit next to what is running".
+    so the same call answers "does it fit this machine" and "does it fit next to what is running". A measurement
+    describes a start that had the memory it needed, so it does not answer for a smaller budget than it used.
     """
     from .engines import get as get_engine
+
+    asked_mb = vram_budget_mb
 
     engine = get_engine(dep["engine"])
     machine = machine or budget()
@@ -290,7 +293,7 @@ def estimate(dep: Dict[str, Any], vram_budget_mb: Optional[int] = None, machine:
                "speed": SPEED_CLASS[placed["placement"]], "model": {k: info.get(k) for k in ("arch", "quant", "params_b", "experts", "experts_used", "mtp_layers", "layers")},
                "headline": f"{placed['vram_mb'] / 1024:.1f} GB VRAM + {placed['ram_mb'] / 1024:.1f} GB RAM at {context // 1024}K context ({SPEED_CLASS[placed['placement']]})"}
     measured = _measured(dep)
-    if measured:
+    if measured and (asked_mb is None or measured["vram_mb"] <= asked_mb):
         out.update({"estimated_vram_mb": out.get("vram_mb"), "estimated_ram_mb": out.get("ram_mb"), **measured})
         ram = measured.get("ram_mb")
         ram_text = f"{ram / 1024:.1f} GB RAM" if ram is not None else "RAM unavailable"
