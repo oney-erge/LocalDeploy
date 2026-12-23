@@ -63,8 +63,10 @@ requested.
 - Tool calls may be returned to clients but must never be executed by LocalDeploy.
 - Backend runtime URLs must remain loopback-only. Do not weaken URL validation,
   bind publicly, or imply that `API_TOKEN` is full internet-grade authentication.
-- Preserve `OFFLINE=true`, redaction, and no-telemetry behavior. Make every new
-  outbound request explicit and cover it in the egress self-test.
+- Preserve `OFFLINE=true`, redaction, and no-telemetry behavior. A request to the
+  internet goes through `localdeploy/internet.py`, one to a program on this computer
+  through `localdeploy/machine/loopback.py`; `tests/test_requests.py` finds any other.
+  Make every new outbound request explicit and cover it in the egress self-test.
 - Do not commit `.env`, `config.json`, model data, benchmark state, local runtime
   paths, build outputs (except the web UI's build in `localdeploy/web/`), or
   credentials.

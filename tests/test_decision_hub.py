@@ -181,7 +181,7 @@ def test_quick_check_asks_a_decision_model_a_question(monkeypatch):
         def json(self):
             return {"answers": ANSWER}
 
-    monkeypatch.setattr(quickcheck.requests, "post", lambda url, json=None, **k: Response())
+    monkeypatch.setattr(quickcheck.loopback.requests, "post", lambda url, json=None, **k: Response())
     out = quickcheck.run("router")
     assert out["passed"] and out["answer"]["choice"] == "code" and "decision_ms" in out
     assert recorded[0][2] == "quick_decision_ms"

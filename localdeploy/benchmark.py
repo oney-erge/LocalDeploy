@@ -39,7 +39,7 @@ from dotenv import load_dotenv
 from api_server import load_config
 from localdeploy.grader_sandbox import run_code_fraction
 
-from localdeploy.machine import detect_hardware, gpu_memory
+from localdeploy.machine import detect_hardware, gpu_memory, loopback
 from localdeploy.utils import api_auth_headers, api_client_base_url, app_home
 
 APP_HOME = app_home()
@@ -1169,7 +1169,7 @@ def call_chat(
         payload["context_limit"] = context_override
         payload["allow_clamp"] = True
     try:
-        response = requests.post(
+        response = loopback.post(
             f"{base_url}/chat",
             json=payload,
             headers=api_auth_headers(),
@@ -1198,7 +1198,7 @@ def _call_hub_name(base_url: str, name: str, prompt: str, test: TestCase, timeou
             "temperature": 0, "stream": False, "chat_template_kwargs": {"enable_thinking": False}}
     started = time.perf_counter()
     try:
-        response = requests.post(f"{base_url}/v1/chat/completions", json=body, headers=api_auth_headers(), timeout=timeout + 10)
+        response = loopback.post(f"{base_url}/v1/chat/completions", json=body, headers=api_auth_headers(), timeout=timeout + 10)
     except requests.Timeout:
         return {"success": False, "error": f"client-side timeout after {timeout}s", "elapsed_seconds": float(timeout)}
     except requests.ConnectionError:
@@ -1972,7 +1972,7 @@ def main() -> int:
 
     base_url = api_base_url()
     try:
-        health = requests.get(f"{base_url}/health", headers=api_auth_headers(), timeout=10).json()
+        health = loopback.get(f"{base_url}/health", headers=api_auth_headers(), timeout=10).json()
     except Exception as exc:
         print(f"API server is not reachable at {base_url}: {exc}")
         print("Start it with: .\\scripts\\start.ps1  (or set $env:API_PORT='8011' first)")

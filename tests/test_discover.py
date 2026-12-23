@@ -334,7 +334,7 @@ def test_repo_files_lists_models_not_their_helper_files(monkeypatch):
             return tree
 
     monkeypatch.setattr(browse, "_check_online", lambda: None)
-    monkeypatch.setattr(browse.requests, "get", lambda *a, **k: Reply())
+    monkeypatch.setattr(browse.internet.requests, "get", lambda *a, **k: Reply())
     listing = browse.repo_files("unsloth/Qwen3.8-27B-GGUF")
     assert [q["name"] for q in listing["quants"]] == ["Qwen3.8-27B-Q4_0"]  # the MTP head is not a quant to run
     assert [p["path"] for p in listing["projectors"]] == ["mmproj-F16.gguf"]

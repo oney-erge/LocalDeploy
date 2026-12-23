@@ -237,7 +237,7 @@ def call_ollama_detailed(prepared: Dict[str, Any]) -> Dict[str, Any]:
     if think is not None:
         payload["think"] = bool(think)
     try:
-        response = requests.post(f"{base_url}/api/chat", json=payload, timeout=prepared["timeout_seconds"])
+        response = loopback.post(f"{base_url}/api/chat", json=payload, timeout=prepared["timeout_seconds"])
     except requests.Timeout as exc:
         raise BackendCallError(
             f"Ollama request timed out after {prepared['timeout_seconds']} seconds. Lower context/output limits or try a smaller profile."
@@ -274,7 +274,7 @@ def embed_ollama(base_url: str, model: str, inputs: List[str], timeout: int = 18
         raise BackendCallError(f"Refusing non-local Ollama URL: {base_url}")
     base_url = strip_trailing_slash(base_url)
     try:
-        response = requests.post(
+        response = loopback.post(
             f"{base_url}/api/embed",
             json={"model": model, "input": inputs, "truncate": True},
             timeout=timeout,
@@ -288,7 +288,7 @@ def embed_ollama(base_url: str, model: str, inputs: List[str], timeout: int = 18
         counts = 0
         for value in inputs:
             try:
-                fallback = requests.post(
+                fallback = loopback.post(
                     f"{base_url}/api/embeddings",
                     json={"model": model, "prompt": value},
                     timeout=timeout,

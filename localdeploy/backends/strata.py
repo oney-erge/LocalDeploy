@@ -195,7 +195,7 @@ def call_strata(prepared: Dict[str, Any]) -> str:
     profile = prepared["profile"]
     base_url = get_backend_base_url(profile, "strata")
     try:
-        response = requests.post(
+        response = loopback.post(
             f"{base_url}/v1/chat/completions",
             json=build_payload(prepared),
             headers=auth_headers(profile),

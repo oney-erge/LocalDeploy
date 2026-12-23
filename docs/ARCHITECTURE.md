@@ -51,6 +51,7 @@
 | --- | --- | --- |
 | GPUs, memory in use, which program holds it, whether a local port answers | `localdeploy/machine/`. Live readings come from the drivers' libraries and are always fresh; facts that do not change, and the few that need a separate program, are remembered for a limited time | `tests/test_machine.py` |
 | What agents may change, and the user's answers | `localdeploy/hub/approvals.py`: every change an MCP tool asks for goes through `POST /hub/agents/requests` |
+| Every request LocalDeploy sends | `localdeploy/machine/loopback.py` to programs on this computer (one that is not running fails at once), `localdeploy/internet.py` to the internet (none with `OFFLINE=true`). No other module calls `requests` | `tests/test_requests.py`, `scripts/egress_selftest.py` |
 | Where the gateway is (address, process, version, token file) | `localdeploy/discovery.py`: the gateway writes `gateway.json` while it runs, and the CLI, `localdeploy-mcp` and other local tools read it. A file whose process is gone is ignored | `tests/test_discovery.py` |
 | LocalDeploy's own files: `.env`, `config.json`, logs, reports | `utils.app_home()`, never the package folder | `tests/test_discovery.py`, `scripts/wheel_check.py` |
 | Hub state, managed models, engine builds, tokens | `hub/paths.py`, in the data folder | |

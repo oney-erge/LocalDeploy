@@ -29,15 +29,12 @@ def test_only_the_machine_package_probes_the_machine():
     assert offenders == []
 
 
-def test_a_closed_local_port_answers_at_once():
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        closed = probe.getsockname()[1]
+def test_a_closed_local_port_answers_at_once(closed_port):
     started = time.perf_counter()
-    assert machine.accepts(closed) is False
+    assert machine.accepts(closed_port) is False
     assert time.perf_counter() - started < 0.25, "Windows used to take 2 s, or the whole timeout"
     with pytest.raises(requests.ConnectionError):
-        loopback.get(f"http://127.0.0.1:{closed}/api/ps")
+        loopback.get(f"http://127.0.0.1:{closed_port}/api/ps")
 
 
 def test_an_open_local_port_is_found_by_name_and_address():

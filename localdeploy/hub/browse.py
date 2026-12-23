@@ -9,8 +9,8 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Optional
 
-import requests
 
+from .. import internet
 from ..utils import offline_mode
 from . import download, estimator, gguf, paths
 
@@ -24,7 +24,7 @@ def _check_online() -> None:
 
 def search(query: str, limit: int = 20) -> List[Dict[str, Any]]:
     _check_online()
-    resp = requests.get(f"{HF}/api/models", params={"search": query, "filter": "gguf", "sort": "downloads", "direction": -1,
+    resp = internet.get(f"{HF}/api/models", params={"search": query, "filter": "gguf", "sort": "downloads", "direction": -1,
                                                      "limit": limit}, timeout=20)
     resp.raise_for_status()
     return [{"repo": m["id"], "downloads": m.get("downloads"), "likes": m.get("likes"), "updated": m.get("lastModified")}
@@ -52,7 +52,7 @@ def repo_files(repo: str) -> Dict[str, Any]:
     _check_online()
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
         raise ValueError("Repo must look like owner/name.")
-    resp = requests.get(f"{HF}/api/models/{repo}/tree/main", params={"recursive": "true"}, timeout=30)
+    resp = internet.get(f"{HF}/api/models/{repo}/tree/main", params={"recursive": "true"}, timeout=30)
     resp.raise_for_status()
     files = [f for f in resp.json() if f.get("type") == "file" and f["path"].lower().endswith(".gguf") and "imatrix" not in f["path"].lower()]
     groups: Dict[str, Dict[str, Any]] = {}

@@ -15,6 +15,7 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 import requests
 from fastapi.responses import JSONResponse, Response
 
+from ..machine import loopback
 from ..streaming import ClosingStreamingResponse
 from ..utils import env_int, is_loopback_url, prompt_guard_chars, require_gpu_only
 from . import config, scheduler, state
@@ -413,7 +414,7 @@ def forward(dep_id: str, api: str, body: Dict[str, Any]) -> Response:
             headers.setdefault("anthropic-version", "2023-06-01")
         state.touch(dep_id)
         try:
-            upstream = requests.post(f"{base}{_PATHS[api]}", json=upstream_body, headers=headers, stream=stream,
+            upstream = loopback.post(f"{base}{_PATHS[api]}", json=upstream_body, headers=headers, stream=stream,
                                      timeout=(5, int(body.get("timeout_seconds") or dep.get("timeout_seconds") or 7200)),
                                      allow_redirects=False)
         except requests.ConnectionError:

@@ -35,7 +35,7 @@ def embed_openai_compatible(
     if backend == "llamacpp" and model.lower().endswith(".gguf"):
         model = Path(model).stem
     try:
-        response = requests.post(
+        response = loopback.post(
             f"{base_url}/v1/embeddings",
             json={"model": model, "input": inputs, "encoding_format": "float"},
             headers=_headers(profile),

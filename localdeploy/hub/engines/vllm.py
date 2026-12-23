@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional
 
 import requests
 
+from ...machine import loopback
 from .. import paths, system
 from . import wsl
 from .base import Engine, EngineError, http_ok
@@ -168,18 +169,18 @@ echo "VLLM_VERSION=$("$ENV/bin/python" -c 'import vllm; print(vllm.__version__)'
         return 1 if weights and free_ram > weights * 1.1 else 2
 
     def sleep(self, dep: Dict[str, Any], run: Dict[str, Any]) -> None:
-        resp = requests.post(f"{self.base_url(dep, run)}/sleep?level={self.sleep_level(dep, run)}", timeout=300)
+        resp = loopback.post(f"{self.base_url(dep, run)}/sleep?level={self.sleep_level(dep, run)}", timeout=300)
         if not resp.ok:
             raise EngineError(f"vLLM sleep failed: HTTP {resp.status_code} {resp.text[:200]}")
 
     def wake(self, dep: Dict[str, Any], run: Dict[str, Any]) -> None:
-        resp = requests.post(f"{self.base_url(dep, run)}/wake_up", timeout=600)
+        resp = loopback.post(f"{self.base_url(dep, run)}/wake_up", timeout=600)
         if not resp.ok:
             raise EngineError(f"vLLM wake failed: HTTP {resp.status_code} {resp.text[:200]}")
 
     def is_sleeping(self, dep: Dict[str, Any], run: Dict[str, Any]) -> bool:
         try:
-            return bool(requests.get(f"{self.base_url(dep, run)}/is_sleeping", timeout=5).json().get("is_sleeping"))
+            return bool(loopback.get(f"{self.base_url(dep, run)}/is_sleeping", timeout=5).json().get("is_sleeping"))
         except (requests.RequestException, ValueError):
             return False
 

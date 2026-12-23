@@ -15,8 +15,8 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict
 
-import requests
 
+from .. import internet
 from ..utils import offline_mode
 from . import cli
 from ..jobs import Job
@@ -25,7 +25,7 @@ RELEASE_URL = "https://github.com/Niko1221/Strata/releases/latest/download"
 
 
 def _fetch(url: str, dest: Path) -> None:
-    with requests.get(url, timeout=(15, 60), stream=True) as response:
+    with internet.get(url, timeout=(15, 60), stream=True) as response:
         response.raise_for_status()
         with open(dest, "wb") as handle:
             for chunk in response.iter_content(1 << 20):

@@ -17,6 +17,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from starlette.concurrency import run_in_threadpool
 
+from ..machine import loopback
 from ..streaming import ClosingStreamingResponse, aclose_quietly, event_data
 from ..utils import BackendCallError
 from . import config, proxy, scheduler
@@ -94,7 +95,7 @@ def _ollama_passthrough(path: str, body: Dict[str, Any], stream: bool, dep: Opti
             return _error(503, str(exc))
         body = {**body, "model": get_engine("ollama").upstream_model(dep, run)}
     try:
-        upstream = requests.post(f"{_ollama.base_url()}{path}", json=body, stream=stream, timeout=(5, 7200))
+        upstream = loopback.post(f"{_ollama.base_url()}{path}", json=body, stream=stream, timeout=(5, 7200))
     except (requests.RequestException, BackendCallError) as exc:
         done(scheduler.lost_answer(exc) and not isinstance(exc, requests.ConnectionError))
         return _error(503, f"LocalDeploy passes '{body.get('model') or body.get('name')}' on to Ollama, which did not answer: {exc}")
@@ -286,7 +287,7 @@ def _answer(name: str, resp: Response, started: float, key: str) -> Response:
 @router.get("/version")
 def version() -> Dict[str, Any]:
     try:
-        real = requests.get(f"{_ollama.base_url()}/api/version", timeout=3).json().get("version")
+        real = loopback.get(f"{_ollama.base_url()}/api/version", timeout=3).json().get("version")
     except requests.RequestException:
         real = None
     return {"version": real or "0.40.0", "localdeploy": True}

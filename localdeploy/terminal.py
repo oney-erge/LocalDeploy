@@ -76,7 +76,7 @@ def _gateway() -> discovery.Connection:
 def send(method: str, path: str, body: Optional[Dict[str, Any]] = None, timeout: Any = 600, **options: Any) -> requests.Response:
     where = _gateway()
     try:
-        resp = requests.request(method, where.url + path, json=body, timeout=timeout,
+        resp = loopback.request(method, where.url + path, json=body, timeout=timeout,
                                 headers={"X-API-Token": where.token} if where.token else {}, **options)
     except requests.ConnectionError:
         fail(f"LocalDeploy at {where.url} stopped answering.")

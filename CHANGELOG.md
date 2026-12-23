@@ -59,6 +59,12 @@ All notable changes to this project should be documented here.
   for one of them; a model could be replaced in the middle of its answer; the request limits and the Monitor's log did
   not know about these requests; and a problem was an unexplained error 500.
 
+### Requests
+
+- **A server that is not running is said at once.** On Windows, embeddings, `/chat`, Ollama's API and your own servers took 4.6 to
+  6 seconds to say so, because Windows repeats a refused connection. They now take 0.03 to 0.25 seconds.
+- **`OFFLINE=true` is checked in the one place that sends requests to the internet**, no longer by each feature that does.
+
 ### Profiles
 
 - **Profiles take the same path as names, on every engine.** They had one of their own. For llama.cpp and servers you run

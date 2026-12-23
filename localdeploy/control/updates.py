@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter
 
-from .. import __version__
+from .. import __version__, internet
 from ..utils import offline_mode
 
 router = APIRouter()
@@ -60,13 +60,13 @@ def _fetch_latest(channel: str) -> Tuple[Optional[Dict[str, Any]], Optional[str]
 
     try:
         if channel == "preview":
-            resp = requests.get(f"{_RELEASES_API}?per_page=5", timeout=_REQUEST_TIMEOUT)
+            resp = internet.get(f"{_RELEASES_API}?per_page=5", timeout=_REQUEST_TIMEOUT)
             resp.raise_for_status()
             releases = resp.json()
             if not isinstance(releases, list) or not releases:
                 return None, "No releases found."
             return releases[0], None  # GitHub lists releases newest-first, prereleases included
-        resp = requests.get(f"{_RELEASES_API}/latest", timeout=_REQUEST_TIMEOUT)
+        resp = internet.get(f"{_RELEASES_API}/latest", timeout=_REQUEST_TIMEOUT)
         if resp.status_code == 404:
             return None, "No stable release has been published yet."
         resp.raise_for_status()

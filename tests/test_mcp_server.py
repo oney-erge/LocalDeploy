@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import os
-import socket
 import subprocess
 import sys
 import threading
@@ -114,12 +113,9 @@ def test_mcp_tools_report_a_refused_operation_as_an_error():
     assert result.get("isError") and "Unknown use case 'cooking'" in _text(result)
 
 
-def test_mcp_tools_say_when_localdeploy_is_not_running():
+def test_mcp_tools_say_when_localdeploy_is_not_running(closed_port):
     pytest.importorskip("mcp")
-    with socket.socket() as probe:  # a free port: nothing listens on it once the probe is closed
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
-    with _mcp(f"http://127.0.0.1:{port}") as call:
+    with _mcp(f"http://127.0.0.1:{closed_port}") as call:
         result = call("tools/call", {"name": "status", "arguments": {}})
     assert result.get("isError") and "LocalDeploy is not running" in _text(result)
 

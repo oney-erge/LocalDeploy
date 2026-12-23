@@ -9,7 +9,6 @@ from localdeploy.backends import llamacpp
 
 @pytest.fixture(autouse=True)
 def _fresh_cache(monkeypatch):
-    monkeypatch.setattr(llamacpp.loopback, "url_accepts", lambda url: True)  # the fake server below stands in for a running one
     llamacpp._probe_cache.clear()
     yield
     llamacpp._probe_cache.clear()

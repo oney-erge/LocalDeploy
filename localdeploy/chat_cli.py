@@ -13,6 +13,7 @@ from dotenv import load_dotenv
 
 
 from localdeploy import discovery
+from localdeploy.machine import loopback
 from localdeploy.utils import app_home
 
 APP_HOME = app_home()
@@ -25,7 +26,7 @@ def default_base_url() -> str:
 
 def server_health(base_url: str) -> Optional[Dict[str, Any]]:
     try:
-        response = requests.get(f"{base_url.rstrip('/')}/health", headers=discovery.auth_headers(), timeout=5)
+        response = loopback.get(f"{base_url.rstrip('/')}/health", headers=discovery.auth_headers(), timeout=5)
         if response.ok:
             return dict(response.json())
     except requests.RequestException:
@@ -58,7 +59,7 @@ def start_server(base_url: str) -> Optional[subprocess.Popen[Any]]:
 
 def print_profiles(base_url: str) -> int:
     try:
-        response = requests.get(f"{base_url.rstrip('/')}/profiles", headers=discovery.auth_headers(), timeout=10)
+        response = loopback.get(f"{base_url.rstrip('/')}/profiles", headers=discovery.auth_headers(), timeout=10)
         response.raise_for_status()
         data = response.json()
     except requests.RequestException as exc:
@@ -96,7 +97,7 @@ def send_chat(
 
     started = time.perf_counter()
     try:
-        response = requests.post(
+        response = loopback.post(
             f"{base_url.rstrip('/')}/chat",
             json=payload,
             headers=discovery.auth_headers(),

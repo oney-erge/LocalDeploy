@@ -1,4 +1,8 @@
-"""Whether something listens on a local port, answered at once."""
+"""Programs on this computer: whether one listens on a port, and every request sent to one.
+
+A request to a program that is not running fails at once here. ``requests`` alone takes 2 s per address on Windows, 4 s for
+"localhost", so a stopped server looked like a slow one. Requests to the internet go through :mod:`localdeploy.internet`.
+"""
 from __future__ import annotations
 
 import socket
@@ -50,9 +54,28 @@ def url_accepts(url: str) -> bool:
     return accepts(port, host)
 
 
-def get(url: str, **kwargs: Any) -> requests.Response:
-    """``requests.get`` for a server on this machine. When nothing listens there it fails at once instead of after the
-    connection timeout, which every status check paid once per program that was not running."""
-    if not url_accepts(url):
+def _at_once(url: str) -> str:
+    host = urlsplit(url).hostname or ""
+    if (host in {"localhost", "::1"} or host.startswith("127.")) and not url_accepts(url):
         raise requests.ConnectionError(f"Nothing listens at {url}.")
-    return requests.get(url, **kwargs)
+    return url
+
+
+def request(method: str, url: str, **kwargs: Any) -> requests.Response:
+    return requests.request(method, _at_once(url), **kwargs)
+
+
+def get(url: str, **kwargs: Any) -> requests.Response:
+    return requests.get(_at_once(url), **kwargs)
+
+
+def post(url: str, **kwargs: Any) -> requests.Response:
+    return requests.post(_at_once(url), **kwargs)
+
+
+def head(url: str, **kwargs: Any) -> requests.Response:
+    return requests.head(_at_once(url), **kwargs)
+
+
+def delete(url: str, **kwargs: Any) -> requests.Response:
+    return requests.delete(_at_once(url), **kwargs)

@@ -205,9 +205,9 @@ class OllamaEngine(Engine):
                 settings = ", ".join(f"{key} {value}" for key, value in self._parameters(dep).items())
                 raise EngineError(f"Ollama could not set {settings} for {dep['model']}: {why}") from exc
         if dep.get("kind") == "embed":
-            resp = requests.post(f"{base}/api/embed", json={"model": model, "input": "warm up", "keep_alive": self._keep_alive(dep)}, timeout=600)
+            resp = loopback.post(f"{base}/api/embed", json={"model": model, "input": "warm up", "keep_alive": self._keep_alive(dep)}, timeout=600)
         else:
-            resp = requests.post(f"{base}/api/generate", json={"model": model, "keep_alive": self._keep_alive(dep)}, timeout=1200)
+            resp = loopback.post(f"{base}/api/generate", json={"model": model, "keep_alive": self._keep_alive(dep)}, timeout=1200)
         if not resp.ok:
             raise EngineError(f"Ollama could not load {dep['model']}: {resp.text[:300]}")
         return {"pid": None, "port": int(base.rsplit(":", 1)[-1]), "base_url": base}

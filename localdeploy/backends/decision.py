@@ -35,6 +35,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 
+from ..machine import loopback
 from ..utils import BackendCallError, app_home, is_loopback_url, offline_mode, strip_trailing_slash
 
 DECISION_BACKEND = "decision"
@@ -302,7 +303,7 @@ class HttpAdapter(_Adapter):
             body["model"] = self.profile["model_id"]
         timeout = float(self.profile.get("timeout_seconds") or 30)
         try:
-            response = requests.post(self.url, json=body, headers=headers, timeout=timeout)
+            response = loopback.post(self.url, json=body, headers=headers, timeout=timeout)
         except requests.RequestException as exc:
             raise DecisionError(f"decision server at {self.url} is not reachable: {exc}") from exc
         if response.status_code != 200:
@@ -572,7 +573,7 @@ class LlamaCppAdapter(HttpAdapter):
                     f"Last log lines: {self._log_tail()}"
                 )
             try:
-                reply = requests.get(f"{base}/health", timeout=2)
+                reply = loopback.get(f"{base}/health", timeout=2)
                 if reply.status_code == 200:
                     self.url = f"{base}/v1/systemone"
                     self.loaded = True
