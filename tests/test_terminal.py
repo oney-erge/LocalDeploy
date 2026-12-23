@@ -33,11 +33,30 @@ ANSWERS = {
     **{("POST", path): {"job": {"id": "j1"}} for path in ("/hub/get-and-run", "/hub/pick-best", "/hub/quickcheck/coder", "/hub/deployments/coder/start")},
     ("GET", "/hub/jobs/j1"): {"job": {"state": "done", "percent": 100, "phase": "ready", "log": ["downloading"], "label": "Get",
                                       "result": {"names": ["local/coder"], "deployment": "coder", "decode_tps": 50, "quickcheck": {"decode_tps": 50}}}},
+    ("POST", "/hub/clients/opencode/configure"): {"success": True, "path": "opencode.jsonc", "models": ["local/coder"], "default": "local/coder"},
     ("GET", "/health"): {"server": "ok"},
     ("POST", "/v1/chat/completions"): {"choices": [{"message": {"content": "héllo → 你好"}}]},
 }
 COMMANDS = [["status"], ["ps"], ["names"], ["recommend"], ["pick", "coding"], ["search", "qwen"], ["get", "qwen3.5:4b"], ["run", "local/coder"],
-            ["run", "local/coder", "hi"], ["stop", "local/coder"], ["check", "local/coder"], ["library"], ["downloads"], ["doctor", "--fix", "all"]]
+            ["run", "local/coder", "hi"], ["stop", "local/coder"], ["check", "local/coder"], ["library"], ["downloads"], ["doctor", "--fix", "all"],
+            ["connect", "opencode"]]
+
+
+def test_connect_hands_the_rest_of_the_line_to_the_agent(gateway, monkeypatch, capsys):
+    from localdeploy.hub import sessions
+
+    ran = []
+    gateway.answers[("POST", "/hub/clients/codex/configure")] = {
+        "success": True, "model": "local/fast", "small_model": "local/fast", "context": 8192, "path": "x", "command": "x", "note": "Too small."}
+    monkeypatch.setattr(sessions, "program", lambda app_id: "codex-program")
+    monkeypatch.setattr(subprocess, "run", lambda command, env: ran.append(command) or subprocess.CompletedProcess(command, 7))
+    with pytest.raises(SystemExit) as ended:
+        terminal.main(["connect", "codex", "--model", "local/fast", "--", "exec", "--json", "hi"])
+    assert ended.value.code == 7, "the agent's own exit code"
+    assert ran[0][0] == "codex-program" and ran[0][-3:] == ["exec", "--json", "hi"] and "model=local/fast" in ran[0]
+    assert "Too small." in capsys.readouterr().err
+    terminal.main(["connect", "codex", "--json"])
+    assert len(ran) == 1 and json.loads(capsys.readouterr().out)["model"] == "local/fast", "--json answers and starts nothing"
 
 
 @pytest.fixture

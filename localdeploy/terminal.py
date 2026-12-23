@@ -9,6 +9,7 @@
     localdeploy run <name> [prompt]         start a name, or ask it something (streamed)
     localdeploy stop <name>                 stop the deployment behind a name
     localdeploy check <name>                one-minute speed and quality check
+    localdeploy connect <app> [--model N]   use your models in claude, codex, opencode, kilo or continue
     localdeploy library [--unused]          every model on disk
     localdeploy downloads                   the download queue
     localdeploy doctor [--fix ID|all]       configuration problems and fixes
@@ -37,6 +38,7 @@ class Command(NamedTuple):
     fetch: Callable[[argparse.Namespace], Any]
     show: Callable[[Any, argparse.Namespace], None]
     arguments: tuple = ()  # (flags, options) for argparse
+    passes_on: bool = False  # what follows a "--" belongs to another program (a.rest)
 
 
 def fail(message: str) -> NoReturn:
@@ -269,6 +271,37 @@ def fetch_run(a: argparse.Namespace) -> Dict[str, Any]:
     return {}
 
 
+_APP_IDS = {"claude": "claude-code"}  # the other names are the ids of the Clients page
+
+
+def fetch_connect(a: argparse.Namespace) -> Dict[str, Any]:
+    return call("POST", f"/hub/clients/{_APP_IDS.get(a.app, a.app)}/configure", {"default": a.model})
+
+
+def show_connect(result: Dict[str, Any], a: argparse.Namespace) -> None:
+    from .hub import sessions
+
+    app_id = _APP_IDS.get(a.app, a.app)
+    if app_id not in sessions.APPS:
+        print(f"{a.app} has {len(result.get('models') or [])} LocalDeploy model(s){': ' + str(result['default']) if result.get('default') else ''}.")
+        print(f"Written to {result.get('path')}" + (f" (backup: {result['backup']})" if result.get("backup") else "") + ". Restart it to see them.")
+        return
+    where, title = _gateway(), sessions.APPS[app_id].title
+    print(f"Starting {title} with {result['model']} ({int(result['context']):,} tokens of context), for this session only.", file=sys.stderr)
+    if result.get("note"):
+        print(f"Note: {result['note']}", file=sys.stderr)
+    try:
+        command, env = sessions.start(app_id, where.url, result, where.token, a.rest)
+    except FileNotFoundError as exc:
+        fail(f"{exc} Once it is, run this again.")
+    import subprocess
+
+    try:
+        sys.exit(subprocess.run(command, env=env).returncode)
+    except KeyboardInterrupt:  # Ctrl+C belongs to the app; it has ended by now
+        sys.exit(130)
+
+
 def _option(*flags: str, **settings: Any) -> tuple:
     return flags, settings
 
@@ -298,6 +331,11 @@ _COMMANDS: Dict[str, Command] = {
                     lambda data, a: print(data.get("stopped"), "stopped"), (_NAME,)),
     "check": Command("one-minute speed and quality check", lambda a: follow(call("POST", f"/hub/quickcheck/{_deployment(a.name)}")["job"]),
                      show_check, (_NAME,)),
+    "connect": Command(
+        "use your models in a coding agent: starts Claude Code or Codex with them, or adds them to OpenCode, Kilo Code or Continue",
+        fetch_connect, show_connect,
+        (_option("app", choices=["claude", "codex", "opencode", "kilo", "continue"]),
+         _option("--model", metavar="NAME", help="the name to use, such as local/coder")), passes_on=True),
     "library": Command("every model on disk", fetch_library, show_library, (_option("--unused", action="store_true"),)),
     "downloads": Command("the download queue", lambda a: call("GET", "/hub/downloads"), show_downloads),
     "doctor": Command("configuration problems and fixes", fetch_doctor, show_doctor, (_option("--fix", help="a fix's id, or all"),)),
@@ -319,7 +357,14 @@ def main(argv: Optional[list] = None) -> None:
         for flags, settings in command.arguments:
             p.add_argument(*flags, **settings)
         p.add_argument("--json", action="store_true", help="print the gateway's answer as JSON")
+        if command.passes_on:
+            p.epilog = f'What follows a "--" goes to the app: localdeploy {name} claude -- -p "Reply with OK"'
+    argv = sys.argv[1:] if argv is None else list(argv)
+    rest: list = []
+    if "--" in argv and argv[0] in _COMMANDS and _COMMANDS[argv[0]].passes_on:
+        argv, rest = argv[:argv.index("--")], argv[argv.index("--") + 1:]
     a = parser.parse_args(argv)
+    a.rest = rest
     command = _COMMANDS[_ALIASES.get(a.command, a.command)]
     data = command.fetch(a)
     if a.json:

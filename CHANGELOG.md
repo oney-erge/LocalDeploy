@@ -2,6 +2,18 @@
 
 All notable changes to this project should be documented here.
 
+## Unreleased
+
+### Coding agents
+
+- **`localdeploy connect claude`** (or `codex`, `opencode`, `kilo`, `continue`) puts your models into a coding agent with one
+  command. Claude Code and Codex are started with them for one session, and their own settings stay as they are.
+- **Codex** is on the Clients page. Its grouped tools, its history and its tool results now survive the way to a local model
+  and back. The tools of apps connected to a ChatGPT account are left out: they can add hundreds of thousands of characters
+  to every request.
+- **A context window too small for an agent** is said before it starts: Claude Code and Codex send 16,000 to 19,000 tokens
+  before your first word.
+
 ## 0.10.0 - 2026-12-23
 
 The first run works on a busy machine. LocalDeploy reads the machine once instead of starting helper programs for every page,

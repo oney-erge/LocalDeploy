@@ -79,7 +79,8 @@ def browser():
     with sync_api.sync_playwright() as p:
         for channel in (None, "msedge", "chrome"):  # Playwright's own Chromium, else a browser this machine has
             try:
-                b = p.chromium.launch(channel=channel)
+                # The pages are drawn without the GPU: on a developer's machine it belongs to the models and other work.
+                b = p.chromium.launch(channel=channel, args=["--disable-gpu"])
                 break
             except Exception as exc:  # noqa: BLE001 - this one is not installed
                 problem = exc
@@ -509,7 +510,7 @@ def test_clients_connect_and_snippets(ui):
     ui.fake_json("**/hub/clients", {"success": True, "gateway": ui.base, "names": ["local/chat", "local/coder"], "clients": [
         {"id": "continue", "title": "Continue", "installed": True, "config_path": "~/.continue/config.yaml", "registered": [], "missing": ["local/chat"]},
         {"id": "kilo", "title": "Kilo Code", "installed": False, "config_path": "~/.config/kilo/kilo.jsonc"},
-        {"id": "claude-code", "title": "Claude Code (launcher)", "installed": True, "config_path": "~/.local/share/localdeploy/claude-local.ps1"}]}, method="GET")
+        {"id": "codex", "title": "Codex", "installed": True, "session": True}]}, method="GET")
     ui.fake_json("**/hub/clients/*/configure", {"success": True, "path": "~/.continue/config.yaml", "backup": None, "models": ["local/chat"]})
     page = ui.open("clients")
     page.get_by_text("Addresses").wait_for()
@@ -517,6 +518,9 @@ def test_clients_connect_and_snippets(ui):
     card.get_by_role("button", name="Connect").click()
     card.get_by_text("Written to").wait_for()
     assert page.locator("[data-testid='client-kilo']").get_by_role("button", name="Connect").is_disabled()
+    session = page.locator("[data-testid='client-codex']")
+    session.get_by_text("localdeploy connect codex").wait_for()
+    assert session.get_by_role("button", name="Write the launcher").is_enabled()
     page.get_by_text("Python (openai SDK)").wait_for()
     ui.shot("clients")
 

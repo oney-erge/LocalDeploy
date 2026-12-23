@@ -429,6 +429,7 @@ export type Client = {
   title: string;
   installed: boolean;
   config_path?: string;
+  session?: boolean; // started with local models for one session instead of being configured
   registered?: string[];
   missing?: string[];
   default_model?: string | null;
