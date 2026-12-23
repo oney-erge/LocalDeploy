@@ -471,6 +471,9 @@ class _Upstream:
         self.headers = {"content-type": "application/json"}
         self.content = json.dumps(payload).encode()
 
+    def json(self):
+        return json.loads(self.content)
+
     def close(self):
         pass
 
@@ -520,6 +523,44 @@ def test_a_coding_agent_works_on_a_default_install(hub_config, monkeypatch, path
     monkeypatch.setenv("GLOBAL_MAX_PROMPT_CHARS", "200000")
     monkeypatch.setenv("GLOBAL_MAX_OUTPUT_TOKENS", "4096")
     assert client.post(path, json=request).headers["X-LocalDeploy-Max-Tokens-Clamped"] == "4096"
+
+
+def _strict_template(messages):
+    """What strict chat templates accept (Qwen3.5: a system message only first; Gemma: no two user turns in a row)."""
+    roles = [m["role"] for m in messages]
+    assert "system" not in roles[1:] and "developer" not in roles, roles
+    assert not any(a == b == "user" for a, b in zip(roles, roles[1:])), roles
+
+
+@pytest.mark.parametrize("path, messages, expected", [
+    # Claude Code: a system message after the user's first one, next to the system field.
+    ("/v1/messages", [("user", [{"type": "text", "text": "hi"}]), ("system", "agents")],
+     [("user", [{"type": "text", "text": "hi"}, {"type": "text", "text": "<system>\nagents\n</system>"}])]),
+    # Codex: its instructions, then a developer message.
+    ("/v1/chat/completions", [("system", "a"), ("developer", [{"type": "text", "text": "b"}]), ("user", "hi")],
+     [("system", "a\n\nb"), ("user", "hi")]),
+    ("/v1/chat/completions", [("user", "hi"), ("assistant", "yes"), ("system", "s"), ("developer", "t"), ("user", "go")],
+     [("user", "hi"), ("assistant", "yes"), ("user", "<system>\ns\n</system>\n\n<system>\nt\n</system>\n\ngo")]),
+    ("/api/chat", [("system", "a"), ("user", "hi"), ("system", "s")], [("system", "a"), ("user", "hi\n\n<system>\ns\n</system>")]),
+])
+def test_system_messages_arrive_in_a_form_every_chat_template_takes(hub_config, monkeypatch, path, messages, expected):
+    sent = []
+    answer = {"choices": [{"message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}]}
+    monkeypatch.setattr(proxy.requests, "post", lambda url, json=None, **k: sent.append(json) or _Upstream(answer))
+    monkeypatch.setattr(engine_base.Engine, "supports_anthropic", True)
+    body = {"model": "local/coder", "max_tokens": 9, "stream": False, "messages": [{"role": r, "content": c} for r, c in messages]}
+    if path == "/v1/messages":
+        body["system"] = [{"type": "text", "text": "top"}]
+    assert TestClient(api_server.app).post(path, json=body).status_code == 200
+    assert [(m["role"], m["content"]) for m in sent[-1]["messages"]] == expected
+    _strict_template(sent[-1]["messages"])
+    assert sent[-1].get("system") == body.get("system"), "nothing to add to it, so it is passed on as it came"
+
+
+def test_an_ordinary_conversation_is_passed_on_as_it_came():
+    turns = [{"role": "system", "content": "s"}, {"role": "user", "content": "a", "name": "x"}, {"role": "user", "content": "b"},
+             {"role": "assistant", "content": None, "tool_calls": [{"id": "1"}]}, {"role": "tool", "tool_call_id": "1", "content": "c"}]
+    assert proxy.one_system_message(turns) == turns
 
 
 def test_doctor_offers_to_remove_the_old_request_limits(hub_config, monkeypatch, tmp_path):

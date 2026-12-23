@@ -64,7 +64,7 @@ Request options cannot bypass server safety limits. To allow larger context, edi
 }
 ```
 
-`model` can be a name such as `local/coder` (see [HUB.md](HUB.md)), a profile name such as `gemma3_4b_ollama_safe`, or a backend model id such as `gemma3:4b`. Names and Strata profiles are forwarded to their engine unchanged (started on the first request); the global limits, and a profile's own limits, still apply.
+`model` can be a name such as `local/coder` (see [HUB.md](HUB.md)), a profile name such as `gemma3_4b_ollama_safe`, or a backend model id such as `gemma3:4b`. Names and Strata profiles are forwarded to their engine (started on the first request). Several system messages arrive as one, and one sent later in the conversation as part of the user's turn, because many chat templates take a system message only at the start; the global limits, and a profile's own limits, still apply.
 
 ### Streaming
 

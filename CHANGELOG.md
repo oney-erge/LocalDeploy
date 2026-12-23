@@ -14,9 +14,9 @@ All notable changes to this project should be documented here.
 - **A program that is not running no longer costs 2 seconds** each time LocalDeploy looks for it: Windows retries a refused
   local connection, and LocalDeploy now asks it not to.
 - **Starting LocalDeploy no longer starts WSL.** On Windows with WSL installed, looking for vLLM and Afterimage booted its
-  virtual machine at every start, which takes gigabytes of RAM and could stall a PC that was short of memory. LocalDeploy now
-  asks only a WSL that is already running and otherwise repeats what it saw last time; Settings has **Look in WSL**. When
-  Docker Desktop's own distribution is the default, which cannot run these engines, the next one is used.
+  virtual machine at every start, which takes gigabytes of RAM. LocalDeploy now asks only a WSL that is already running and
+  otherwise repeats what it saw last time; Settings has **Look in WSL**. When Docker Desktop's own distribution is the
+  default, which cannot run these engines, the next one is used.
 - **Model files are read once.** What LocalDeploy learns from a GGUF header is kept across restarts.
 - **Laptops with integrated graphics:** the card with its own memory is always the one models are planned for. Free RAM
   behind Intel or AMD integrated graphics could outrank it, and a 14 GB model "fit" an 8 GB card.
@@ -27,6 +27,9 @@ All notable changes to this project should be documented here.
   their first message ("Prompt is too large": Claude Code sends 67,000 before you type anything), and answers were cut off at
   2,048 tokens. The model's context window is the limit now. If your `.env` still has the old values, Setup check offers to
   remove them; a limit you set yourself still applies, and the message names it.
+- **Claude Code and Codex work with models that take one system message.** Both send more than one, and Qwen3.5 and other
+  models answered "System message must be at the beginning". The ones that open a conversation are now joined, and a later
+  one is handed over inside the user's turn at its place, for every engine and API.
 
 ### Recommendations
 

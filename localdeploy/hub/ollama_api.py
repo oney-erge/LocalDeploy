@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 from ..streaming import ClosingStreamingResponse
 from . import config, scheduler, state
 from .engines import EngineError, get as get_engine
+from .proxy import one_system_message
 
 router = APIRouter(prefix="/api", tags=["ollama-compatible"])
 root_router = APIRouter(tags=["ollama-compatible"])
@@ -129,7 +130,7 @@ def to_openai_messages(messages: List[Dict[str, Any]], system: Optional[str] = N
         if role == "tool":
             entry["tool_call_id"] = msg.get("tool_call_id") or (pending.pop(0) if pending else f"call_{counter}")
         out.append(entry)
-    return out
+    return one_system_message(out)
 
 
 def to_openai_body(req: Dict[str, Any], upstream_model: str, messages: List[Dict[str, Any]]) -> Dict[str, Any]:
