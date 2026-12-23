@@ -1320,9 +1320,8 @@ def _host_is_loopback(host: str) -> bool:
 
 def check_lan_exposure() -> None:
     """Warn (or hard-fail under REQUIRE_TOKEN_ON_LAN) when API_HOST is bound to
-    a non-loopback address without an API_TOKEN set. Runs at import time so it
-    covers both `python api_server.py` and Docker's `uvicorn api_server:app`
-    entry points, neither of which share a single call site otherwise.
+    a non-loopback address without an API_TOKEN set. Runs at import time, so it
+    also covers someone starting the app with `uvicorn api_server:app`.
     """
     host = os.getenv("API_HOST", "127.0.0.1")
     if _host_is_loopback(host):
