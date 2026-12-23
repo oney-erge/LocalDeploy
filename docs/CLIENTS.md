@@ -66,10 +66,10 @@ claude mcp add --transport http localdeploy http://127.0.0.1:8000/mcp
 
 With `API_TOKEN` set, add `--header "X-API-Token: <token>"`. Other clients take the same URL as a streamable HTTP (remote) server.
 
-For clients that launch a command over stdio instead, run `localdeploy-mcp`; it reads a running gateway. For OpenCode v2:
+For clients that launch a command over stdio instead, the command is `localdeploy mcp` (`localdeploy-mcp` is the same program); it reads a running gateway. For OpenCode v2:
 
 ```json
-{"mcp":{"servers":{"localdeploy":{"type":"local","command":["localdeploy-mcp"]}}}}
+{"mcp":{"servers":{"localdeploy":{"type":"local","command":["localdeploy","mcp"]}}}}
 ```
 
 Use the executable's full path if it is not on the client application's PATH. It finds the gateway on any port, also when LocalDeploy starts later. `LOCALDEPLOY_URL` (a loopback address) and `API_TOKEN` in its environment override that.

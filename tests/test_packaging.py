@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 from pathlib import Path
 import signal
@@ -54,6 +55,17 @@ def test_changelog_covers_current_version():
         "CHANGELOG.md has no section for localdeploy.__version__ - "
         "bump both together."
     )
+
+
+def test_the_mcp_registrys_file_names_this_version_and_a_command_that_exists():
+    """A release publishes server.json; the registry accepts it when PyPI's page of that version names the server."""
+    server = json.loads((PROJECT_ROOT / "server.json").read_text(encoding="utf-8"))
+    (package,) = server["packages"]
+    assert server["version"] == package["version"] == localdeploy.__version__, "bump server.json with the package"
+    assert f"<!-- mcp-name: {server['name']} -->\n" in (PROJECT_ROOT / "README.md").read_text(encoding="utf-8")
+    assert len(server["description"]) <= 100, "the registry refuses a longer one"
+    command = [package["identifier"], *(argument["value"] for argument in package["packageArguments"])]
+    assert command == ["localdeploy", "mcp"]  # tests/test_mcp_server.py starts it
 
 
 def test_the_exact_versions_are_within_the_ranges_of_the_package():

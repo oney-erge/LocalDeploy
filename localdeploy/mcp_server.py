@@ -2,7 +2,7 @@
 
 * ``/mcp`` on the gateway itself (streamable HTTP), added by :func:`mount`: a client adds one URL, such as
   ``http://127.0.0.1:8000/mcp``, and installs nothing.
-* ``localdeploy-mcp``: a stdio server for clients that launch a command; it finds the running gateway (discovery.py)
+* ``localdeploy mcp`` (or ``localdeploy-mcp``): a stdio server for clients that launch a command; it finds the running gateway (discovery.py)
   and reads it over loopback.
 
 Three tools change something: they download, start and stop models. The gateway asks the user first, in its UI, unless

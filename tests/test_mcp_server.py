@@ -61,7 +61,7 @@ def _gateway(routes):
 def _mcp(url, token="", allow_changes=False):
     """The MCP server over stdio, initialized; yields a call(method, params) function."""
     env = dict(os.environ, LOCALDEPLOY_URL=url, API_TOKEN=token, LOCALDEPLOY_MCP_ALLOW_CHANGES="1" if allow_changes else "0")
-    process = subprocess.Popen([sys.executable, "-m", "localdeploy.mcp_server"], stdin=subprocess.PIPE,
+    process = subprocess.Popen([sys.executable, "-m", "localdeploy", "mcp"], stdin=subprocess.PIPE,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", env=env)
     ids = iter(range(1, 1000))
 
@@ -127,7 +127,7 @@ def test_mcp_tools_say_when_localdeploy_is_not_running():
 def test_mcp_server_refuses_a_gateway_that_is_not_local():
     pytest.importorskip("mcp")
     env = dict(os.environ, LOCALDEPLOY_URL="http://example.com:8000")
-    result = subprocess.run([sys.executable, "-m", "localdeploy.mcp_server"], env=env, capture_output=True, text=True,
+    result = subprocess.run([sys.executable, "-m", "localdeploy", "mcp"], env=env, capture_output=True, text=True,
                             timeout=30, stdin=subprocess.DEVNULL)
     assert result.returncode != 0 and "loopback" in result.stderr
 

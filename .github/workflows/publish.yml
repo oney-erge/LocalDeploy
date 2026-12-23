@@ -7,6 +7,8 @@ permissions:
 # Uses PyPI "trusted publishing" (OIDC), so no API token secret is needed.
 # The first release needs a pending publisher at
 # https://pypi.org/manage/account/publishing/. See docs/RELEASING.md.
+# Afterwards server.json goes to the MCP registry, where agents and their apps look for servers. It proves the
+# same way who is publishing, and checks that this version of the package on PyPI names the server.
 on:
   release:
     types: [published]
@@ -64,3 +66,43 @@ jobs:
 
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+
+  mcp-registry:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write  # OIDC for the registry: the repository's owner is the first part of the server's name
+    env:
+      MCP_PUBLISHER_VERSION: v1.8.41
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+
+      - name: Download and verify the publisher
+        run: |
+          set -euo pipefail
+          archive=mcp-publisher_linux_amd64.tar.gz
+          base="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          curl --fail --location --silent --show-error --remote-name "$base/$archive" --remote-name "$base/$archive.sigstore.json"
+          cosign verify-blob \
+            --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "$archive"
+          tar xzf "$archive" mcp-publisher
+
+      - name: Wait until PyPI answers for this version
+        run: |
+          version=$(python3 -c "import json; print(json.load(open('server.json'))['version'])")
+          curl --fail --silent --show-error --output /dev/null --retry 20 --retry-delay 15 --retry-all-errors \
+            "https://pypi.org/pypi/localdeploy/$version/json"
+
+      - name: Publish to the MCP registry
+        run: |
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish

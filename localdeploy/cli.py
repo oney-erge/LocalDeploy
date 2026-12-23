@@ -59,11 +59,19 @@ def main(argv: list[str] | None = None) -> int:
 
         terminal_main(args_in)
         return 0
+    if args_in[:1] == ["mcp"]:
+        # The same server as the ``localdeploy-mcp`` command, for programs that know only the package's name
+        # (``uvx localdeploy mcp``). Its answers are on stdout, so nothing else may be printed here.
+        from .mcp_server import main as mcp_main
+
+        argparse.ArgumentParser(prog="localdeploy mcp", description="LocalDeploy's MCP tools over stdio, for an agent that starts a command.").parse_args(args_in[1:])
+        mcp_main()
+        return 0
     parser = argparse.ArgumentParser(
         prog="localdeploy",
         description="Run AI models that fit your PC, in one click.",
         epilog="Terminal commands for a running LocalDeploy: " + ", ".join(sorted(COMMANDS))
-        + " (localdeploy <command> --help).",
+        + " (localdeploy <command> --help). For an agent that starts a command: localdeploy mcp.",
     )
     parser.add_argument("--host", help="bind address (default: API_HOST or 127.0.0.1)")
     parser.add_argument("--port", type=int, help="port (default: API_PORT or 8000)")

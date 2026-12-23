@@ -33,8 +33,9 @@ On macOS or Linux, use `./run.sh --no-browser`.
 | `localdeploy library [--unused]` | Every model on disk, what uses it, and its size |
 | `localdeploy downloads` | The download queue |
 | `localdeploy doctor [--fix all]` | Configuration problems, and their fixes |
+| `localdeploy mcp` | LocalDeploy's MCP tools over stdio, for an [agent that starts a command](CLIENTS.md#localdeploys-own-mcp-tools) |
 
-**For scripts and agents.** Every command takes `--json` and then prints the gateway's answer as JSON on stdout, with progress on stderr. A failure is one line on stderr and exit code 1.
+**For scripts and agents.** Every command except `mcp` takes `--json` and then prints the gateway's answer as JSON on stdout, with progress on stderr. A failure is one line on stderr and exit code 1.
 
 **Finding the gateway.** A running gateway writes its address to `gateway.json` in LocalDeploy's data folder (`%LOCALAPPDATA%\LocalDeploy` on Windows, `~/.local/share/localdeploy` elsewhere), so these commands work on any port and with an API token. `LOCALDEPLOY_URL` and `API_TOKEN` override what it says.
 

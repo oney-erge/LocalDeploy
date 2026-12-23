@@ -34,6 +34,9 @@ All notable changes to this project should be documented here.
   Before, these tools existed only with `LOCALDEPLOY_MCP_ALLOW_CHANGES=true`, and then nobody was asked. That setting still
   works, for a computer without a screen.
 - **The tools that only read say so** (`readOnlyHint`), so an agent's own permission question can be limited to the others.
+- **`localdeploy mcp`** starts the MCP tools for an agent that launches a command, so `uvx localdeploy mcp` works without
+  installing anything first. `localdeploy-mcp` stays. A release now also enters LocalDeploy in the MCP registry, where
+  agents and their apps look for servers.
 
 ### Coding agents
 
