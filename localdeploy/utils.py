@@ -55,6 +55,12 @@ def env_int(name: str, default: int) -> int:
         return default
 
 
+def prompt_guard_chars(context: int) -> int:
+    """How many characters a model with this context window is sent at most. A guard against absurd bodies only: the
+    window itself is the real limit, and the engine says so when a prompt does not fit."""
+    return max(int(context) * 8, 1_000_000)
+
+
 def env_float(name: str, default: float) -> float:
     value = os.getenv(name)
     if value is None or not str(value).strip():

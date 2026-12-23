@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from ..utils import app_home
+from ..utils import app_home, env_int
 from . import config, ollama_settings, paths, system
 from .engines import get as get_engine
 
@@ -171,6 +171,27 @@ def check_engines() -> List[Issue]:
     return out
 
 
+# What Claude Code 2 sends before the first question is 67,000 characters; a file it writes can take thousands of tokens.
+AGENT_PROMPT_CHARS, AGENT_OUTPUT_TOKENS = 100_000, 8_192
+_LIMITS = {"GLOBAL_MAX_PROMPT_CHARS": (AGENT_PROMPT_CHARS, "characters in a prompt"),
+           "GLOBAL_MAX_OUTPUT_TOKENS": (AGENT_OUTPUT_TOKENS, "tokens in an answer")}
+
+
+def _low_limits() -> Dict[str, int]:
+    return {key: env_int(key, 0) for key, (needed, _what) in _LIMITS.items() if 0 < env_int(key, 0) < needed}
+
+
+def check_request_limits() -> List[Issue]:
+    """Limits older versions wrote into .env, made for short questions."""
+    low = _low_limits()
+    if not low or not any(dep.get("kind", "chat") == "chat" for dep in config.deployments().values()):
+        return []
+    return [{"id": "request-limits", "severity": "warning", "title": "The limits in .env are too low for coding agents",
+             "detail": ", ".join(f"{key}: {value} {_LIMITS[key][1]}" for key, value in low.items())
+                       + ". Claude Code, OpenCode and Kilo are refused or cut off. Without these lines each model's context window is the limit.",
+             "fix": {"id": "request-limits", "label": "Use each model's context window"}}]
+
+
 def check_disk() -> List[Issue]:
     out = []
     for label, root in (("Ollama models", paths.ollama_models_dir()), ("LocalDeploy models", paths.models_dir())):
@@ -182,7 +203,7 @@ def check_disk() -> List[Issue]:
 
 
 CHECKS: List[Callable[[], List[Issue]]] = [check_default_profile, check_missing_models, check_opencode_project, check_ports,
-                                          check_ollama_settings, check_duplicates, check_names, check_engines, check_disk]
+                                          check_ollama_settings, check_duplicates, check_names, check_engines, check_request_limits, check_disk]
 
 
 def run_checks() -> Dict[str, Any]:
@@ -315,6 +336,11 @@ def fix_ollama_settings() -> Dict[str, Any]:
     return ollama_settings.apply()
 
 
+def fix_request_limits() -> Dict[str, Any]:
+    low = _low_limits()
+    return {"removed": low, "saved": all([_set_env_line(key, "") for key in low])}
+
+
 def fix_install_llamacpp() -> Dict[str, Any]:
     from .. import jobs
 
@@ -326,6 +352,7 @@ FIXES: Dict[str, Callable[[], Dict[str, Any]]] = {
     "default-profile": fix_default_profile, "disable-missing": fix_disable_missing, "opencode-default": fix_opencode_default,
     "port-clash": fix_port_clash, "merge-duplicates": fix_merge_duplicates, "broken-names": fix_broken_names,
     "ollama-settings": fix_ollama_settings, "install-llamacpp": fix_install_llamacpp,
+    "request-limits": fix_request_limits,
 }
 
 

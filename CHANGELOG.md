@@ -25,6 +25,13 @@ upgrading: files older versions wrote into the installed package are moved to th
 - **Laptops with integrated graphics:** the card with its own memory is always the one models are planned for. Free RAM
   behind Intel or AMD integrated graphics could outrank it, and a 14 GB model "fit" an 8 GB card.
 
+### Coding agents
+
+- **Claude Code, OpenCode and Kilo work on a default install.** A limit of 20,000 characters, made for short questions, refused
+  their first message ("Prompt is too large": Claude Code sends 67,000 before you type anything), and answers were cut off at
+  2,048 tokens. The model's context window is the limit now. If your `.env` still has the old values, Setup check offers to
+  remove them; a limit you set yourself still applies, and the message names it.
+
 ### Recommendations
 
 - **Every use case gets an answer while other programs are open.** With an image generator holding 5 GB of GPU memory, coding,
