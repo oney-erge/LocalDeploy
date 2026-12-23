@@ -55,6 +55,11 @@ requested.
 - `packaging/` owns desktop build specifications and installers.
 - Keep OpenAI-compatible routes compatible with their documented request/response
   shapes and keep native lifecycle operations separate.
+- Other programs are written against the answers under "Stable for other programs" in
+  `docs/API_OPTIONS.md`. Keep them, or keep the old field or path for two releases;
+  `tests/test_client_contract.py` checks each one.
+- What an agent sends is checked with the agent: record what the installed Claude Code or
+  Codex really sends before changing how its requests are passed on.
 - Tool calls may be returned to clients but must never be executed by LocalDeploy.
 - Backend runtime URLs must remain loopback-only. Do not weaken URL validation,
   bind publicly, or imply that `API_TOKEN` is full internet-grade authentication.
