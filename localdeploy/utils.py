@@ -3,7 +3,7 @@ from __future__ import annotations
 import base64
 import os
 from pathlib import Path
-from typing import Any, Dict, Iterator
+from typing import Any, BinaryIO, Dict, Iterator
 from urllib.parse import urlparse
 
 from pydantic import BaseModel
@@ -32,6 +32,21 @@ def app_home() -> Path:
     if (INSTALL_ROOT / "config.example.json").is_file():
         return INSTALL_ROOT
     return Path.home() / ".localdeploy"
+
+
+LOG_BYTES = 20_000_000
+
+
+def program_log(path: Path) -> BinaryIO:
+    """The file a program that LocalDeploy starts writes its output to, continued from the last start. A large one is put
+    aside as ``<name>.old.log`` first, in place of the one before: a server that is started often reached 695 MB."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        if path.stat().st_size > LOG_BYTES:
+            path.replace(path.with_suffix(".old.log"))
+    except OSError:
+        pass  # no log yet, or the program before still writes to it
+    return open(path, "ab", buffering=0)
 
 
 def web_dir() -> Path:

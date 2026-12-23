@@ -65,6 +65,11 @@ All notable changes to this project should be documented here.
   6 seconds to say so, because Windows repeats a refused connection. They now take 0.03 to 0.25 seconds.
 - **`OFFLINE=true` is checked in the one place that sends requests to the internet**, no longer by each feature that does.
 
+### Logs
+
+- **The log of a model's server no longer grows without end.** One had reached 695 MB. At a start, a log above 20 MB becomes
+  `<name>.old.log`, in place of the one before.
+
 ### Profiles
 
 - **Profiles take the same path as names, on every engine.** They had one of their own. For llama.cpp and servers you run

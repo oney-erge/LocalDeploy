@@ -14,7 +14,7 @@ from dotenv import load_dotenv
 
 from localdeploy import discovery
 from localdeploy.machine import loopback
-from localdeploy.utils import app_home
+from localdeploy.utils import app_home, program_log
 
 APP_HOME = app_home()
 load_dotenv(APP_HOME / ".env")
@@ -38,15 +38,11 @@ def start_server(base_url: str) -> Optional[subprocess.Popen[Any]]:
     if server_health(base_url):
         return None
 
-    logs_dir = APP_HOME / "logs"
-    logs_dir.mkdir(parents=True, exist_ok=True)
-    stdout = (logs_dir / "chat_cli_api_server.out.log").open("a", encoding="utf-8")
-    stderr = (logs_dir / "chat_cli_api_server.err.log").open("a", encoding="utf-8")
     process = subprocess.Popen(
         [sys.executable, "-m", "localdeploy.cli", "--no-browser"],
         cwd=str(APP_HOME),
-        stdout=stdout,
-        stderr=stderr,
+        stdout=program_log(APP_HOME / "logs" / "chat_cli_api_server.out.log"),
+        stderr=program_log(APP_HOME / "logs" / "chat_cli_api_server.err.log"),
         creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
     )
 

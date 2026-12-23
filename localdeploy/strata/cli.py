@@ -15,6 +15,8 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from ..utils import program_log
+
 WINDOWS = sys.platform == "win32"
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 _NEW_GROUP = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
@@ -133,8 +135,7 @@ def active_engine() -> Optional[Dict[str, Any]]:
 
 def spawn_logged(argv: Sequence[str], log_path: Path, cwd: Optional[Path] = None, extra_env: Optional[Dict[str, str]] = None) -> subprocess.Popen:
     """Start a long-running command with output going to a file (no pipe to fill up, survives us)."""
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    handle = open(log_path, "ab")
+    handle = program_log(log_path)
     try:
         return subprocess.Popen(
             list(argv), stdin=subprocess.DEVNULL, stdout=handle, stderr=subprocess.STDOUT,

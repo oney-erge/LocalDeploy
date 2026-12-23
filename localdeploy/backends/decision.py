@@ -36,7 +36,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import requests
 
 from ..machine import loopback
-from ..utils import BackendCallError, app_home, is_loopback_url, offline_mode, strip_trailing_slash
+from ..utils import BackendCallError, app_home, is_loopback_url, offline_mode, program_log, strip_trailing_slash
 
 DECISION_BACKEND = "decision"
 ADAPTER_NAMES = ("d1", "laya", "systemone-http", "llamacpp")
@@ -554,11 +554,9 @@ class LlamaCppAdapter(HttpAdapter):
     def load(self) -> None:
         command = self._command(self._server(), int(self.profile.get("port") or _free_port()))
         port = int(command[command.index("--port") + 1])
-        logs = app_home() / "logs"
-        logs.mkdir(parents=True, exist_ok=True)
         self._stop_left_over()
-        self.log_path = logs / f"decision-{re.sub(r'[^A-Za-z0-9_.-]', '_', self.profile_name)}.log"
-        with open(self.log_path, "ab") as log:
+        self.log_path = app_home() / "logs" / f"decision-{re.sub(r'[^A-Za-z0-9_.-]', '_', self.profile_name)}.log"
+        with program_log(self.log_path) as log:
             self.process = subprocess.Popen(  # noqa: S603 - the command is built here from validated profile fields
                 command, stdout=log, stderr=log, stdin=subprocess.DEVNULL,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
