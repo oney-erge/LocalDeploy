@@ -89,6 +89,11 @@ All notable changes to this project should be documented here.
   6 seconds to say so, because Windows repeats a refused connection. They now take 0.03 to 0.25 seconds.
 - **`OFFLINE=true` is checked in the one place that sends requests to the internet**, no longer by each feature that does.
 
+- **A setting is saved while pages are open.** Windows does not replace a file that somebody is reading, so with several requests
+  at once saving could fail with "Could not write config.json", and a request could end with an error 500 in that moment.
+- **Home's Monitor lists the newest requests.** It showed the oldest six of the last fifty.
+- **`GET /profiles` no longer returns a profile's API key.**
+
 ### Logs
 
 - **The log of a model's server no longer grows without end.** One had reached 695 MB. At a start, a log above 20 MB becomes

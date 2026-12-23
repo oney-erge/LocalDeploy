@@ -4,11 +4,11 @@ nothing changed."""
 from __future__ import annotations
 
 import json
-import os
-import tempfile
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+from ..utils import read_shared, write_shared
 
 KEEP_BACKUPS = 8
 
@@ -62,7 +62,7 @@ def read(path: Path) -> Dict[str, Any]:
     """The file's content as a dict ({} when it does not exist). Raises ValueError when it cannot be parsed."""
     if not path.is_file():
         return {}
-    text = path.read_text(encoding="utf-8")
+    text = read_shared(path)
     return loads_jsonc(text) if text.strip() else {}
 
 
@@ -76,22 +76,10 @@ def backup(path: Path) -> Optional[Path]:
     return target
 
 
-def write_atomic(path: Path, data: Dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.stem}.", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
-        os.replace(tmp, path)
-    finally:
-        if os.path.exists(tmp):
-            os.remove(tmp)
-
-
 def save(path: Path, before: Dict[str, Any], after: Dict[str, Any]) -> Dict[str, Any]:
     """Write ``after`` (with a backup of the old file) unless it equals ``before``."""
     if before == after and path.is_file():
         return {"path": str(path), "changed": False, "backup": None}
     saved = backup(path)
-    write_atomic(path, after)
+    write_shared(path, json.dumps(after, indent=2, ensure_ascii=False) + "\n")
     return {"path": str(path), "changed": True, "backup": str(saved) if saved else None}

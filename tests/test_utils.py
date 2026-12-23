@@ -1,8 +1,12 @@
-"""Unit tests for localdeploy.utils - URL helpers and env parsing."""
+"""Unit tests for localdeploy.utils: addresses, settings from the environment, and files that several programs share."""
 from __future__ import annotations
+
+import os
+import threading
 
 import pytest
 
+from localdeploy import utils
 from localdeploy.utils import (
     BackendCallError,
     api_auth_headers,
@@ -105,3 +109,36 @@ class TestEnvHelpers:
     def test_env_float_falls_back_on_garbage(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("LOCALDEPLOY_TEST", "not-a-number")
         assert env_float("LOCALDEPLOY_TEST", 1.5) == 1.5
+
+
+def test_a_file_is_replaced_while_others_read_it(tmp_path) -> None:
+    """Windows refuses that at the moment of reading: under load one change in six was lost."""
+    path, texts, seen, done = tmp_path / "home" / "config.json", ["a" * 20_000, "b" * 20_000], set(), threading.Event()
+    utils.write_shared(path, texts[0])
+
+    def read() -> None:
+        while not done.is_set():
+            seen.add(utils.read_shared(path))
+
+    readers = [threading.Thread(target=read) for _ in range(4)]
+    for reader in readers:
+        reader.start()
+    try:
+        for n in range(200):
+            utils.write_shared(path, texts[n % 2])
+    finally:
+        done.set()
+        for reader in readers:
+            reader.join()
+    assert seen <= set(texts), "a reader saw half a file"
+    assert [p.name for p in path.parent.iterdir()] == ["config.json"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows keeps an open file from being replaced")
+def test_a_file_that_stays_open_is_reported_and_left_alone(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(utils, "FILE_BUSY_SECONDS", 0.05)
+    path = tmp_path / "home" / "config.json"
+    utils.write_shared(path, "before")
+    with path.open(), pytest.raises(PermissionError):
+        utils.write_shared(path, "after")
+    assert utils.read_shared(path) == "before" and len(list(path.parent.iterdir())) == 1

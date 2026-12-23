@@ -24,6 +24,8 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+from ..utils import read_shared, write_shared
+
 LONG_RUNNING_DEFAULTS: Dict[str, Any] = {
     "engine_silence_s": 3600,
     "idle_unload_s": 0,
@@ -50,19 +52,16 @@ def apply_long_running(extra: Optional[Dict[str, Any]] = None, path: Optional[Pa
     current: Dict[str, Any] = {}
     if path.is_file():
         try:
-            loaded = json.loads(path.read_text(encoding="utf-8-sig"))
+            loaded = json.loads(read_shared(path))
             current = loaded if isinstance(loaded, dict) else {}
         except (OSError, ValueError):
             return {"changed": False, "path": str(path), "error": "run-defaults.json is not valid JSON; left untouched."}
     updated = {**current, **wanted}
     changed = sorted(k for k in updated if current.get(k) != updated[k])
     if changed:
-        path.parent.mkdir(parents=True, exist_ok=True)
         if path.is_file():
             path.with_name(path.name + f".bak-{time.strftime('%Y%m%d-%H%M%S')}").write_bytes(path.read_bytes())
-        tmp = path.with_name(path.name + ".tmp")
-        tmp.write_text(json.dumps(updated, indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp, path)
+        write_shared(path, json.dumps(updated, indent=2) + "\n")
     return {"changed": bool(changed), "keys": changed, "path": str(path)}
 
 

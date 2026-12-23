@@ -55,6 +55,7 @@
 | Every request LocalDeploy sends | `localdeploy/machine/loopback.py` to programs on this computer (one that is not running fails at once), `localdeploy/internet.py` to the internet (none with `OFFLINE=true`). No other module calls `requests` | `tests/test_requests.py`, `scripts/egress_selftest.py` |
 | Where the gateway is (address, process, version, token file) | `localdeploy/discovery.py`: the gateway writes `gateway.json` while it runs, and the CLI, `localdeploy-mcp` and other local tools read it. A file whose process is gone is ignored | `tests/test_discovery.py` |
 | LocalDeploy's own files: `.env`, `config.json`, logs, reports | `utils.app_home()`, never the package folder | `tests/test_discovery.py`, `scripts/wheel_check.py` |
+| Reading and replacing a file that several programs share (`config.json`, `gateway.json`, other apps' settings) | `utils.read_shared` and `utils.write_shared` | `tests/test_utils.py` |
 | Hub state, managed models, engine builds, tokens | `hub/paths.py`, in the data folder | |
 | Which model servers run | `hub/scheduler.py` (below) | `tests/test_hub.py` |
 | What a name pointed at before | `hub/config.py: save_hub`, for every write, so that any change to a name can be undone | `tests/test_better.py` |
