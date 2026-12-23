@@ -64,7 +64,7 @@ Request options cannot bypass server safety limits. To allow larger context, edi
 }
 ```
 
-`model` can be a name such as `local/coder` (see [HUB.md](HUB.md)), a profile name such as `gemma3_4b_ollama_safe`, or a backend model id such as `gemma3:4b`. Names and Strata profiles are forwarded to their engine (started on the first request). Several system messages arrive as one, and one sent later in the conversation as part of the user's turn, because many chat templates take a system message only at the start; the global limits, and a profile's own limits, still apply.
+`model` can be a name such as `local/coder` (see [HUB.md](HUB.md)), a profile name such as `gemma3_4b_ollama_safe`, or a backend model id such as `gemma3:4b`. An installed Ollama model answers under its own tag too, with the default profile's settings when that is an Ollama profile. Without a `model`, the default profile answers. Every request is forwarded to the engine that runs the model (started on the first request) and its answer comes back unchanged. Several system messages arrive as one, and one sent later in the conversation as part of the user's turn, because many chat templates take a system message only at the start; the global limits, and a profile's own limits, still apply.
 
 ### Streaming
 
@@ -80,13 +80,12 @@ data: {"id":"chatcmpl-...","object":"chat.completion.chunk","choices":[{"index":
 data: [DONE]
 ```
 
-Streaming is token-by-token for Ollama profiles. For llama.cpp profiles, the full response is emitted as one content delta in the same wire format, without progressive output.
+The answer arrives as the model writes it, on every engine. A request that is refused gets an HTTP error status, not a stream.
 
 ### Structured output
 
-Pass OpenAI-style `response_format` to request JSON or schema-constrained output. LocalDeploy keeps a short schema
-instruction in the prompt and also forwards the constraint to the backend: Ollama receives its native `format` value,
-while llama.cpp receives `response_format` on `/v1/chat/completions`. Clients must still parse and validate the result;
+Pass OpenAI-style `response_format` to request JSON or schema-constrained output. LocalDeploy forwards it to the engine,
+which enforces it; for llama.cpp profiles it also describes the schema to the model in the last question. Clients must still parse and validate the result;
 application-level retry or rejection remains necessary if a backend/model returns semantically invalid data.
 
 ### Tool calls
@@ -288,11 +287,11 @@ The caller can supply:
 | Field | Effective value |
 |---|---|
 | `max_prompt_chars` | `min(profile.max_prompt_chars, GLOBAL_MAX_PROMPT_CHARS)`. A request cannot raise it. |
-| `context_limit` | `safe_mode=true`: `min(profile.context_limit, profile.safe_context_limit, request.context_limit)`. `safe_mode=false`: `min(profile.context_limit, request.context_limit)`. |
+| `context_limit` | OpenAI, Anthropic and Responses APIs: the model runs with the profile's own context (for Ollama the lower of `context_limit` and `safe_context_limit`), and a request cannot change it. `/chat` and `/vision`, `safe_mode=true`: `min(profile.context_limit, profile.safe_context_limit, request.context_limit)`. `safe_mode=false`: `min(profile.context_limit, request.context_limit)`. |
 | `max_output_tokens` | `min(profile.max_output_tokens, GLOBAL_MAX_OUTPUT_TOKENS, request.max_output_tokens)`. |
 | `timeout_seconds` | `request.timeout_seconds` if set, else `profile.timeout_seconds`, else `REQUEST_TIMEOUT_SECONDS`. |
 | `images` | `len(images) > min(profile.max_images, GLOBAL_MAX_IMAGES)` → reject. Profiles without `max_images` retain the legacy limit of 1. Each image: size ≤ `GLOBAL_MAX_IMAGE_MB`. |
-| sampling params (`temperature`, `top_p`, `repeat_penalty`) | `request` value if provided, else profile default. No global cap. |
+| sampling params (`temperature`, `top_p`, `repeat_penalty`) | `request` value if provided, else profile default. No global cap. Ollama's OpenAI and Anthropic APIs take no `repeat_penalty` with a request, so there the profile's value applies. |
 
 When the request exceeds a cap and `allow_clamp` is `false` (default), the server returns an error rather than silently shrinking. With `allow_clamp=true` the server clamps down to the allowed value and proceeds.
 

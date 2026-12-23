@@ -6,7 +6,7 @@ import re
 import struct
 import threading
 import time
-from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 import requests
 
@@ -20,10 +20,11 @@ from ..utils import (
 )
 
 
-# On its OpenAI and Anthropic APIs, Ollama runs a model with the context window in the model's own parameters and takes none
-# from the request. So a deployment with a context gets a tag of its own next to the model's: it holds that one parameter
-# and shares the files. Everything that lists models leaves these tags out and speaks of the model.
-_CONTEXT_TAG = re.compile(r"^(?P<tag>.+)-localdeploy-ctx\d+$")
+# On its OpenAI and Anthropic APIs, Ollama takes some settings only from the model's own parameters and never from a request:
+# the context window and the repeat penalty. So a deployment that sets one gets a tag of its own next to the model's: it holds
+# those parameters and shares the files. Everything that lists models leaves these tags out and speaks of the model.
+_SHORT = {"num_ctx": "ctx", "repeat_penalty": "rp"}
+_OWN_TAG = re.compile(rf"^(?P<tag>.+?)-localdeploy(?:-(?:{'|'.join(_SHORT.values())})\d[\d.]*)+$")
 
 
 def full_tag(name: str) -> str:
@@ -31,18 +32,19 @@ def full_tag(name: str) -> str:
     return name if ":" in name.rsplit("/", 1)[-1] else f"{name}:latest"
 
 
-def context_tag(name: str, context: int) -> str:
-    return f"{full_tag(name)}-localdeploy-ctx{int(context)}"
+def own_tag(name: str, parameters: Dict[str, Any]) -> str:
+    """The tag that runs ``name`` with these parameters, e.g. "tiny:latest-localdeploy-ctx32768"."""
+    return f"{full_tag(name)}-localdeploy" + "".join(f"-{_SHORT[key]}{value}" for key, value in parameters.items())
 
 
 def model_tag(name: str) -> str:
-    """The model behind a context tag; any other name as it is."""
-    found = _CONTEXT_TAG.match(name)
+    """The model behind a deployment's own tag; any other name as it is."""
+    found = _OWN_TAG.match(name)
     return found["tag"] if found else name
 
 
-def without_context_tags(names: Iterable[str]) -> List[str]:
-    """Names of models. A context tag whose model was removed stays listed, because it is what holds the files now."""
+def without_own_tags(names: Iterable[str]) -> List[str]:
+    """Names of models. An own tag whose model was removed stays listed, because it is what holds the files now."""
     listed = list(names)
     known = set(listed)
     return [name for name in listed if model_tag(name) == name or model_tag(name) not in known]
@@ -265,81 +267,6 @@ def call_ollama(prepared: Dict[str, Any]) -> str:
     return str(call_ollama_detailed(prepared).get("content") or "")
 
 
-def stream_ollama_events(prepared: Dict[str, Any]) -> Iterator[Dict[str, Any]]:
-    """Yield native content/tool/metrics events from an Ollama chat call."""
-    if require_gpu_only():
-        raise BackendCallError("GPU-only mode is enabled; refusing to call Ollama.")
-    profile = prepared["profile"]
-    base_url = get_backend_base_url(profile, "ollama")
-    payload = {
-        "model": prepared["model"],
-        "messages": _ollama_messages(prepared),
-        "stream": True,
-        "options": options_payload(prepared),
-    }
-    if prepared.get("keep_alive"):
-        payload["keep_alive"] = prepared["keep_alive"]
-    tools = _selected_tools(prepared)
-    if tools:
-        payload["tools"] = tools
-    native_format = ollama_format(prepared.get("response_format"))
-    if native_format is not None:
-        payload["format"] = native_format
-    think = prepared.get("think", profile.get("think"))
-    if think is not None:
-        payload["think"] = bool(think)
-    try:
-        response = requests.post(
-            f"{base_url}/api/chat",
-            json=payload,
-            timeout=prepared["timeout_seconds"],
-            stream=True,
-        )
-    except requests.Timeout as exc:
-        raise BackendCallError(
-            f"Ollama request timed out after {prepared['timeout_seconds']} seconds. Lower context/output limits or try a smaller profile."
-        ) from exc
-    except requests.ConnectionError as exc:
-        raise BackendCallError(f"Ollama is not running or is unreachable at {base_url}. Start Ollama and retry.") from exc
-
-    # Use the response as a context manager so the underlying connection is
-    # released even if the SSE consumer disconnects mid-stream (GeneratorExit).
-    with response:
-        if not response.ok:
-            raise BackendCallError(ollama_error_message(response, prepared["model"]))
-
-        try:
-            for line in response.iter_lines():
-                if not line:
-                    continue
-                try:
-                    data = json.loads(line)
-                except Exception:
-                    continue
-                message = data.get("message") if isinstance(data.get("message"), dict) else {}
-                event = {
-                    "content": str(message.get("content", data.get("response", ""))),
-                    "reasoning_content": message.get("thinking") or "",
-                    "tool_calls": message.get("tool_calls") or [],
-                    "done": bool(data.get("done")),
-                    "done_reason": data.get("done_reason"),
-                    "metrics": ollama_metrics(data) if data.get("done") else None,
-                }
-                if event["content"] or event["reasoning_content"] or event["tool_calls"] or event["done"]:
-                    yield event
-                if data.get("done"):
-                    break
-        except requests.exceptions.RequestException as exc:
-            raise BackendCallError(f"Ollama connection was lost mid-response: {exc}") from exc
-
-
-def stream_ollama(prepared: Dict[str, Any]) -> Iterator[str]:
-    """Backward-compatible content-only stream."""
-    for event in stream_ollama_events(prepared):
-        if event.get("content"):
-            yield str(event["content"])
-
-
 def embed_ollama(base_url: str, model: str, inputs: List[str], timeout: int = 180) -> Dict[str, Any]:
     if require_gpu_only():
         raise BackendCallError("GPU-only mode is enabled; refusing to call Ollama.")
@@ -422,7 +349,7 @@ def ollama_models(base_url: str) -> Tuple[List[str], Optional[str]]:
         response = loopback.get(f"{strip_trailing_slash(base_url)}/api/tags", timeout=(0.5, 3))
         response.raise_for_status()
         data = response.json()
-        return without_context_tags(item["name"] for item in data.get("models", []) if item.get("name")), None
+        return without_own_tags(item["name"] for item in data.get("models", []) if item.get("name")), None
     except requests.ConnectionError:
         return [], f"Ollama is not reachable at {base_url}."
     except Exception as exc:

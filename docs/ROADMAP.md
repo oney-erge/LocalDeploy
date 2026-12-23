@@ -6,10 +6,10 @@ What is planned, in order. What has shipped is in the [changelog](../CHANGELOG.m
 ## Next: one model concept
 
 A model can be set up in two ways today: as a deployment with names (`hub` in `config.json`), and as a profile (`profiles`,
-the older way). Each has its own limits, defaults, estimates and start and stop code, so a fix in one can miss the other.
-Deployments stay.
+the older way). Requests for both now take one path, which was the part where a fix in one could miss the other. What is
+left are two ways to write the same thing down, and older routes that do what newer ones do. Deployments stay.
 
-1. **Profiles become deployments.** At the first start of the new version each profile is written as a deployment with the
+1. **Profiles are written as deployments.** At the first start of the new version each profile becomes a deployment with the
    same id, after a backup of `config.json`, so a program that asks for `qwen3vl_8b_ollama` still gets it. What a request
    would have received must not change:
 
@@ -25,8 +25,8 @@ Deployments stay.
 
    Checked by sending the same requests to a set of real configurations before and after, and comparing what the engine
    receives.
-2. **One release of overlap.** The profile routes keep working and say what replaces them. The next release removes them,
-   with the second recommender and the second estimator.
+2. **One release of overlap.** The profile routes (`/chat`, `/vision`, `/benchmark`, `/profiles`) keep working and say what
+   replaces them. The next release removes them, with the second recommender and the second estimator.
 3. **`server.py` is split by API family**, and the four root modules move into the package.
 
 ## Then

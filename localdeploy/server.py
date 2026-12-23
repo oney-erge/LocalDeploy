@@ -5,18 +5,17 @@ import hmac
 import json
 import math
 import os
-import re
 import sys
 import time
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 import localdeploy
 from localdeploy.backends import decision
@@ -28,7 +27,6 @@ from localdeploy.backends.ollama import (
     encode_embedding_base64,
     ollama_models,
     ollama_models_cached,
-    stream_ollama_events,
 )
 from localdeploy.backends.openai_compatible import embed_openai_compatible
 from localdeploy.backends.strata import call_strata, strata_health_cached
@@ -115,11 +113,10 @@ class OpenAIChatMessage(BaseModel):
 
 
 class OpenAIChatCompletionRequest(BaseModel):
-    # Unknown fields (reasoning_effort, top_k, stop, parallel_tool_calls, ...) are kept so Strata-backed
-    # profiles can be served by a transparent proxy; other backends simply ignore them.
+    # Unknown fields (reasoning_effort, top_k, stop, ...) are kept and passed on to the engine.
     model_config = {"extra": "allow"}
 
-    model: str = Field(default="gemma3_4b_ollama_safe")
+    model: str = ""  # the default profile answers
     messages: List[OpenAIChatMessage]
     temperature: Optional[float] = None
     top_p: Optional[float] = None
@@ -443,58 +440,6 @@ def profile_for_openai_model(config: Dict[str, Any], model_name: str) -> Tuple[s
     return default_profile, model_name
 
 
-def openai_request_to_local_payload(request_model: OpenAIChatCompletionRequest) -> Tuple[Dict[str, Any], bool]:
-    config = load_config()
-    requested_profile, model_override = profile_for_openai_model(config, request_model.profile or request_model.model)
-    system_parts: List[str] = []
-    conversation_parts: List[str] = []
-    images: List[str] = []
-
-    for message in request_model.messages:
-        role = message.role.lower()
-        text, message_images = extract_openai_content(message.content)
-        images.extend(message_images)
-        if role == "system":
-            if text:
-                system_parts.append(text)
-        else:
-            if text:
-                conversation_parts.append(f"{role}: {text}" if role != "user" else text)
-
-    prompt = "\n\n".join(conversation_parts).strip()
-    if request_model.response_format:
-        from localdeploy.hub.proxy import response_format_instruction
-
-        prompt = f"{prompt}\n\n{response_format_instruction(request_model.response_format)}".strip()
-
-    payload: Dict[str, Any] = {
-        "profile": requested_profile,
-        "prompt": prompt,
-        "system_prompt": "\n\n".join(system_parts).strip() or None,
-        "temperature": request_model.temperature,
-        "top_p": request_model.top_p,
-        "repeat_penalty": request_model.repeat_penalty,
-        "max_output_tokens": request_model.max_tokens or request_model.max_completion_tokens,
-        "context_limit": request_model.context_limit,
-        "safe_mode": request_model.safe_mode,
-        "allow_clamp": request_model.allow_clamp,
-        "timeout_seconds": request_model.timeout_seconds,
-        "response_format": request_model.response_format,
-        "keep_alive": request_model.keep_alive,
-        "messages": [model_dump_compat(message) for message in request_model.messages],
-        "tools": request_model.tools,
-        "tool_choice": request_model.tool_choice,
-    }
-    if model_override:
-        payload["model"] = model_override
-    if images:
-        payload["images_base64"] = images
-    template = (request_model.model_extra or {}).get("chat_template_kwargs")
-    if isinstance(template, dict) and isinstance(template.get("enable_thinking"), bool):
-        payload["think"] = template["enable_thinking"]
-    return payload, bool(images)
-
-
 def prepare_request(
     kind: str,
     request_data: Dict[str, Any],
@@ -789,7 +734,7 @@ def _ask_by_name(prepared: Dict[str, Any]) -> Dict[str, Any]:
     if isinstance(prepared.get("think"), bool) and prepared["backend"] == "llamacpp":
         body["chat_template_kwargs"] = {"enable_thinking": prepared["think"]}
     response = forward(prepared["profile_name"], "chat", body)
-    prepared["logged"] = "X-LocalDeploy-Deployment" in response.headers  # the engine was asked, and forward() wrote that down
+    prepared["logged"] = "X-LocalDeploy-Deployment" in response.headers  # forward() got as far as the engine and wrote that down
     if response.status_code >= 400:
         raise BackendCallError(error_text(response))
     try:
@@ -812,7 +757,8 @@ def run_local_request(kind: str, request_data: Dict[str, Any]) -> Dict[str, Any]
     if prepared is None:
         return make_error_response(error="Request preparation returned no request.")
 
-    _note_monitor_request_started(prepared)
+    if prepared["backend"] in ("ollama", "strata"):  # the others go through forward(), which counts them
+        _note_monitor_request_started(prepared)
     start = time.perf_counter()
     try:
         if prepared["backend"] == "ollama":
@@ -1039,27 +985,8 @@ def openai_error_status(error: str) -> int:
     return 502
 
 
-_CONTEXT_OVERFLOW_TERMS = (
-    "context length", "context window", "context size", "context_length_exceeded",
-    "prompt is too long", "exceed_context_size", "input is too long",
-)
-
-
-def is_context_overflow(error: str) -> bool:
-    """A backend's "the prompt does not fit the context" message, which agent clients answer by compacting history."""
-    lowered = error.lower()
-    return any(term in lowered for term in _CONTEXT_OVERFLOW_TERMS)
-
-
 def openai_error_response(result: Dict[str, Any]) -> JSONResponse:
     error = str(result.get("error") or "LocalDeploy request failed.")
-    if is_context_overflow(error):
-        # A recognizable 400, so agent clients compact their history instead of losing messages.
-        return JSONResponse(
-            status_code=400,
-            content={"error": {"message": f"Maximum context length exceeded: {error}",
-                               "type": "invalid_request_error", "param": None, "code": "context_length_exceeded"}},
-        )
     return JSONResponse(
         status_code=openai_error_status(error),
         content={
@@ -1081,157 +1008,6 @@ def openai_error_response(result: Dict[str, Any]) -> JSONResponse:
     )
 
 
-def openai_sse_chunk(completion_id: str, model_name: str, delta: Dict[str, Any], finish_reason: Optional[str]) -> str:
-    payload = {
-        "id": completion_id,
-        "object": "chat.completion.chunk",
-        "created": int(time.time()),
-        "model": model_name,
-        "choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}],
-    }
-    return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
-
-
-def openai_sse_error(completion_id: str, model_name: str, message: str) -> str:
-    payload = {
-        "id": completion_id,
-        "object": "chat.completion.chunk",
-        "created": int(time.time()),
-        "model": model_name,
-        "choices": [{"index": 0, "delta": {}, "finish_reason": "error"}],
-        "error": {
-            "message": message,
-            "type": "localdeploy_error",
-            "code": "localdeploy_request_failed",
-        },
-    }
-    return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
-
-
-def openai_stream_response(request_model: OpenAIChatCompletionRequest) -> StreamingResponse:
-    completion_id = f"chatcmpl-localdeploy-{int(time.time() * 1000)}"
-    model_name = request_model.model
-
-    payload, has_images = openai_request_to_local_payload(request_model)
-    prepared, error_response = prepare_request("vision" if has_images else "chat", payload, require_enabled=True)
-
-    def emit_prepared() -> Iterator[str]:
-        if error_response:
-            yield openai_sse_error(completion_id, model_name, str(error_response.get("error") or "LocalDeploy request failed."))
-            yield "data: [DONE]\n\n"
-            return
-        if prepared is None:
-            yield openai_sse_error(completion_id, model_name, "Request preparation returned no request.")
-            yield "data: [DONE]\n\n"
-            return
-
-        started = time.perf_counter()
-
-        yield openai_sse_chunk(completion_id, model_name, {"role": "assistant"}, None)
-        finish_reason = "stop"
-        metrics_seen: Dict[str, Any] = {}
-        try:
-            for event in stream_ollama_events(prepared):
-                if event.get("reasoning_content"):
-                    yield openai_sse_chunk(completion_id, model_name, {"reasoning_content": event["reasoning_content"]}, None)
-                if event.get("content"):
-                    yield openai_sse_chunk(completion_id, model_name, {"content": event["content"]}, None)
-                if event.get("tool_calls"):
-                    finish_reason = "tool_calls"
-                    streamed_tool_calls = [
-                        {**tool_call, "index": index}
-                        for index, tool_call in enumerate(normalize_tool_calls(event["tool_calls"]))
-                    ]
-                    yield openai_sse_chunk(
-                        completion_id, model_name, {"tool_calls": streamed_tool_calls}, None
-                    )
-                if event.get("done_reason") in {"tool_calls", "length"}:
-                    finish_reason = event["done_reason"]
-                if isinstance(event.get("metrics"), dict):
-                    metrics_seen.update(event["metrics"])
-        except BackendCallError as exc:
-            _note_monitor_request(prepared, prepared["kind"], False, time.perf_counter() - started, error=str(exc))
-            yield openai_sse_error(completion_id, model_name, str(exc))
-            yield "data: [DONE]\n\n"
-            return
-        except Exception as exc:
-            # Last-resort safety net: any unexpected mid-stream failure (a dropped
-            # connection, a malformed chunk) must still end the SSE stream cleanly
-            # instead of crashing the generator and leaving the client hanging.
-            _note_monitor_request(prepared, prepared["kind"], False, time.perf_counter() - started, error=str(exc))
-            yield openai_sse_error(completion_id, model_name, f"Unexpected error: {exc}")
-            yield "data: [DONE]\n\n"
-            return
-        _note_monitor_request(prepared, prepared["kind"], True, time.perf_counter() - started, details={"metrics": metrics_seen})
-        yield openai_sse_chunk(completion_id, model_name, {}, finish_reason)
-        yield "data: [DONE]\n\n"
-
-    def emit() -> Iterator[str]:
-        if error_response or prepared is None:
-            yield from emit_prepared()
-            return
-        _note_monitor_request_started(prepared)
-        try:
-            yield from emit_prepared()
-        finally:
-            # Normal completion already decrements via _note_monitor_request;
-            # this second, idempotent finish also covers client disconnects.
-            try:
-                from .control import monitor as monitor_mod
-
-                monitor_mod.note_request_end(prepared.get("model"), prepared.get("_monitor_request_id"))
-            except Exception:
-                pass
-
-    return ClosingStreamingResponse(emit(), media_type="text/event-stream")
-
-
-def openai_chat_completion_response(request_model: OpenAIChatCompletionRequest, result: Dict[str, Any]) -> Dict[str, Any]:
-    content = str(result.get("response") or "")
-    tool_calls = normalize_tool_calls(result.get("tool_calls") or [])
-    if request_model.response_format:
-        content = normalize_structured_content(content)
-    metrics = result.get("metrics") or {}
-    prompt_tokens = int(
-        metrics.get("prompt_eval_count")
-        or result.get("estimated_prompt_tokens")
-        or estimate_tokens_from_chars(result.get("estimated_prompt_chars") or 0)
-    )
-    completion_tokens = int(metrics.get("eval_count") or (estimate_tokens_from_chars(len(content)) if content else 0))
-    return {
-        "id": f"chatcmpl-localdeploy-{int(time.time() * 1000)}",
-        "object": "chat.completion",
-        "created": int(time.time()),
-        "model": request_model.model,
-        "choices": [
-            {
-                "index": 0,
-                "message": {
-                    "role": "assistant",
-                    "content": content or None,
-                    **({"tool_calls": tool_calls} if tool_calls else {}),
-                },
-                "finish_reason": "tool_calls" if tool_calls else "stop",
-            }
-        ],
-        "usage": {
-            "prompt_tokens": prompt_tokens,
-            "completion_tokens": completion_tokens,
-            "total_tokens": prompt_tokens + completion_tokens,
-        },
-        "localdeploy": {
-            "backend": result.get("backend"),
-            "profile": result.get("profile"),
-            "model": result.get("model"),
-            "elapsed_seconds": result.get("elapsed_seconds"),
-            "warning": result.get("warning"),
-            "context_limit_used": result.get("context_limit_used"),
-            "max_output_tokens_used": result.get("max_output_tokens_used"),
-            "metrics": result.get("metrics"),
-        },
-    }
-
-
 def normalize_tool_calls(tool_calls: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     normalized = []
     for index, call in enumerate(tool_calls):
@@ -1249,28 +1025,6 @@ def normalize_tool_calls(tool_calls: List[Dict[str, Any]]) -> List[Dict[str, Any
             }
         )
     return normalized
-
-
-def normalize_structured_content(content: str) -> str:
-    stripped = content.strip()
-    fence_match = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", stripped, flags=re.IGNORECASE | re.DOTALL)
-    candidates = [fence_match.group(1).strip()] if fence_match else []
-    candidates.append(stripped)
-
-    object_match = re.search(r"(\{.*\})", stripped, flags=re.DOTALL)
-    if object_match:
-        candidates.append(object_match.group(1).strip())
-    array_match = re.search(r"(\[.*\])", stripped, flags=re.DOTALL)
-    if array_match:
-        candidates.append(array_match.group(1).strip())
-
-    for candidate in candidates:
-        try:
-            parsed = json.loads(candidate)
-        except Exception:
-            continue
-        return json.dumps(parsed, ensure_ascii=False)
-    return content
 
 
 # FastAPI 0.165 instruments every request with OpenTelemetry by default. LocalDeploy has no telemetry, and with
@@ -1520,23 +1274,27 @@ def chat(request: ChatRequest) -> Dict[str, Any]:
     return run_local_request("chat", model_dump_compat(request))
 
 
-def _hub_route(model: Any, api: str, body: Dict[str, Any]) -> Optional[Tuple[str, str, Dict[str, str], Dict[str, Any]]]:
-    """(deployment id, name the request goes to, response headers, request body) for a hub name or a router
-    (local/auto), or None for profiles and unknown names. A router reads the request to choose and may adjust it
-    (reasoning on or off); routing.RoutingError means it cannot route, routing.Blocked that its guard refused."""
-    if not enable_web_ui() or not isinstance(model, str):
-        return None
-    try:
-        from localdeploy.hub import routing
+def _route(model: Any, api: str, body: Dict[str, Any]) -> Tuple[str, str, Dict[str, str], Dict[str, Any]]:
+    """(deployment id, name the request goes to, response headers, request body) for whatever a request names: a hub name, a
+    router (local/auto), a profile, a model in Ollama, or nothing. A router reads the request to choose and may adjust it
+    (reasoning on or off). Raises routing.RoutingError when it cannot, routing.Blocked when its guard refused, and
+    proxy.NotServed when nothing here goes by that name."""
+    from localdeploy.hub.proxy import profile_target
 
-        router = routing.is_router(model)
-    except Exception:  # noqa: BLE001 - a broken hub config must not break profile routing
-        return None
-    if router:
-        routed = routing.route(model, api, body)
-        return routed["dep_id"], routed["target"], routed["headers"], routed["body"]
-    dep_id = _hub_target(model)
-    return (dep_id, model, {}, body) if dep_id else None
+    dep_id = None
+    if enable_web_ui() and isinstance(model, str):
+        try:
+            from localdeploy.hub import routing
+
+            router = routing.is_router(model)
+        except Exception:  # noqa: BLE001 - a broken hub config must not break profile routing
+            router = False
+        if router:
+            routed = routing.route(model, api, body)
+            return routed["dep_id"], routed["target"], routed["headers"], routed["body"]
+        dep_id = _hub_target(model)
+    dep_id = dep_id or profile_target(model)
+    return dep_id, model or dep_id, {}, body
 
 
 def _with_headers(response: Any, headers: Dict[str, str]) -> Any:
@@ -1545,71 +1303,39 @@ def _with_headers(response: Any, headers: Dict[str, str]) -> Any:
     return response
 
 
-def _routing_error(exc: Exception, anthropic: bool = False) -> JSONResponse:
+def _not_routed(exc: Exception, anthropic: bool = False) -> JSONResponse:
+    from localdeploy.hub.proxy import NotServed
     from localdeploy.hub.routing import Blocked
 
-    blocked = isinstance(exc, Blocked)
-    status = 400 if blocked else 503
+    status, code = ((400, "blocked_by_guard") if isinstance(exc, Blocked) else (exc.status, "model_not_found") if isinstance(exc, NotServed)
+                    else (503, "router_unavailable"))
     if anthropic:
-        kind = "invalid_request_error" if blocked else "api_error"
+        kind = {400: "invalid_request_error", 404: "not_found_error"}.get(status, "api_error")
         return JSONResponse(status_code=status, content={"type": "error", "error": {"type": kind, "message": str(exc)}})
-    return JSONResponse(status_code=status, content={"error": {"message": str(exc), "type": "localdeploy_error", "param": None,
-                                                               "code": "blocked_by_guard" if blocked else "router_unavailable"}})
+    return JSONResponse(status_code=status, content={"error": {"message": str(exc), "type": "localdeploy_error", "param": None, "code": code}})
 
 
 @app.post("/v1/chat/completions", response_model=None)
 def openai_chat_completions(request: OpenAIChatCompletionRequest) -> Any:
-    # Names and Strata profiles are forwarded unchanged (streaming, tools and reasoning pass through) to the
-    # engine that serves them, which is started on the first request. A router picks the name first.
-    from localdeploy.hub.routing import Blocked, RoutingError
-
-    requested = request.profile or request.model
-    body = request.model_dump(exclude_none=True)
-    try:
-        routed = _hub_route(requested, "chat", body)
-    except (RoutingError, Blocked) as exc:
-        return _routing_error(exc)
-    hub_target = routed[0] if routed else _profile_passthrough(requested)
-    if hub_target:
-        from localdeploy.hub.proxy import forward
-
-        body = dict(routed[3]) if routed else body
-        body["model"] = routed[1] if routed else requested
-        return _with_headers(forward(hub_target, "chat", body), routed[2] if routed else {})
-    if request.stream:
-        return openai_stream_response(request)
-    payload, has_images = openai_request_to_local_payload(request)
-    result = run_local_request("vision" if has_images else "chat", payload)
-    if not result.get("success"):
-        return openai_error_response(result)
-    return openai_chat_completion_response(request, result)
+    return _serve(request.profile or request.model, "chat", request.model_dump(exclude_none=True))
 
 
 @app.post("/v1/messages", response_model=None)
 def anthropic_messages(request: Dict[str, Any]) -> Any:
-    from localdeploy.anthropic_api import messages_response
+    return _serve(request.get("model"), "messages", request)
 
+
+def _serve(requested: Any, api: str, body: Dict[str, Any]) -> Any:
+    """Pass a request to the engine that serves what it names, which is started on the first request, and its answer back
+    unchanged (streaming, tools and reasoning included)."""
+    from localdeploy.hub.proxy import NotServed, forward
     from localdeploy.hub.routing import Blocked, RoutingError
 
     try:
-        routed = _hub_route(request.get("model"), "messages", request)
-    except (RoutingError, Blocked) as exc:
-        return _routing_error(exc, anthropic=True)
-    hub_target = routed[0] if routed else _profile_passthrough(request.get("model"))
-    if hub_target:
-        from localdeploy.hub.proxy import forward
-
-        body = {**routed[3], "model": routed[1]} if routed else request
-        return _with_headers(forward(hub_target, "messages", body), routed[2] if routed else {})
-    return messages_response(request)
-
-
-def _profile_passthrough(model: Any) -> Optional[str]:
-    if not isinstance(model, str):
-        return None
-    from localdeploy.hub.proxy import profile_target
-
-    return profile_target(model)
+        dep_id, name, headers, body = _route(requested, api, body)
+    except (RoutingError, Blocked, NotServed) as exc:
+        return _not_routed(exc, api == "messages")
+    return _with_headers(forward(dep_id, api, {**body, "model": name}), headers)
 
 
 def _hub_target(model: Any) -> Optional[str]:
@@ -1991,160 +1717,12 @@ def _merge_tool_call_deltas(
             item["function"]["arguments"] = json.dumps(arguments, ensure_ascii=False)
 
 
-def _responses_stream_response(
-    request: OpenAIResponseRequest, chat_request: OpenAIChatCompletionRequest
-) -> StreamingResponse:
-    response_id = f"resp_localdeploy_{int(time.time() * 1000)}"
-    payload, has_images = openai_request_to_local_payload(chat_request)
-    prepared, error_response = prepare_request(
-        "vision" if has_images else "chat", payload, require_enabled=True
-    )
-
-    def emit_prepared() -> Iterator[str]:
-        started_response = {
-            "id": response_id,
-            "object": "response",
-            "created_at": int(time.time()),
-            "status": "in_progress",
-            "model": request.model,
-            "output": [],
-            "output_text": "",
-            "error": None,
-        }
-        yield _responses_sse("response.created", {"response": started_response})
-        yield _responses_sse("response.in_progress", {"response": started_response})
-        if error_response or prepared is None:
-            message = str((error_response or {}).get("error") or "Request preparation failed.")
-            failed = {**started_response, "status": "failed", "error": {"message": message}}
-            yield _responses_sse("response.failed", {"response": failed})
-            return
-
-        started = time.perf_counter()
-        content_chunks: List[str] = []
-        tool_state: Dict[int, Dict[str, Any]] = {}
-        metrics: Dict[str, Any] = {}
-        message_started = False
-        message_id = f"msg_{int(time.time() * 1000)}"
-        try:
-            for event in stream_ollama_events(prepared):
-                chunk = str(event.get("content") or "")
-                if chunk:
-                    if not message_started:
-                        message_started = True
-                        item = {
-                            "type": "message",
-                            "id": message_id,
-                            "role": "assistant",
-                            "status": "in_progress",
-                            "content": [],
-                        }
-                        yield _responses_sse(
-                            "response.output_item.added", {"output_index": 0, "item": item}
-                        )
-                        yield _responses_sse(
-                            "response.content_part.added",
-                            {
-                                "item_id": message_id,
-                                "output_index": 0,
-                                "content_index": 0,
-                                "part": {"type": "output_text", "text": "", "annotations": []},
-                            },
-                        )
-                    content_chunks.append(chunk)
-                    yield _responses_sse(
-                        "response.output_text.delta",
-                        {
-                            "item_id": message_id,
-                            "output_index": 0,
-                            "content_index": 0,
-                            "delta": chunk,
-                        },
-                    )
-                if event.get("tool_calls"):
-                    _merge_tool_call_deltas(tool_state, event["tool_calls"])
-                if isinstance(event.get("metrics"), dict):
-                    metrics.update(event["metrics"])
-        except Exception as exc:  # noqa: BLE001 - preserve the SSE error contract
-            _note_monitor_request(prepared, prepared["kind"], False, time.perf_counter() - started, error=str(exc))
-            failed = {**started_response, "status": "failed", "error": {"message": str(exc)}}
-            yield _responses_sse("response.failed", {"response": failed})
-            return
-
-        _note_monitor_request(prepared, prepared["kind"], True, time.perf_counter() - started, details={"metrics": metrics})
-        content = "".join(content_chunks)
-        result = {
-            "success": True,
-            "backend": prepared["backend"],
-            "profile": prepared["profile_name"],
-            "model": prepared["model"],
-            "response": content,
-            "tool_calls": [tool_state[index] for index in sorted(tool_state)],
-            "metrics": metrics,
-            "estimated_prompt_tokens": prepared["estimated_prompt_tokens"],
-        }
-        completed = _responses_payload(request, result, response_id=response_id)
-        for output_index, item in enumerate(completed["output"]):
-            if item["type"] == "message":
-                yield _responses_sse(
-                    "response.output_text.done",
-                    {
-                        "item_id": item["id"],
-                        "output_index": output_index,
-                        "content_index": 0,
-                        "text": content,
-                    },
-                )
-                yield _responses_sse(
-                    "response.content_part.done",
-                    {
-                        "item_id": item["id"],
-                        "output_index": output_index,
-                        "content_index": 0,
-                        "part": item["content"][0],
-                    },
-                )
-            else:
-                yield _responses_sse(
-                    "response.output_item.added", {"output_index": output_index, "item": item}
-                )
-                yield _responses_sse(
-                    "response.function_call_arguments.done",
-                    {
-                        "item_id": item["id"],
-                        "output_index": output_index,
-                        "arguments": item["arguments"],
-                    },
-                )
-            yield _responses_sse(
-                "response.output_item.done", {"output_index": output_index, "item": item}
-            )
-        yield _responses_sse("response.completed", {"response": completed})
-
-    def emit() -> Iterator[str]:
-        if error_response or prepared is None:
-            yield from emit_prepared()
-            return
-        _note_monitor_request_started(prepared)
-        try:
-            yield from emit_prepared()
-        finally:
-            try:
-                from .control import monitor as monitor_mod
-
-                monitor_mod.note_request_end(prepared.get("model"), prepared.get("_monitor_request_id"))
-            except Exception:
-                pass
-
-    return ClosingStreamingResponse(emit(), media_type="text/event-stream")
-
-
-def _responses_hub(request: OpenAIResponseRequest, chat_request: OpenAIChatCompletionRequest, dep_id: str,
-                   name: Optional[str] = None) -> Any:
-    """Translate Responses requests through the hub's guarded chat proxy."""
+def _responses_answer(request: OpenAIResponseRequest, chat_request: OpenAIChatCompletionRequest, dep_id: str, name: str) -> Any:
+    """Ask as a chat request and answer in the Responses API's shape."""
     from localdeploy.hub.proxy import forward
 
     body = chat_request.model_dump(exclude_none=True)
-    body["model"] = name or request.profile or request.model  # as /v1/chat/completions names it (errors, request log)
+    body["model"] = name  # as /v1/chat/completions names it (errors, request log)
     body["stream"] = request.stream
     if request.stream:
         # Engines report token usage on a stream only when asked, and Responses clients track context with it.
@@ -2248,28 +1826,17 @@ def _responses_hub(request: OpenAIResponseRequest, chat_request: OpenAIChatCompl
 
 @app.post("/v1/responses", response_model=None)
 def openai_responses(request: OpenAIResponseRequest) -> Any:
+    from localdeploy.hub.proxy import NotServed
     from localdeploy.hub.routing import Blocked, RoutingError
 
     chat_request = _responses_chat_request(request)
-    requested = request.profile or request.model
     try:
-        routed = _hub_route(requested, "responses", request.model_dump(exclude_none=True))
-    except (RoutingError, Blocked) as exc:
-        return _routing_error(exc)
-    hub_target = routed[0] if routed else _profile_passthrough(requested)
-    if routed and routed[3].get("chat_template_kwargs"):  # the router turned reasoning on or off
-        chat_request = chat_request.model_copy(update={"chat_template_kwargs": routed[3]["chat_template_kwargs"]})
-    if hub_target:
-        return _with_headers(_responses_hub(request, chat_request, hub_target, routed[1] if routed else None),
-                             routed[2] if routed else {})
-    if request.stream:
-        return _responses_stream_response(request, chat_request)
-    payload, has_images = openai_request_to_local_payload(chat_request)
-    result = run_local_request("vision" if has_images else "chat", payload)
-    if not result.get("success"):
-        return openai_error_response(result)
-    response = _responses_payload(request, result)
-    return response
+        dep_id, name, headers, body = _route(request.profile or request.model, "responses", request.model_dump(exclude_none=True))
+    except (RoutingError, Blocked, NotServed) as exc:
+        return _not_routed(exc)
+    if body.get("chat_template_kwargs"):  # the router turned reasoning on or off
+        chat_request = chat_request.model_copy(update={"chat_template_kwargs": body["chat_template_kwargs"]})
+    return _with_headers(_responses_answer(request, chat_request, dep_id, name), headers)
 
 
 def parse_scalar(value: Any) -> Any:

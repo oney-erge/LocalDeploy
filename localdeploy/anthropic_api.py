@@ -1,27 +1,20 @@
-"""Subset of the Anthropic Messages protocol for profiles, translated to and from the OpenAI chat route."""
+"""The Anthropic Messages API for engines that only speak OpenAI's: translated to a chat request and back."""
 from __future__ import annotations
 
 import json
 import uuid
-from typing import Any, Dict, Iterator
+from typing import Any, Callable, Dict, Iterator
 
-from fastapi.responses import JSONResponse, StreamingResponse
-
-
-def _error(message: str, status: int = 400) -> JSONResponse:
-    return JSONResponse(status_code=status, content={"type": "error", "error": {"type": "invalid_request_error", "message": message}})
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 
-def messages_response(body: Dict[str, Any]) -> Any:
-    from .server import OpenAIChatCompletionRequest, openai_chat_completions
-    # Names and Strata profiles never reach this adapter: the gateway forwards them to their engine first.
+def through_chat(body: Dict[str, Any], ask: Callable[[Dict[str, Any]], Response]) -> Response:
+    """Answer ``body``, a Messages request, with ``ask``, which takes a chat request and answers in OpenAI's shape."""
+    from .hub.proxy import error_response, error_text
+
     try:
-        if not isinstance(body.get("model"), str) or not isinstance(body.get("max_tokens"), int):
-            raise ValueError("model and integer max_tokens are required.")
         if not isinstance(body.get("messages"), list):
             raise ValueError("messages must be an array.")
-        if body.get("thinking") and body["thinking"].get("type") != "disabled":
-            raise ValueError("Anthropic extended thinking is not supported by this adapter.")
         system = body.get("system")
         if isinstance(system, list):
             if any(part.get("type") != "text" for part in system):
@@ -47,6 +40,8 @@ def messages_response(body: Dict[str, Any]) -> Any:
                     if source.get("type") != "base64":
                         raise ValueError("Only base64 images are supported.")
                     parts.append({"type": "image_url", "image_url": {"url": f"data:{source.get('media_type', 'image/png')};base64,{source.get('data', '')}"}})
+                elif kind in ("thinking", "redacted_thinking") and role == "assistant":
+                    continue  # what the model thought earlier is not part of the conversation in the chat API
                 elif kind == "tool_use" and role == "assistant":
                     calls.append({"id": block.get("id"), "type": "function", "function": {
                         "name": block.get("name"), "arguments": json.dumps(block.get("input", {}))}})
@@ -73,33 +68,36 @@ def messages_response(body: Dict[str, Any]) -> Any:
                 raise ValueError("Only custom tools with an input_schema are supported.")
             tools.append({"type": "function", "function": {"name": tool["name"],
                           "description": tool.get("description", ""), "parameters": tool["input_schema"]}})
-        tool_choice = (body.get("tool_choice") or {}).get("type", "auto")
-        if tool_choice not in {"auto", "none"}:
-            raise ValueError("Only auto and none tool choices are supported.")
-        request = OpenAIChatCompletionRequest(model=body["model"], messages=messages, tools=tools,
-                    tool_choice=tool_choice, max_tokens=body["max_tokens"], temperature=body.get("temperature"),
-                    top_p=body.get("top_p"), stream=False)
-        result = openai_chat_completions(request)
-        if isinstance(result, JSONResponse):
-            parsed = json.loads(result.body)
-            return _error(parsed.get("error", {}).get("message", "LocalDeploy request failed"), result.status_code)
+        choice = body.get("tool_choice") or {}
+        request = {"model": body.get("model"), "messages": messages, "stream": False, **{
+            key: value for key, value in (("max_tokens", body.get("max_tokens")), ("temperature", body.get("temperature")),
+                                          ("top_p", body.get("top_p")), ("stop", body.get("stop_sequences"))) if value is not None}}
+        if tools:
+            request.update(tools=tools, tool_choice={"any": "required", "tool": {"type": "function", "function": {"name": choice.get("name")}}}.get(
+                choice.get("type"), choice.get("type") or "auto"))
+        if (body.get("thinking") or {}).get("type") == "disabled":
+            request["chat_template_kwargs"] = {"enable_thinking": False}
+        answer = ask(request)
+        if answer.status_code >= 400:
+            return error_response(answer.status_code, error_text(answer), True)
+        result = json.loads(answer.body)
         message = result["choices"][0]["message"]
         content = []
         if message.get("content"):
             content.append({"type": "text", "text": message["content"]})
-        for call in message.get("tool_calls", []):
+        for call in message.get("tool_calls") or []:
             content.append({"type": "tool_use", "id": call["id"], "name": call["function"]["name"],
                             "input": json.loads(call["function"]["arguments"])})
         stop = "tool_use" if message.get("tool_calls") else ("max_tokens" if result["choices"][0]["finish_reason"] == "length" else "end_turn")
-        usage = result.get("usage", {})
+        usage = result.get("usage") or {}
         response = {"id": "msg_" + uuid.uuid4().hex, "type": "message", "role": "assistant",
-                    "model": body["model"], "content": content, "stop_reason": stop, "stop_sequence": None,
+                    "model": body.get("model"), "content": content, "stop_reason": stop, "stop_sequence": None,
                     "usage": {"input_tokens": usage.get("prompt_tokens", 0), "output_tokens": usage.get("completion_tokens", 0)}}
-    except (ValueError, TypeError, AttributeError, KeyError) as exc:
-        return _error(str(exc))
+    except (ValueError, TypeError, AttributeError, KeyError, IndexError) as exc:
+        return error_response(400, str(exc), True)
 
     if not body.get("stream"):
-        return response
+        return JSONResponse(response)
 
     # The backend is called non-streaming for this adapter. Emit valid
     # SSE events after generation, including tool-use blocks and token usage.

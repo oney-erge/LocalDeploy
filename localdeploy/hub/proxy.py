@@ -16,7 +16,7 @@ import requests
 from fastapi.responses import JSONResponse, Response
 
 from ..streaming import ClosingStreamingResponse
-from ..utils import env_int, is_loopback_url, prompt_guard_chars
+from ..utils import env_int, is_loopback_url, prompt_guard_chars, require_gpu_only
 from . import config, scheduler, state
 from .engines import EngineError, get as get_engine
 
@@ -84,15 +84,6 @@ def one_system_message(messages: List[Any]) -> List[Any]:
 _TAIL = 8192  # the end of an answer, where engines put usage and timings
 
 
-def _thinking_off_for_ollama(body: Dict[str, Any]) -> None:
-    """Ollama's OpenAI API ignores llama.cpp's switch (chat_template_kwargs.enable_thinking) and keeps thinking; its own
-    is reasoning_effort "none". Only "off" is translated: asking a model that cannot think to think makes Ollama refuse."""
-    kwargs = body.get("chat_template_kwargs")
-    asked_off = isinstance(kwargs, dict) and kwargs.get("enable_thinking") is False
-    if asked_off and not body.get("reasoning_effort") and not body.get("reasoning"):
-        body["reasoning_effort"] = "none"
-
-
 def _relay(upstream: requests.Response, stream: bool, extra_headers: Optional[Dict[str, str]] = None,
            done: Optional[Callable[[bool], None]] = None, tail_to: Optional[Callable[[bytes], None]] = None) -> Response:
     """Pass an engine's answer through unchanged: server-sent events as they arrive, or the body as it is.
@@ -146,25 +137,47 @@ def error_message(value: Any, fallback: str = "The model request failed.") -> st
 
 def error_text(response: Response) -> str:
     """Why ``forward`` answered with an error."""
-    text = bytes(response.body).decode("utf-8", "replace")
+    return _message_in(response.body)
+
+
+def _message_in(body: Any) -> str:
+    text = bytes(body).decode("utf-8", "replace")
     try:
         return error_message(json.loads(text))
     except ValueError:
         return text[:2000] or "The model request failed."
 
 
-def profile_target(model: Optional[str]) -> Optional[str]:
-    """The profile-backed deployment that serves ``model``. Ollama's profiles still have LocalDeploy's own request path,
-    which sends a context and options with each request."""
-    if not isinstance(model, str) or not model:
-        return None
-    from api_server import load_config, profile_for_openai_model
+class NotServed(Exception):
+    """Nothing here answers for the model a request names. The message says what to do."""
 
-    name, unknown = profile_for_openai_model(load_config(), model)
-    profile = (load_config().get("profiles") or {}).get(name) or {}
+    def __init__(self, message: str, status: int = 404) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+def profile_target(model: Optional[str]) -> str:
+    """The deployment for a request that names no hub name: a profile, by its name or its model; the default profile when
+    the request names none; or a model that is in Ollama, by its tag."""
+    from api_server import load_config, profile_for_openai_model, resolve_profile
+
+    from ..backends import decision
+    from ..backends.ollama import full_tag
+    from .engines.ollama import installed
+
+    asked = model if isinstance(model, str) else ""
+    settings = load_config()
+    name, unknown = profile_for_openai_model(settings, asked)
+    profile = (settings.get("profiles") or {}).get(name) or {}
     backend = str(profile.get("backend") or "ollama").lower()
-    if backend in ("ollama", "decision") or (unknown and profile.get("managed")):
-        return None
+    if unknown and (backend in ("ollama", decision.DECISION_BACKEND) or profile.get("managed") or not profile):
+        if installed(asked):
+            return config.OLLAMA_MODEL + full_tag(asked)
+        raise NotServed(f"Model '{asked}' is not available here. GET /v1/models lists what is; `ollama pull {asked}` adds a model of Ollama's.")
+    if not profile:
+        raise NotServed(str(resolve_profile(settings, {"profile": name})[2]))
+    if backend == decision.DECISION_BACKEND:
+        raise NotServed(f"'{name}' is a decision model. It answers typed questions at POST /v1/systemone and does not generate text.", 400)
     return name
 
 
@@ -196,13 +209,30 @@ def response_format_instruction(response_format: Dict[str, Any]) -> str:
         "Return only valid JSON when possible. Do not use markdown or code fences. "
         f"Response format request: {json.dumps(response_format, ensure_ascii=False)}"
     )
-_LOCAL_ONLY = {"profile", "context_limit", "safe_mode", "allow_clamp", "timeout_seconds"}
+
+
+_LOCAL_ONLY = {"profile", "context_limit", "safe_mode", "allow_clamp", "timeout_seconds", "keep_alive"}
 _PATHS = {"chat": "/v1/chat/completions", "messages": "/v1/messages", "embeddings": "/v1/embeddings", "rerank": "/v1/rerank",
           "decide": "/v1/systemone"}
 _KIND_FOR = {"chat": "chat", "messages": "chat", "embeddings": "embed", "rerank": "rerank", "decide": "decision"}
 
 
-def _error(status: int, message: str, anthropic: bool = False, code: str = "localdeploy_error") -> JSONResponse:
+_CONTEXT_OVERFLOW_TERMS = (
+    "context length", "context window", "context size", "context_length_exceeded",
+    "prompt is too long", "exceed_context_size", "input is too long",
+)
+_TOO_LONG = "Maximum context length exceeded"
+
+
+def _overflows(message: str) -> bool:
+    """Whether an error says that the conversation does not fit the model's context window."""
+    return any(term in message.lower() for term in _CONTEXT_OVERFLOW_TERMS)
+
+
+def error_response(status: int, message: str, anthropic: bool = False, code: str = "localdeploy_error") -> JSONResponse:
+    if _overflows(message):  # in the words agents know: they shorten the conversation and go on, instead of failing
+        status, code = 400, "context_length_exceeded"
+        message = f"{'prompt is too long' if anthropic else _TOO_LONG}: {message.removeprefix(f'{_TOO_LONG}: ')}"
     if anthropic:
         return JSONResponse(status_code=status, content={"type": "error", "error": {"type": "api_error" if status >= 500 else "invalid_request_error", "message": message}})
     return JSONResponse(status_code=status, content={"error": {"message": message, "type": "localdeploy_error", "param": None, "code": code}})
@@ -267,54 +297,76 @@ def forward(dep_id: str, api: str, body: Dict[str, Any]) -> Response:
     try:
         dep = config.get_deployment(dep_id)
     except EngineError as exc:
-        return _error(404, str(exc), anthropic)
+        return error_response(404, str(exc), anthropic)
     engine = get_engine(dep["engine"])
     want_kind = _KIND_FOR[api]
     if dep.get("kind", "chat") != want_kind:
-        return _error(400, f"'{body.get('model')}' is a {dep.get('kind', 'chat')} model; this endpoint needs a {want_kind} model.", anthropic)
+        return error_response(400, f"'{body.get('model')}' is a {dep.get('kind', 'chat')} model; this endpoint needs a {want_kind} model.", anthropic)
     if anthropic and not engine.supports_anthropic:
-        return _error(501, f"{engine.title} has no Anthropic Messages API; use /v1/chat/completions for '{body.get('model')}'.", anthropic)
+        from ..anthropic_api import through_chat
+
+        return through_chat(body, lambda chat: forward(dep_id, "chat", chat))
+    if api in ("chat", "messages") and not (isinstance(body.get("messages"), list) and body["messages"]):
+        return error_response(400, "messages must be a list with at least one message.", anthropic)
+    if dep["engine"] == "ollama" and require_gpu_only():
+        return error_response(400, "GPU-only mode is enabled; refusing to call Ollama, which may run a model on the CPU.", anthropic)
     if dep.get("source") == "profile":
         from api_server import load_config, resolve_profile
 
         refused = resolve_profile(load_config(), {"profile": dep_id})[2]
         if refused:
-            return _error(404 if "disabled" in refused else 400, refused, anthropic)
+            return error_response(404 if "disabled" in refused else 400, refused, anthropic)
     if dep["engine"] == "strata":
         from ..utils import enable_strata
 
         if not enable_strata():
-            return _error(404, "The Strata backend is disabled. Set ENABLE_STRATA=true.", anthropic)
+            return error_response(404, "The Strata backend is disabled. Set ENABLE_STRATA=true.", anthropic)
     allowed = limits(dep)
     profile = dep.get("profile") or {}
     if api in ("chat", "messages", "decide"):
         size = (_text_size(body.get("state")) + _text_size(body.get("questions")) if api == "decide" else
                 _text_size(body.get("messages")) + _text_size(body.get("system")) + _text_size(body.get("tools")))
         if size > allowed["prompt_chars"]:
-            return _error(400, f"Prompt is too large: {size} characters exceeds configured limit {allowed['prompt_chars']} "
+            return error_response(400, f"Prompt is too large: {size} characters exceeds configured limit {allowed['prompt_chars']} "
                                f"({allowed['set_by']}).", anthropic)
         schema, most = len(json.dumps(body.get("response_format") or "")), env_int("GLOBAL_MAX_RESPONSE_SCHEMA_CHARS", 0)
         if most and schema > most:
-            return _error(400, f"Response schema is too large: {schema} characters exceeds configured limit {most} "
+            return error_response(400, f"Response schema is too large: {schema} characters exceeds configured limit {most} "
                                "(GLOBAL_MAX_RESPONSE_SCHEMA_CHARS in .env).", anthropic)
         refused = _image_problem(body.get("messages"), allowed["images"])
         if refused:
-            return _error(400, refused, anthropic)
+            return error_response(400, refused, anthropic)
+    started = time.monotonic()
+    name = str(body.get("model") or dep_id)
+    counted = _count_in(dep)
+
+    def failed(status: int, message: str, code: str = "localdeploy_error") -> Response:
+        """An answer that never came from the engine, noted in the request log like the ones that did."""
+        _count_out(dep, counted)
+        _record(dep, name, api, time.monotonic() - started, error=message)
+        answer = error_response(status, message, anthropic, code)
+        answer.headers["X-LocalDeploy-Deployment"] = dep_id
+        return answer
+
     try:
         # A lease keeps the deployment from being evicted, idle-stopped or switched until the answer is passed on.
-        run = scheduler.acquire(dep_id, reason=f"request for {body.get('model')}")
+        run = scheduler.acquire(dep_id, reason=f"request for {name}")
     except scheduler.NoRoom as exc:
-        return _error(503, f"Cannot load '{body.get('model')}': {exc}", anthropic, "no_room")
+        return failed(503, f"Cannot load '{name}': {exc}", "no_room")
     except EngineError as exc:
-        return _error(503, f"Cannot load '{body.get('model')}': {exc}", anthropic, "load_failed")
+        return failed(503, f"Cannot load '{name}': {exc}", "load_failed")
+    except Exception:
+        _count_out(dep, counted)
+        raise
     try:
         base = engine.base_url(dep, run).rstrip("/")
     except Exception:
         scheduler.release(dep_id)
+        _count_out(dep, counted)
         raise
     if not is_loopback_url(base):
         scheduler.release(dep_id)
-        return _error(400, f"Refusing non-local engine URL {base}.", anthropic)
+        return failed(400, f"Refusing non-local engine URL {base}.")
     try:
         upstream_body = {k: v for k, v in body.items() if k not in _LOCAL_ONLY}
         requested = upstream_body.get("model")
@@ -341,8 +393,7 @@ def forward(dep_id: str, api: str, body: Dict[str, Any]) -> Response:
             system, upstream_body["messages"] = split_system(upstream_body["messages"])
             if system:
                 upstream_body["system"] = "\n\n".join(filter(None, (_text_of(upstream_body.get("system")), system)))
-        if dep["engine"] == "ollama" and api in ("chat", "responses"):
-            _thinking_off_for_ollama(upstream_body)
+        engine.adapt(upstream_body, api)
         clamped = None
         cap = allowed["output_tokens"]
         if cap and api == "chat" and not (upstream_body.get("max_tokens") or upstream_body.get("max_completion_tokens")):
@@ -361,28 +412,47 @@ def forward(dep_id: str, api: str, body: Dict[str, Any]) -> Response:
                                      allow_redirects=False)
         except requests.ConnectionError:
             scheduler.release(dep_id)  # nothing answered, so nothing is running for this request
-            return _error(503, f"{engine.title} is not answering at {base} for '{requested}'.", anthropic, "engine_down")
+            return failed(503, f"{engine.title} is not answering at {base} for '{name}'.", "engine_down")
         except requests.Timeout:
             scheduler.release(dep_id, uncertain=True)  # the engine may still be generating
-            return _error(504, f"{engine.title} did not answer in time.", anthropic, "engine_timeout")
+            return failed(504, f"{engine.title} did not answer in time.", "engine_timeout")
         extra = {"X-LocalDeploy-Deployment": dep_id, "X-LocalDeploy-Backend": dep["engine"]}
         if clamped:
             extra["X-LocalDeploy-Max-Tokens-Clamped"] = str(clamped)
     except Exception as exc:
         scheduler.release(dep_id, scheduler.lost_answer(exc))
+        _count_out(dep, counted)
         raise
-    started = time.monotonic()
+    asked = time.monotonic()
     tail = {"bytes": b""}
 
     def finished(uncertain: bool) -> None:
         scheduler.release(dep_id, uncertain)
-        _record(dep, str(requested or dep_id), api, upstream.ok and not uncertain, time.monotonic() - started, tail["bytes"])
+        _count_out(dep, counted)
+        error = "The connection to the model server was lost." if uncertain else None if upstream.ok else _message_in(tail["bytes"])
+        _record(dep, name, api, time.monotonic() - asked, tail["bytes"], error)
 
-    return _relay(upstream, stream, extra, done=finished, tail_to=lambda data: tail.__setitem__("bytes", data))
+    answer = _relay(upstream, stream, extra, done=finished, tail_to=lambda data: tail.__setitem__("bytes", data))
+    if not upstream.ok and _overflows(_message_in(answer.body)):
+        return error_response(400, _message_in(answer.body), anthropic)
+    return answer
 
 
-def _record(dep: Dict[str, Any], name: str, api: str, ok: bool, elapsed: float, tail: bytes) -> None:
-    """Put a request through a name in the Monitor's request log (numbers only, like every other request there)."""
+def _count_in(dep: Dict[str, Any]) -> Any:
+    """The Monitor shows how many requests each model is answering."""
+    from ..control import monitor
+
+    return monitor.note_request_start(str(dep.get("model") or ""))
+
+
+def _count_out(dep: Dict[str, Any], counted: Any) -> None:
+    from ..control import monitor
+
+    monitor.note_request_end(str(dep.get("model") or ""), counted)
+
+
+def _record(dep: Dict[str, Any], name: str, api: str, elapsed: float, tail: bytes = b"", error: Optional[str] = None) -> None:
+    """Put a request in the Monitor's request log (numbers only, and why it failed)."""
     try:
         from ..control import monitor
 
@@ -391,7 +461,7 @@ def _record(dep: Dict[str, Any], name: str, api: str, ok: bool, elapsed: float, 
         speed = re.findall(r'"predicted_per_second"\s*:\s*([\d.]+)', text)
         out_tokens = int(tokens[-1]) if tokens else None
         tps = float(speed[-1]) if speed else (out_tokens / elapsed if out_tokens and elapsed > 0 else None)
-        monitor.record_request(profile=name, model=str(dep.get("model") or ""), backend=dep.get("engine"), kind=api, success=ok,
+        monitor.record_request(profile=name, model=str(dep.get("model") or ""), backend=dep.get("engine"), kind=api, success=not error, error=error,
                                elapsed_seconds=elapsed, metrics={"eval_count": out_tokens, "tokens_per_second": tps},
                                context_limit=dep.get("context"))
     except Exception:  # noqa: BLE001 - the log must never break an answer

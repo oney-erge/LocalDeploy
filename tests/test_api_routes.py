@@ -1,7 +1,6 @@
 """HTTP-level tests using FastAPI's TestClient. No external services required."""
 from __future__ import annotations
 
-import json
 
 import pytest
 
@@ -74,64 +73,6 @@ def test_profiles_endpoint_returns_default() -> None:
     assert body["success"] is True
     assert body["default_profile"] is not None
     assert isinstance(body["profiles"], dict)
-
-
-def test_streaming_endpoint_returns_sse_on_validation_error() -> None:
-    # Oversized prompt fails validation before backend is called; we should still
-    # see a valid SSE stream that delivers the error and a [DONE] terminator.
-    response = client.post(
-        "/v1/chat/completions",
-        json={
-            "model": "gemma3_4b_ollama_safe",
-            "messages": [{"role": "user", "content": "x" * 50_000}],
-            "stream": True,
-        },
-    )
-    assert response.status_code == 200
-    assert response.headers["content-type"].startswith("text/event-stream")
-    body = response.text
-    assert "data: " in body
-    assert "[DONE]" in body
-
-
-@pytest.mark.parametrize("enable_thinking", [True, False])
-def test_ollama_profile_applies_thinking_control_and_streams_reasoning(monkeypatch, enable_thinking) -> None:
-    from localdeploy.backends import ollama
-
-    class OllamaStream:
-        ok = True
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc):
-            return None
-
-        def iter_lines(self):
-            if enable_thinking:
-                yield b'{"message":{"thinking":"One plus one."},"done":false}'
-            yield b'{"message":{"content":"Two."},"done":false}'
-            yield b'{"done":true,"done_reason":"length"}'
-
-    def post(url, *, json, timeout, stream):
-        assert url.endswith("/api/chat")
-        assert json["think"] is enable_thinking
-        return OllamaStream()
-
-    monkeypatch.setattr(ollama.requests, "post", post)
-    response = client.post("/v1/chat/completions", json={
-        "model": "gemma3_4b_ollama_safe",
-        "messages": [{"role": "user", "content": "What is one plus one?"}],
-        "stream": True,
-        "chat_template_kwargs": {"enable_thinking": enable_thinking},
-    })
-    assert '"finish_reason": "error"' not in response.text, response.text
-    chunks = [json.loads(line.removeprefix("data: "))["choices"][0]
-              for line in response.text.splitlines() if line.startswith("data: {")]
-    deltas = [choice["delta"] for choice in chunks]
-    assert ({"reasoning_content": "One plus one."} in deltas) is enable_thinking
-    assert {"content": "Two."} in deltas
-    assert chunks[-1]["finish_reason"] == "length"
 
 
 def test_native_chat_request_schema_has_no_stream_field() -> None:

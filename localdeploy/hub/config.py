@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import shutil
 import threading
 import time
@@ -107,7 +108,7 @@ def _profile_deployment(name: str, profile: Dict[str, Any]) -> Dict[str, Any]:
     backend = str(profile.get("backend") or "ollama").lower()
     dep: Dict[str, Any] = {
         "id": name, "engine": backend, "kind": "chat", "source": "profile", "profile_name": name,
-        "title": profile.get("description") or name, "context": profile.get("context_limit") or profile.get("num_ctx"),
+        "title": profile.get("description") or name, "context": _profile_context(profile, backend),
         "enabled": bool(profile.get("enabled", False)),
     }
     if backend == "strata":
@@ -121,7 +122,7 @@ def _profile_deployment(name: str, profile: Dict[str, Any]) -> Dict[str, Any]:
             dep["ttl_minutes"] = 0  # a managed profile stays loaded until it is stopped, switched or evicted for room
         if profile.get("port"):
             dep["port"] = int(profile["port"])
-    elif backend in _EXTERNAL_BACKENDS:
+    elif backend in _EXTERNAL_BACKENDS or _another_ollama(profile, backend):
         # A server someone else runs (a llama-server started by hand, LM Studio, vLLM, Docker Model Runner, ...):
         # reached at the profile's URL, never started or stopped by LocalDeploy.
         dep.update({"engine": "external", "model": profile.get("model_id"),
@@ -133,6 +134,17 @@ def _profile_deployment(name: str, profile: Dict[str, Any]) -> Dict[str, Any]:
     return dep
 
 
+def _profile_context(profile: Dict[str, Any], backend: str) -> Optional[int]:
+    limits = [profile.get("context_limit") or profile.get("num_ctx"), profile.get("safe_context_limit") if backend == "ollama" else None]
+    return min((int(limit) for limit in limits if limit), default=None)
+
+
+def _another_ollama(profile: Dict[str, Any], backend: str) -> bool:
+    """LocalDeploy manages one Ollama, the one at OLLAMA_BASE_URL. A profile can name a second one at an address of its own."""
+    own = os.getenv("OLLAMA_BASE_URL") or "http://127.0.0.1:11434"
+    return backend == "ollama" and bool(profile.get("base_url")) and _port_of(_profile_base_url(profile, backend)) != _port_of(own)
+
+
 def _profile_request_fields(profile: Dict[str, Any], backend: str) -> Dict[str, Any]:
     """What a profile says about requests rather than about the model: its limits, and what is sent when a client is silent."""
     fields = {k: profile[k] for k in ("max_prompt_chars", "max_output_tokens", "max_images", "timeout_seconds", "supports_vision")
@@ -140,8 +152,8 @@ def _profile_request_fields(profile: Dict[str, Any], backend: str) -> Dict[str, 
     defaults = {k: profile[k] for k in ("temperature", "top_p", "repeat_penalty") if profile.get(k) is not None}
     if backend == "llamacpp":
         fields["describe_schema"] = True
-        if isinstance(profile.get("think"), bool):
-            defaults["chat_template_kwargs"] = {"enable_thinking": profile["think"]}
+    if backend in ("llamacpp", "ollama") and isinstance(profile.get("think"), bool):
+        defaults["chat_template_kwargs"] = {"enable_thinking": profile["think"]}
     return {**fields, "request_defaults": defaults}
 
 
@@ -246,11 +258,27 @@ def deployments(include_disabled_profiles: bool = False) -> Dict[str, Dict[str, 
     return out
 
 
+OLLAMA_MODEL = "ollama:"  # what the id of a model starts with that is in Ollama and that nobody set up
+
+
+def _ollama_model(dep_id: str) -> Dict[str, Any]:
+    """A model of Ollama's under its tag. It runs with the settings of the default profile when that is an Ollama model too."""
+    settings = load_full()
+    default = (settings.get("profiles") or {}).get(os.getenv("DEFAULT_MODEL_PROFILE") or settings.get("default_profile")) or {}
+    inherited = {} if str(default.get("backend") or "ollama").lower() != "ollama" else {
+        k: v for k, v in default.items() if k not in ("description", "supports_vision", "base_url")}
+    tag = dep_id[len(OLLAMA_MODEL):]
+    return {**_profile_deployment(dep_id, {**inherited, "backend": "ollama", "model_id": tag, "enabled": True}),
+            "source": "installed", "title": tag, "profile_name": None}
+
+
 def get_deployment(dep_id: str) -> Dict[str, Any]:
     deps = deployments(include_disabled_profiles=True)
-    if dep_id not in deps:
-        raise EngineError(f"Unknown deployment '{dep_id}'.")
-    return deps[dep_id]
+    if dep_id in deps:
+        return deps[dep_id]
+    if dep_id.startswith(OLLAMA_MODEL):
+        return _ollama_model(dep_id)
+    raise EngineError(f"Unknown deployment '{dep_id}'.")
 
 
 def names() -> Dict[str, str]:

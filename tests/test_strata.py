@@ -382,13 +382,6 @@ def test_legacy_chat_route_and_models_listing_use_strata(config_file):
         assert client.get("/health").json()["strata"]["base_url"]
 
 
-def test_ollama_requests_are_unaffected(monkeypatch):
-    """Preserve existing behavior: a plain Ollama profile keeps LocalDeploy's own request path."""
-    from localdeploy.hub.proxy import profile_target
-
-    assert profile_target("gemma3_4b_ollama_safe") is None
-
-
 # ---------------------------------------------------------------- benchmark --
 
 def test_stream_chat_measures_ttft_and_tokens():

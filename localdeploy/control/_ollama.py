@@ -10,13 +10,14 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 import requests
 
-from ..backends.ollama import full_tag, model_tag, without_context_tags
+from ..backends.ollama import full_tag, model_tag, without_own_tags
 from ..machine import loopback
 from ..utils import BackendCallError, is_loopback_url, strip_trailing_slash
 
@@ -34,9 +35,9 @@ def base_url() -> str:
 
 
 def list_installed() -> Tuple[List[Dict[str, Any]], Optional[str]]:
-    """Installed models via /api/tags, without LocalDeploy's context tags. Returns ([], error) when unreachable."""
+    """Installed models via /api/tags, without the tags LocalDeploy makes for its deployments. Returns ([], error) when unreachable."""
     tags, error = _list_tags()
-    shown = set(without_context_tags(str(tag["name"]) for tag in tags))
+    shown = set(without_own_tags(str(tag["name"]) for tag in tags))
     return [tag for tag in tags if str(tag["name"]) in shown], error
 
 
@@ -208,10 +209,25 @@ def unload_all() -> Tuple[int, Optional[str]]:
     return unloaded, None
 
 
-def set_context(model: str, context: int, tag: str) -> None:
-    """Make ``tag`` the same model with its own context window. Ollama shares the files, so this takes milliseconds."""
+def installed(tag: str) -> bool:
+    """Whether the running Ollama has this tag, LocalDeploy's own ones included."""
+    return full_tag(tag) in {str(found["name"]) for found in _list_tags()[0]}
+
+
+def weights(tag: str) -> Optional[str]:
+    """The file a model runs from ("sha256-..."), as the running Ollama tells it."""
+    try:
+        response = requests.post(f"{base_url()}/api/show", json={"model": tag}, timeout=(CONNECT_SECONDS, 5))
+        found = re.search(r"^FROM .*?(sha256-[0-9a-f]+)", str(response.json().get("modelfile") or ""), re.MULTILINE)
+    except (BackendCallError, requests.RequestException, ValueError):
+        return None
+    return found[1] if found else None
+
+
+def set_parameters(model: str, parameters: Dict[str, Any], tag: str) -> None:
+    """Make ``tag`` the same model with these parameters. Ollama shares the files, so this takes milliseconds."""
     response = requests.post(f"{base_url()}/api/create", timeout=60, json={
-        "model": tag, "from": model, "parameters": {"num_ctx": int(context)}, "stream": False})
+        "model": tag, "from": model, "parameters": parameters, "stream": False})
     response.raise_for_status()
 
 

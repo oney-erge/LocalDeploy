@@ -19,16 +19,23 @@ All notable changes to this project should be documented here.
 - **A model runs with the context window you set.** Ollama takes no context with a request on its OpenAI and Anthropic APIs,
   so a deployment set to 32,768 tokens ran with Ollama's own default (4,096 in our test) and refused a longer prompt, such as
   a coding agent's first message. LocalDeploy now gives such a deployment a tag of its own in Ollama, which shares the
-  model's files.
+  model's files. A repeat penalty works the same way.
+- **Two models made from the same files** (your own Modelfile on a model you also use) no longer wait for each other.
 - **Apps that speak Ollama's API get what other apps get.** Everything else in the gateway stood still while a model was loading
   for one of them; a model could be replaced in the middle of its answer; the request limits and the Monitor's log did
   not know about these requests; and a problem was an unexplained error 500.
 
 ### Profiles
 
-- **Profiles on llama.cpp and on servers you run yourself take the same path as names.** They had one of their own, which
-  dropped pictures without saying so (the model answered without having seen them), sent a whole conversation as one
-  message, ignored `think`, and held a streamed answer back until it was complete.
+- **Profiles take the same path as names, on every engine.** They had one of their own. For llama.cpp and servers you run
+  yourself it dropped pictures without saying so (the model answered without having seen them), sent a whole conversation as
+  one message, ignored `think`, and held a streamed answer back until it was complete. For Ollama it reported an answer cut
+  off at the token limit as finished, and could not stream on the Anthropic API.
+- **The Anthropic API works with every engine**, also for names on vLLM or on a server of your own, which answered "501".
+- **A conversation that is too long is reported in the words agents know**, for names too, so they shorten it and go on.
+- **Ollama profiles, what is different:** a request's `context_limit`, `keep_alive` and `repeat_penalty` no longer change how
+  the model runs on the OpenAI API (the profile's values do; `/chat` still takes them), a `max_tokens` above the profile's
+  limit is shortened instead of refused, and answers no longer carry a `localdeploy` block.
 - **A limit on the length of answers also holds for a request that names none.** `GLOBAL_MAX_OUTPUT_TOKENS` only shortened
   what a client asked for.
 

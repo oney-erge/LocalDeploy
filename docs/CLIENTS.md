@@ -164,8 +164,7 @@ Use base URL `http://127.0.0.1:8000/v1` and any API key (or the LocalDeploy toke
 
 LocalDeploy never runs tools. The model proposes tool calls; the app runs them and sends the results back.
 
-- **Names and Strata profiles:** requests pass through unchanged, with streaming, tools and `reasoning_content`.
-- **Ollama profiles:** requests are translated to Ollama's native API, which is how each profile's own context size and options are applied.
+Requests for names and for profiles take the same path: they pass through to the engine, with streaming, tools and `reasoning_content`, and what the deployment or the profile sets is used where the app says nothing.
 
 Prompt text, tool definitions and tool history all count against the prompt limit; an oversized `max_tokens` is shortened, and the `X-LocalDeploy-Max-Tokens-Clamped` header says so. See [API_OPTIONS.md](API_OPTIONS.md).
 

@@ -105,6 +105,9 @@ class Engine:
     def request_headers(self, dep: Dict[str, Any]) -> Dict[str, str]:
         return {}
 
+    def adapt(self, body: Dict[str, Any], api: str) -> None:
+        """Say in this engine's own words what its API would otherwise ignore in a request ("chat" or "messages")."""
+
     # --- defaults ----------------------------------------------------------------------------------
     def default_settings(self, dep: Dict[str, Any], info: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         """Settings that are on by default for this engine (each can be switched off per deployment)."""

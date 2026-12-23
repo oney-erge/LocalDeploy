@@ -1107,7 +1107,7 @@ def test_requests_through_a_name_reach_the_monitor_log():
     from localdeploy.hub import proxy
 
     tail = b'data: {"choices":[],"usage":{"completion_tokens":42},"timings":{"predicted_n":42,"predicted_per_second":312.5}}\n\ndata: [DONE]\n\n'
-    proxy._record({"engine": "llamacpp", "model": "tiny.gguf", "context": 4096}, "local/chat", "chat", True, 0.4, tail)
+    proxy._record({"engine": "llamacpp", "model": "tiny.gguf", "context": 4096}, "local/chat", "chat", 0.4, tail)
     last = monitor._request_history[-1]
     assert (last["profile"], last["backend"], last["output_tokens"], last["tokens_per_second"], last["success"]) == ("local/chat", "llamacpp", 42, 312.5, True)
 
@@ -1194,12 +1194,15 @@ def test_an_ollama_pull_shows_one_bar_for_the_whole_model(monkeypatch, tmp_path)
 def test_thinking_off_reaches_an_ollama_model():
     # Ollama's OpenAI API ignores chat_template_kwargs: measured, qwen3.5:0.8b still reasoned (194 tokens for a one-liner).
     off = {"chat_template_kwargs": {"enable_thinking": False}}
-    proxy._thinking_off_for_ollama(off)  # noqa: SLF001
+    from localdeploy.hub.engines import get as get_engine
+
+    ollama = get_engine("ollama")
+    ollama.adapt(off, "chat")
     assert off["reasoning_effort"] == "none"
     for body in ({"chat_template_kwargs": {"enable_thinking": True}}, {"messages": []},
                  {"chat_template_kwargs": {"enable_thinking": False}, "reasoning_effort": "high"}):
         before = dict(body)
-        proxy._thinking_off_for_ollama(body)  # noqa: SLF001
+        ollama.adapt(body, "chat")
         assert body == before, "thinking on, no choice, or the client's own effort: left alone"
 
 

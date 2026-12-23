@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional
 
 import requests
 
-from ...backends.ollama import context_tag, full_tag, without_context_tags
+from ...backends.ollama import full_tag, own_tag, without_own_tags
 from ...control import _ollama
 from ...machine import loopback
 from .. import gguf, paths, system
@@ -51,6 +51,17 @@ def manifest_for_tag(tag: str) -> Optional[Path]:
     if "/" in name and "." in name.split("/")[0]:
         candidates.insert(0, root / name / version)
     return next((c for c in candidates if c.is_file()), None)
+
+
+def installed(tag: str) -> bool:
+    """In the model store, or known to an Ollama whose store this program cannot read (another user's, another folder)."""
+    return manifest_for_tag(tag) is not None or _ollama.installed(tag)
+
+
+def weights(tag: str) -> Optional[str]:
+    """Which file a model runs from. Ollama keeps one loaded copy of a file, however many models are made from it."""
+    blob = ollama_blobs(tag).get("model")
+    return blob.name if blob else _ollama.weights(tag)
 
 
 def read_manifests() -> Dict[str, Dict[str, Any]]:
@@ -118,7 +129,7 @@ class OllamaEngine(Engine):
     # --- model files ---------------------------------------------------------------------------------
     def library_items(self) -> List[Dict[str, Any]]:
         found = read_manifests()
-        manifests = {tag: found[tag] for tag in without_context_tags(found)}
+        manifests = {tag: found[tag] for tag in without_own_tags(found)}
         refcount: Dict[str, int] = {}
         for entry in manifests.values():
             for layer in entry["layers"]:
@@ -153,7 +164,7 @@ class OllamaEngine(Engine):
         return {"deleted": tag}
 
     def model_present(self, dep: Dict[str, Any]) -> bool:
-        return manifest_for_tag(str(dep.get("model") or "")) is not None
+        return installed(str(dep.get("model") or ""))
 
     def model_info(self, dep: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         blob = ollama_blobs(str(dep.get("model") or "")).get("model")
@@ -188,10 +199,11 @@ class OllamaEngine(Engine):
         model = self.upstream_model(dep, {})
         if model != dep["model"]:  # made again at every start, so it follows a newer download of the model
             try:
-                _ollama.set_context(str(dep["model"]), int(dep["context"]), model)
+                _ollama.set_parameters(str(dep["model"]), self._parameters(dep), model)
             except requests.RequestException as exc:
                 why = exc.response.text[:300] if exc.response is not None else exc
-                raise EngineError(f"Ollama could not set the context of {dep['model']} to {dep['context']} tokens: {why}") from exc
+                settings = ", ".join(f"{key} {value}" for key, value in self._parameters(dep).items())
+                raise EngineError(f"Ollama could not set {settings} for {dep['model']}: {why}") from exc
         if dep.get("kind") == "embed":
             resp = requests.post(f"{base}/api/embed", json={"model": model, "input": "warm up", "keep_alive": self._keep_alive(dep)}, timeout=600)
         else:
@@ -208,13 +220,14 @@ class OllamaEngine(Engine):
                  "ram_mb": int(max(0, (m.get("size") or 0) - (m.get("size_vram") or 0)) / 1048576)} for m in models]
 
     def same_model(self, dep: Dict[str, Any], loaded: Dict[str, Any]) -> bool:
-        return full_tag(str(dep.get("model") or "")) == str(loaded.get("model"))
+        mine, other = full_tag(str(dep.get("model") or "")), str(loaded.get("model"))
+        return mine == other or weights(mine) in {weights(other)} - {None}
 
     def holds(self, dep: Dict[str, Any], loaded: Dict[str, Any]) -> bool:
         tag = self.upstream_model(dep, {})
         if loaded.get("tag") == tag:
             return True
-        if not self.same_model(dep, loaded) or not manifest_for_tag(tag):
+        if not self.same_model(dep, loaded) or not installed(tag):
             return False  # without its tag there is nothing to send a request to, even when the model itself is loaded
         # Loaded under another tag: one loaded copy answers for every tag with the same context.
         wanted, actual = int(dep.get("context") or 0), loaded.get("context")
@@ -242,7 +255,34 @@ class OllamaEngine(Engine):
         return _ollama.base_url()
 
     def upstream_model(self, dep: Dict[str, Any], run: Dict[str, Any]) -> str:
-        return context_tag(str(dep["model"]), int(dep["context"])) if dep.get("context") else str(dep["model"])
+        parameters = self._parameters(dep)
+        return own_tag(str(dep["model"]), parameters) if parameters else str(dep["model"])
+
+    @staticmethod
+    def _parameters(dep: Dict[str, Any]) -> Dict[str, Any]:
+        """What the deployment sets that Ollama takes from a model's own parameters and not from a request."""
+        penalty = (dep.get("request_defaults") or {}).get("repeat_penalty")
+        return {**({"num_ctx": int(dep["context"])} if dep.get("context") else {}),
+                **({"repeat_penalty": float(penalty)} if penalty else {})}
+
+    def adapt(self, body: Dict[str, Any], api: str) -> None:
+        kwargs = body.get("chat_template_kwargs")
+        # Only "off" is passed on: asking a model that cannot think to think makes Ollama refuse.
+        off = isinstance(kwargs, dict) and kwargs.get("enable_thinking") is False
+        if api == "messages":
+            if off:
+                body.setdefault("thinking", {"type": "disabled"})
+        elif off and not body.get("reasoning_effort") and not body.get("reasoning"):
+            body["reasoning_effort"] = "none"
+        if body.get("max_completion_tokens") and not body.get("max_tokens"):
+            body["max_tokens"] = body.pop("max_completion_tokens")
+        choice = body.get("tool_choice")
+        kind, name = (choice.get("type"), choice.get("name") or (choice.get("function") or {}).get("name")) if isinstance(choice, dict) else (choice, None)
+        if kind == "none":
+            body.pop("tools", None)
+        elif name:
+            named = [t for t in body.get("tools") or [] if isinstance(t, dict) and name in (t.get("name"), (t.get("function") or {}).get("name"))]
+            body["tools"] = named or body.get("tools")
 
     def tune_candidates(self, dep: Dict[str, Any], info: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
         return []  # Ollama's speed settings are server-wide; see Settings → Ollama.

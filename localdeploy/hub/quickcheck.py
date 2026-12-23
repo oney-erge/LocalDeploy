@@ -24,10 +24,8 @@ _FILLER = " ".join(f"Note {i}: the cache keeps recent entries and evicts the old
 def _stream(base: str, model: str, headers: Dict[str, str], prompt: str, max_tokens: int, engine: str = "") -> Dict[str, Any]:
     body = {"model": model, "messages": [{"role": "user", "content": prompt}], "max_tokens": max_tokens, "temperature": 0,
             "stream": True, "stream_options": {"include_usage": True}, "chat_template_kwargs": {"enable_thinking": False}}
-    if engine == "ollama":  # called directly, not through the proxy: Ollama turns thinking off its own way
-        from .proxy import _thinking_off_for_ollama
-
-        _thinking_off_for_ollama(body)
+    if engine:  # called directly, not through the proxy, which does this for every request
+        get_engine(engine).adapt(body, "chat")
     started = time.time()
     first: Optional[float] = None
     chunks = 0
