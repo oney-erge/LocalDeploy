@@ -302,6 +302,14 @@ def names() -> Dict[str, str]:
     return _targets(hub_section())
 
 
+def default_chat() -> Optional[str]:
+    """The deployment that answers a request without a model when no default profile does: local/chat, the name Get & run
+    gives a first model, else the first name that chats."""
+    known = deployments()
+    chats = {name: dep_id for name, dep_id in names().items() if (known.get(dep_id) or {}).get("kind", "") == "chat"}
+    return chats.get("local/chat") or next(iter(chats.values()), None)
+
+
 def names_before(known: Optional[Dict[str, Dict[str, Any]]] = None) -> Dict[str, str]:
     """For each name that can go back: the deployment it had before, when that still exists (``known``: all of them)."""
     known, now = known if known is not None else deployments(include_disabled_profiles=True), names()

@@ -4,47 +4,28 @@ External clients can reach a deployed model through several APIs:
 
 | API | Endpoints | Use it for |
 |---|---|---|
-| Native | `/chat`, `/vision`, `/estimate`, `/benchmark` | Requests by profile, with per-request context limits, safe mode, image input, and a safety estimate |
-| OpenAI-compatible | `/v1/chat/completions`, `/v1/responses`, `/v1/embeddings`, `/v1/models` | Any app or SDK that speaks the OpenAI API |
+| OpenAI-compatible | `/v1/chat/completions`, `/v1/responses`, `/v1/embeddings`, `/v1/rerank`, `/v1/models` | Any app or SDK that speaks the OpenAI API |
+| Anthropic-compatible | `/v1/messages` | Claude Code and other apps that speak Anthropic's API |
+| Ollama-compatible | `/api/chat`, `/api/generate`, `/api/embed`, `/api/tags` | Apps that only know Ollama |
 | Decision | `/v1/systemone` | Small classifiers that return a probability for every option; see [Decision models](#decision-models) |
-| Control | `/system/*`, `/models/*`, `/registry/*`, `/benchmark/*`, `/profiles/*` | What the web UI uses: hardware and fit checks, recommendations, pull, serve, switch, benchmark, manifests, and client setups. The interactive reference is at `/docs` |
+| Control | `/hub/*`, and a few others listed in [API.md](API.md) | What the web UI and `localdeploy <command>` use |
 
-The sections below show the request shape of the native, OpenAI-compatible, and decision APIs.
+## Moving from `/chat` and `/vision`
 
-## Native `/chat`
+LocalDeploy's own request routes are removed in 0.12, together with other older ones; [API.md](API.md) names what replaces each.
+Until then they work as before. Their answers carry a `Deprecation` header and `X-LocalDeploy-Use`, and Doctor on the Home page
+names the program that still calls them.
 
-```json
-{
-  "profile": "gemma3_4b_ollama_safe",
-  "prompt": "Explain the tradeoff in one paragraph.",
-  "system_prompt": "You are concise.",
-  "temperature": 0.2,
-  "top_p": 0.9,
-  "repeat_penalty": 1.1,
-  "max_output_tokens": 256,
-  "context_limit": 4096,
-  "safe_mode": true,
-  "allow_clamp": false,
-  "timeout_seconds": 180
-}
-```
-
-The native `/chat` endpoint returns one JSON object. For streaming, use the OpenAI-compatible endpoint below with `stream: true`.
-
-Important fields:
-
-- `profile`: selects a configured profile from `config.json`.
-- `prompt`: user text.
-- `system_prompt`: optional behavior instruction.
-- `max_output_tokens`: maps to Ollama `num_predict`.
-- `context_limit`: maps to Ollama `num_ctx`.
-- `safe_mode`: when true, caps context at the profile `safe_context_limit`.
-- `allow_clamp`: when false, oversized requests return a clear error; when true, the server clamps to the configured maximum.
-- `temperature`, `top_p`, `repeat_penalty`: sampling controls.
-- `timeout_seconds`: per-request timeout.
-- `response_format`: optional `json_object` or `json_schema` constraint. LocalDeploy forwards it to Ollama/llama.cpp native constrained generation when supported.
-
-Request options cannot bypass server safety limits. To allow larger context, edit `config.json` first and raise the selected profile's `context_limit`, `safe_context_limit`, and `max_prompt_chars` deliberately.
+| In `/chat` or `/vision` | In `/v1/chat/completions` |
+|---|---|
+| `profile` | `model`: a name such as `local/chat`, or the profile's name |
+| `prompt`, `system_prompt` | `messages`, with the roles `user` and `system` |
+| `images_base64` | a part `{"type": "image_url", "image_url": {"url": "data:image/png;base64,..."}}` in the message |
+| `max_output_tokens` | `max_tokens` |
+| `temperature`, `top_p`, `response_format` | the same |
+| `context_limit`, `repeat_penalty` | set once for the model, on the Run page or in its profile |
+| `safe_mode`, `allow_clamp`, `timeout_seconds` | nothing: the model's own limits apply, and a request that does not fit is refused with the reason |
+| answer: `response`, `success`, `error` | `choices[0].message.content`, or HTTP 4xx/5xx with `error.message` |
 
 ## OpenAI-Compatible `/v1/chat/completions`
 
@@ -57,14 +38,11 @@ Request options cannot bypass server safety limits. To allow larger context, edi
   ],
   "max_tokens": 256,
   "temperature": 0.2,
-  "top_p": 0.9,
-  "context_limit": 4096,
-  "safe_mode": true,
-  "allow_clamp": false
+  "top_p": 0.9
 }
 ```
 
-`model` can be a name such as `local/coder` (see [HUB.md](HUB.md)), a profile name such as `gemma3_4b_ollama_safe`, or a backend model id such as `gemma3:4b`. An installed Ollama model answers under its own tag too, with the default profile's settings when that is an Ollama profile. Without a `model`, the default profile answers. Every request is forwarded to the engine that runs the model (started on the first request) and its answer comes back unchanged. Several system messages arrive as one, and one sent later in the conversation as part of the user's turn, because many chat templates take a system message only at the start; the global limits, and a profile's own limits, still apply.
+`model` can be a name such as `local/coder` (see [HUB.md](HUB.md)), a profile name such as `gemma3_4b_ollama_safe`, or a backend model id such as `gemma3:4b`. An installed Ollama model answers under its own tag too, with the default profile's settings when that is an Ollama profile. Without a `model`, the default profile answers, or else `local/chat`, or else the first name that chats. Every request is forwarded to the engine that runs the model (started on the first request) and its answer comes back unchanged. Several system messages arrive as one, and one sent later in the conversation as part of the user's turn, because many chat templates take a system message only at the start; the global limits, and a profile's own limits, still apply.
 
 ### Streaming
 
@@ -249,7 +227,7 @@ With an API token set, send it as `Authorization: Bearer <token>`.
 
 ## Context Testing
 
-The API defaults are intentionally conservative. Use `compare_models.py` for normal comparisons. For probing larger contexts, increase limits in your local `config.json` or test directly against Ollama with `num_ctx` before changing API defaults.
+To try a larger context, change it on the Run page: the estimate next to it says whether it fits before the model is loaded.
 
 ## Limits Resolution Order
 

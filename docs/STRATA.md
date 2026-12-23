@@ -18,7 +18,7 @@ Strata serves OpenAI- and Anthropic-compatible APIs on `http://127.0.0.1:8080`. 
 | `localdeploy/hub/engines/strata.py` | Strata as a hub engine: it runs alone, and a request for its name or profile starts it. `localdeploy/hub/proxy.py` forwards `/v1/chat/completions` and `/v1/messages` unchanged, so streaming, tool calls and `reasoning_content` pass through. |
 | `ui/src/pages/Settings.tsx` | The **Strata** card on the Settings page (status, stop) |
 
-The existing routes dispatch on the profile's backend. `/models/serve`, `/models/stop`, `/models/switch`, `/models/free`, `/system/status`, `/system/fit-check`, `/chat` and the benchmark tab all work for Strata profiles.
+A Strata profile is used like any other model: requests to `/v1/chat/completions` by its name, `POST /hub/deployments/{dep_id}/start`, `/models/stop`, `/models/free` and the Benchmark page all work with it.
 
 ## Profiles
 
@@ -46,7 +46,7 @@ The catalog is `localdeploy/strata/catalog.json`. It holds only the figures Stra
 
 ## Memory estimate
 
-`/system/fit-check` with a Strata profile uses Strata's own rules:
+The estimate for a Strata profile uses Strata's own rules:
 
 - The GPU needs the dense layers, the KV cache (about 13.7 KB per token at INT8 for Qwen3.8-Flash-Next, so about 1.8 GB at 128K) and some buffers. The rest of the GPU becomes expert cache.
 - RAM needs the experts plus about 10 GB. Below that, Strata reads experts from the SSD, which works but is much slower.

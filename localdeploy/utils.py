@@ -113,10 +113,14 @@ def api_token() -> str:
     return (os.getenv("API_TOKEN") or "").strip()
 
 
+OWN_AGENT = "LocalDeploy"
+
+
 def api_auth_headers() -> Dict[str, str]:
-    """Headers for bundled clients calling LocalDeploy's own HTTP API."""
+    """Headers for bundled clients calling LocalDeploy's own HTTP API. The name keeps them out of the note about
+    programs that call older routes (retired.py)."""
     token = api_token()
-    return {"X-API-Token": token} if token else {}
+    return {"User-Agent": OWN_AGENT, **({"X-API-Token": token} if token else {})}
 
 
 def api_client_base_url(host: str | None = None, port: str | int | None = None) -> str:

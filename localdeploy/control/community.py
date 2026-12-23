@@ -1,4 +1,4 @@
-"""Community benchmark sharing - local-only groundwork (Release R8). Deprecated: hub/accuracy.py has what is shared now.
+"""Community benchmark sharing - local-only groundwork (Release R8). Replaced by hub/accuracy.py (retired.py).
 
 LocalDeploy's whole premise is "no telemetry" (see README Privacy & Security).
 A real community dataset needs a hosted server, a moderation/abuse story, and
@@ -123,7 +123,7 @@ class CommunityShareRequest(BaseModel):
     card: Dict[str, Any]
 
 
-@router.post("/system/community/preview", deprecated=True)
+@router.post("/system/community/preview")
 def community_preview(req: CommunityShareRequest) -> Dict[str, Any]:
     return {
         "success": True,
@@ -143,7 +143,7 @@ def _contributions_dir() -> Path:
     return app_home() / "reports" / "community-contributions"
 
 
-@router.post("/system/community/export", deprecated=True)
+@router.post("/system/community/export")
 def community_export(req: CommunityShareRequest) -> Dict[str, Any]:
     payload = anonymize_card(req.card)
     try:

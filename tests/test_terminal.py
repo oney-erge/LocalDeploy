@@ -51,7 +51,7 @@ ANSWERS = {
     ("POST", "/v1/chat/completions"): {"choices": [{"message": {"content": "héllo → 你好"}}]},
 }
 COMMANDS = [["status"], ["ps"], ["names"], ["recommend"], ["pick", "coding"], ["search", "qwen"], ["get", "qwen3.5:4b"], ["run", "local/coder"],
-            ["run", "local/coder", "hi"], ["stop", "local/coder"], ["check", "local/coder"], ["library"], ["downloads"], ["doctor", "--fix", "all"],
+            ["run", "local/coder", "hi"], ["chat"], ["chat", "local/coder"], ["stop", "local/coder"], ["check", "local/coder"], ["library"], ["downloads"], ["doctor", "--fix", "all"],
             ["connect", "opencode"], ["better", "local/coder"], ["better", "local/coder", "--try", "big:9b"], ["better", "local/coder", "--last"],
             ["questions", "local/coder"], ["use", "local/coder", "coder"], ["undo", "local/coder"]]
 
@@ -109,6 +109,26 @@ def gateway(monkeypatch):
     yield server
     server.shutdown()
     server.server_close()
+
+
+@pytest.fixture(autouse=True)
+def types(monkeypatch):
+    """Types these lines into ``localdeploy chat``, then ends the input; every conversation gets them again."""
+    def type_lines(*lines):
+        left = []
+
+        def read(prompt=""):
+            if left and left[0] is None:
+                left.clear()
+                raise EOFError
+            if not left:
+                left.extend([*lines, None])
+            return left.pop(0)
+
+        monkeypatch.setattr("builtins.input", read)
+
+    type_lines("hi")
+    return type_lines
 
 
 def _lines(capsys) -> str:
@@ -214,3 +234,24 @@ def test_a_failed_job_tells_its_user_the_reason_and_the_server_log_the_place(cap
     shown = "\n".join(job.to_dict()["log"])
     assert "close blender" in shown and "Traceback" not in shown
     assert any(record.exc_info for record in caplog.records), "the traceback is kept for whoever reads the server's log"
+
+
+def test_a_conversation_remembers_until_it_starts_over(gateway, types, capsys):
+    types("one", "", "two", "/new", "three")
+    terminal.main(["chat", "--json"])
+    assert json.loads(_lines(capsys)) == {"name": None, "messages": [
+        {"role": "user", "content": "three"}, {"role": "assistant", "content": "héllo → 你好"}]}
+    types("one", "two", "/bye", "never sent")
+    terminal.main(["chat", "--json"])
+    assert [m["content"] for m in json.loads(_lines(capsys))["messages"]] == ["one", "héllo → 你好", "two", "héllo → 你好"]
+
+
+def test_a_failed_answer_ends_a_script_but_not_a_conversation(gateway, types, capsys, monkeypatch):
+    del gateway.answers[("POST", "/v1/chat/completions")]
+    types("one", "two")
+    with pytest.raises(SystemExit):
+        terminal.main(["chat", "local/coder"])
+    monkeypatch.setattr(terminal.sys.stdin, "isatty", lambda: True, raising=False)
+    types("one", "two")
+    terminal.main(["chat", "local/coder"])
+    assert capsys.readouterr().err.count("does not know this command") == 2

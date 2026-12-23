@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+from .. import retired
 from ..utils import app_home, env_int
 from . import config, ollama_settings, paths, system
 from .engines import get as get_engine
@@ -192,6 +193,15 @@ def check_request_limits() -> List[Issue]:
              "fix": {"id": "request-limits", "label": "Use each model's context window"}}]
 
 
+def check_older_routes() -> List[Issue]:
+    """Programs that will stop working with the next version, while there is still time to update them."""
+    calls = retired.calls()
+    if not calls:
+        return []
+    return [{"id": "older-routes", "severity": "info", "title": f"A program uses routes that LocalDeploy {retired.GONE_IN} removes",
+             "detail": "; ".join(f"{c['program']}: {c['route']}, {c['times']} time(s) since LocalDeploy started. Use {c['use']}" for c in calls)}]
+
+
 def check_disk() -> List[Issue]:
     out = []
     for label, root in (("Ollama models", paths.ollama_models_dir()), ("LocalDeploy models", paths.models_dir())):
@@ -203,7 +213,7 @@ def check_disk() -> List[Issue]:
 
 
 CHECKS: List[Callable[[], List[Issue]]] = [check_default_profile, check_missing_models, check_opencode_project, check_ports,
-                                          check_ollama_settings, check_duplicates, check_names, check_engines, check_request_limits, check_disk]
+                                          check_ollama_settings, check_duplicates, check_names, check_engines, check_request_limits, check_older_routes, check_disk]
 
 
 def run_checks() -> Dict[str, Any]:

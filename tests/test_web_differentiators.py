@@ -151,7 +151,7 @@ def test_fresh_install_has_no_phantom_profiles(monkeypatch, tmp_path):
 
     chat = client.post("/chat", json={"prompt": "hi"}).json()
     assert chat["success"] is False
-    assert "No model profiles configured yet" in chat["error"]
+    assert "There is no model yet" in chat["error"]
 
 
 def test_rank_candidates_pure():

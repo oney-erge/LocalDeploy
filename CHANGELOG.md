@@ -23,8 +23,7 @@ All notable changes to this project should be documented here.
 
 - **Benchmark has an Estimates page:** the memory and speed LocalDeploy expected of each model, next to what was measured when
   it ran on your computer. You can save the numbers as a file and attach it to a report on GitHub, which is how estimates
-  get better for computers like yours. The file has no names, paths or prompts, and LocalDeploy sends nothing. The routes
-  `/system/community/preview` and `/system/community/export`, which no page used, go away in the next release.
+  get better for computers like yours. The file has no names, paths or prompts, and LocalDeploy sends nothing.
 
 ### Agents ask before they change something
 
@@ -59,8 +58,20 @@ All notable changes to this project should be documented here.
   for one of them; a model could be replaced in the middle of its answer; the request limits and the Monitor's log did
   not know about these requests; and a problem was an unexplained error 500.
 
+### Older routes
+
+- **30 routes that newer ones replace are marked and go away in 0.12**, among them `/chat`, `/vision`, `/models/serve` and
+  `/system/recommend`. They still work. Their answers say what to use instead, the [API reference](docs/API.md) lists every
+  replacement, and Doctor names the program that still calls one, so you see it before you update. The routes that
+  [other programs can rely on](docs/API_OPTIONS.md#stable-for-other-programs) stay.
+- **`localdeploy chat`** is a conversation in the terminal. It replaces `scripts\chat.ps1`, which goes away in 0.12 as well, like
+  `compare_models.py`, which `localdeploy better` replaces.
+- **The examples** use `/v1/chat/completions`.
+
 ### Requests
 
+- **A request that names no model works after Get & run.** It was answered with "No model profiles configured yet", although
+  `local/chat` was there: only an older profile could be the default.
 - **A server that is not running is said at once.** On Windows, embeddings, `/chat`, Ollama's API and your own servers took 4.6 to
   6 seconds to say so, because Windows repeats a refused connection. They now take 0.03 to 0.25 seconds.
 - **`OFFLINE=true` is checked in the one place that sends requests to the internet**, no longer by each feature that does.

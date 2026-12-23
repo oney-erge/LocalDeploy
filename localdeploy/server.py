@@ -18,6 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 import localdeploy
+from localdeploy import retired
 from localdeploy.backends import decision
 from localdeploy.backends import llamacpp_managed
 from localdeploy.backends.llamacpp import llama_health_cached
@@ -346,8 +347,7 @@ def resolve_profile(
     profiles = config.get("profiles", {})
     if not profiles:
         return None, None, (
-            "No model profiles configured yet. Pull a model first (UI → Get a model, "
-            "or POST /models/pull) - a profile is created automatically."
+            "There is no model yet. Get one on the Run page of the web UI, or with: localdeploy pick chat"
         )
     profile_name = (
         request_data.get("profile")
@@ -1922,6 +1922,10 @@ if env_bool("ENABLE_MCP", True):
         _mount_mcp = None
     if _mount_mcp is not None:
         _mount_mcp(app)
+
+
+retired.mark(app)
+app.add_middleware(retired.Notice)
 
 
 def serve() -> None:

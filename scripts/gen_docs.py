@@ -34,6 +34,7 @@ GROUPS: List[Tuple[str, str, str]] = [
 
 def api_markdown() -> str:
     import api_server
+    from localdeploy import retired
 
     rows: Dict[str, List[str]] = {prefix: [] for prefix, _, _ in GROUPS}
     seen = set()
@@ -46,6 +47,9 @@ def api_markdown() -> str:
         seen.add((path, tuple(methods)))
         doc = inspect.getdoc(getattr(route, "endpoint", None)) or ""
         summary = doc.split("\n\n", 1)[0].replace("\n", " ").replace("|", "\\|")
+        instead = next((retired.ROUTES[key] for m in methods if (key := f"{m} {path}") in retired.ROUTES), None)
+        if instead:
+            summary = f"**Removed in {retired.GONE_IN}.** Use `{instead}`."
         prefix = next(p for p, _, _ in GROUPS if path.startswith(p) or p == "/")
         rows[prefix].append(f"| `{' '.join(methods)}` | `{path}` | {summary} |")
     out = ["# API reference", "",

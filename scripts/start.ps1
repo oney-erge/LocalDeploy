@@ -476,7 +476,7 @@ Write-Host "  UI:      $uiUrl"
 Write-Host "  API:     $apiBaseUrl"
 Write-Host "  Docs:    $docsUrl"
 Write-Host "  Stop:    .\scripts\stop.ps1"
-Write-Host "  Chat:    .\scripts\chat.ps1 -Prompt `"How are you?`""
+Write-Host "  Chat:    .\scripts\ld.ps1 chat"
 Write-Host "  Logs:    Get-Content .\logs\api_server.err.log -Wait"
 
 if (-not $NoBrowser -and $CanPrompt) {

@@ -14,6 +14,7 @@ from dotenv import load_dotenv
 
 from localdeploy import discovery
 from localdeploy.machine import loopback
+from localdeploy.retired import GONE_IN
 from localdeploy.utils import app_home, program_log
 
 APP_HOME = app_home()
@@ -210,6 +211,7 @@ def main() -> int:
     parser.add_argument("--profiles", action="store_true", help="List configured profiles and exit.")
     parser.add_argument("--start-server", action="store_true", help="Start api_server.py if it is not already running.")
     args = parser.parse_args()
+    print(f"This tool goes away in LocalDeploy {GONE_IN}. Use:  localdeploy chat   or   localdeploy run local/chat \"...\"", file=sys.stderr)
 
     if args.start_server:
         start_server(args.base_url)
