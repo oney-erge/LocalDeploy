@@ -33,6 +33,7 @@ from localdeploy.backends.openai_compatible import embed_openai_compatible
 from localdeploy.backends.strata import call_strata, strata_health_cached
 from localdeploy.streaming import ClosingStreamingResponse, aclose_quietly, event_data
 from localdeploy.utils import (
+    read_shared,
     BackendCallError,
     api_token,
     app_home,
@@ -210,9 +211,7 @@ def load_config() -> Dict[str, Any]:
             "global_defaults": {"safe_mode": True, "stream": False, "require_gpu_only": False},
             "profiles": {},
         }
-    # utf-8-sig: a file saved with a byte-order mark (Windows PowerShell 5.1, Notepad) reads the same.
-    with path.open("r", encoding="utf-8-sig") as handle:
-        return json.load(handle)
+    return json.loads(read_shared(path))
 
 
 def get_global_limits() -> Dict[str, Any]:
@@ -955,8 +954,8 @@ def run_benchmark(request_data: Dict[str, Any]) -> Dict[str, Any]:
 def sanitize_profiles(config: Dict[str, Any]) -> Dict[str, Any]:
     sanitized: Dict[str, Any] = {}
     for name, profile in config.get("profiles", {}).items():
-        item = dict(profile)
-        item["warning"] = profile_warning(item)
+        item = {key: value for key, value in profile.items() if key != "api_key"}
+        item["warning"] = profile_warning(profile)
         # llama.cpp profiles reference a local GGUF path the browser can't
         # verify; report file presence so the UI can flag/hide dead profiles
         # the same way it does for un-pulled Ollama models.

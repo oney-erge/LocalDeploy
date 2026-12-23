@@ -75,6 +75,13 @@ def test_profiles_endpoint_returns_default() -> None:
     assert isinstance(body["profiles"], dict)
 
 
+def test_profiles_endpoint_returns_no_api_keys(monkeypatch) -> None:
+    monkeypatch.setattr(api_server, "load_config", lambda: {"profiles": {
+        "studio": {"name": "studio", "enabled": True, "backend": "lmstudio", "model_id": "m", "api_key": "s3cret"}}})
+    answer = client.get("/profiles")
+    assert answer.json()["profiles"]["studio"]["model_id"] == "m" and "s3cret" not in answer.text
+
+
 def test_native_chat_request_schema_has_no_stream_field() -> None:
     schema = client.get("/openapi.json").json()
     chat_request = schema["components"]["schemas"]["ChatRequest"]

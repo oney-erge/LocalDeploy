@@ -2,11 +2,17 @@ from __future__ import annotations
 
 import base64
 import os
+import tempfile
+import threading
+import time
 from pathlib import Path
-from typing import Any, BinaryIO, Dict, Iterator
+from typing import Any, BinaryIO, Callable, Dict, Iterator, TypeVar
 from urllib.parse import urlparse
 
 from pydantic import BaseModel
+
+
+T = TypeVar("T")
 
 
 class BackendCallError(Exception):
@@ -47,6 +53,42 @@ def program_log(path: Path) -> BinaryIO:
     except OSError:
         pass  # no log yet, or the program before still writes to it
     return open(path, "ab", buffering=0)
+
+
+FILE_BUSY_SECONDS = 2.0
+_shared_files = threading.Lock()
+
+
+def _in_turn(action: Callable[[], T]) -> T:
+    """Windows does not replace a file that somebody reads at that moment, or open one that is being replaced. Within this
+    program reading and replacing take turns; another one (the command line, an editor) is done within milliseconds."""
+    with _shared_files:
+        until = time.monotonic() + FILE_BUSY_SECONDS
+        while True:
+            try:
+                return action()
+            except PermissionError:
+                if os.name != "nt" or time.monotonic() > until:
+                    raise
+                time.sleep(0.005)
+
+
+def read_shared(path: Path) -> str:
+    """The text of a file that others may replace meanwhile. A byte-order mark (Notepad, Windows PowerShell 5.1) is left out."""
+    return _in_turn(lambda: path.read_text(encoding="utf-8-sig"))
+
+
+def write_shared(path: Path, text: str) -> None:
+    """Replace a file that others read: they see the old text or the new one, never half of it."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle, partial = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.stem}.", suffix=".tmp")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as out:
+            out.write(text)
+        _in_turn(lambda: os.replace(partial, path))
+    finally:
+        if os.path.exists(partial):
+            os.remove(partial)
 
 
 def web_dir() -> Path:

@@ -269,6 +269,15 @@ def test_home_shows_memory_doctor_and_picks_the_best_model(ui):
     ui.shot("home")
 
 
+def test_the_monitor_shows_the_newest_requests(ui):
+    ui.fake_json("**/system/monitor", {"success": True, "history": {"hardware": []}, "alerts": [], "requests": [
+        {"ts": 1_790_000_000 - n, "model": f"model-{n}", "success": True, "elapsed_seconds": 1, "tokens_per_second": 20} for n in range(9)]})
+    page = ui.open("")
+    table = page.get_by_role("table", name="Recent requests")
+    table.get_by_text("model-0", exact=True).wait_for()
+    assert table.get_by_role("row").count() == 7 and table.get_by_text("model-8").count() == 0
+
+
 def test_a_setup_fix_that_installs_shows_its_progress_where_it_was_started(ui):
     ui.jobs["job-fix"] = {"id": "job-fix", "kind": "install", "label": "Install llama.cpp", "state": "running", "percent": 40,
                           "message": "Downloading llama-b1-bin-win-cuda-x64.zip", "result": None, "error": None,

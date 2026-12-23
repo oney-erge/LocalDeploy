@@ -27,6 +27,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from ..utils import read_shared
 from .engines.base import EngineError
 
 DEFAULTS: Dict[str, Any] = {
@@ -90,7 +91,7 @@ def save_hub(mutate, reason: str = "hub change") -> Dict[str, Any]:
     if refusal:
         raise EngineError(refusal)
     with _WRITE_LOCK:
-        config = json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {"profiles": {}}
+        config = json.loads(read_shared(path)) if path.exists() else {"profiles": {}}
         hub = config.setdefault("hub", {})
         before = _targets(hub)
         mutate(hub, config)

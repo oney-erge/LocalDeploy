@@ -306,7 +306,7 @@ function Monitor() {
     CPU: s.cpu_percent ?? null,
     GPU: s.gpu_utilization_pct ?? null,
   }));
-  const requests = (monitor.data?.requests || []).slice(-6).reverse();
+  const requests = (monitor.data?.requests || []).slice(0, 6);  // the gateway sends the newest first
   return (
     <Card>
       <CardTitle title="Monitor" hint="Memory and load over the last minutes, sampled every 5 seconds while this page is open." />

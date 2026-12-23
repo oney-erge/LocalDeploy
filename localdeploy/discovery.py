@@ -15,7 +15,7 @@ from typing import Any, Dict, Iterator, NamedTuple, Optional
 
 from . import __version__
 from .machine import loopback
-from .utils import api_client_base_url, api_token, app_home
+from .utils import api_client_base_url, api_token, app_home, read_shared, write_shared
 
 FORMAT = 1
 
@@ -46,7 +46,7 @@ def running() -> Optional[Dict[str, Any]]:
     """What the running gateway wrote down, or None when none runs. A file left by a gateway that was killed names a
     process that is gone, or another one that now has its id."""
     try:
-        found = json.loads(path().read_text(encoding="utf-8"))
+        found = json.loads(read_shared(path()))
         alive = _started(int(found["pid"])) == found["process_started"]
         return found if alive and loopback.url_listens(found["url"]) else None
     except (OSError, ValueError, KeyError, TypeError):
@@ -73,9 +73,7 @@ def announced(host: str, port: int) -> Iterator[None]:
               "version": __version__, "home": str(app_home()), "token_file": str(token_file()) if api_token() else None}
     target = path()
     try:
-        partial = target.with_name(f"{target.name}.{os.getpid()}")
-        partial.write_text(json.dumps(record, indent=2), encoding="utf-8")
-        partial.replace(target)
+        write_shared(target, json.dumps(record, indent=2))
     except OSError:  # an address nobody can look up is no reason not to serve
         yield
         return
@@ -83,7 +81,7 @@ def announced(host: str, port: int) -> Iterator[None]:
         yield
     finally:
         try:
-            if json.loads(target.read_text(encoding="utf-8")).get("pid") == os.getpid():
+            if json.loads(read_shared(target)).get("pid") == os.getpid():
                 target.unlink()
         except (OSError, ValueError):
             pass

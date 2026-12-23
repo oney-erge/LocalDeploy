@@ -12,27 +12,17 @@ functions that need config loading do a lazy import.
 from __future__ import annotations
 
 import json
-import os
 import re
-import tempfile
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
+
+from ..utils import write_shared
 
 
 def write_config_atomic(config: Dict[str, Any], path: Path) -> Optional[str]:
     """Atomically write `config` to `path`. Returns an error string, or None on success."""
     try:
-        # Atomic write: a concurrent load_config() reader must never observe a
-        # half-written file (which would raise JSONDecodeError -> 500).
-        path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp_path = tempfile.mkstemp(dir=str(path.parent), prefix=".config.", suffix=".tmp")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                fh.write(json.dumps(config, indent=2))
-            os.replace(tmp_path, path)
-        finally:
-            if os.path.exists(tmp_path):
-                os.remove(tmp_path)
+        write_shared(path, json.dumps(config, indent=2))
     except OSError as exc:
         return f"Could not write {path}: {exc}"
     return None
