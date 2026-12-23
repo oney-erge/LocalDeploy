@@ -51,6 +51,7 @@ ROUTES: Dict[str, str] = {
 
 _lock = threading.Lock()
 _calls: Counter = Counter()
+_MOST = 50  # callers name themselves, so one that changes its name each time cannot fill the memory
 
 
 def mark(app: Any) -> None:
@@ -81,7 +82,8 @@ class Notice:
         program = dict(scope["headers"]).get(b"user-agent", b"").decode("latin-1")[:80] or "a program without a name"
         if program != OWN_AGENT:
             with _lock:
-                _calls[(program, route)] += 1
+                if len(_calls) < _MOST or (program, route) in _calls:
+                    _calls[(program, route)] += 1
         said = [(b"deprecation", SINCE.encode()), (b"x-localdeploy-use", ROUTES[route].encode())]
 
         async def answer(message: Dict[str, Any]) -> None:

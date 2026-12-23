@@ -23,12 +23,13 @@ All notable changes to this project should be documented here.
 
 - **Benchmark has an Estimates page:** the memory and speed LocalDeploy expected of each model, next to what was measured when
   it ran on your computer. You can save the numbers as a file and attach it to a report on GitHub, which is how estimates
-  get better for computers like yours. The file has no names, paths or prompts, and LocalDeploy sends nothing.
+  get better for computers like yours. The file has your GPU, the models' sizes and the numbers, but no names, paths or prompts,
+  and LocalDeploy sends nothing.
 
 ### Agents ask before they change something
 
 - **An agent can now ask to download, start or stop a model, and you decide in LocalDeploy.** The request shows on every page,
-  with the download's size and source, the name that would use another model, and what would be stopped. Allow it once,
+  with the download's size and whose model it is, the name it would take over, and what would be stopped. Allow it once,
   always allow that kind, or say no; the agent gets the answer. The Clients page has the rules: ask me, always allow, never.
   Before, these tools existed only with `LOCALDEPLOY_MCP_ALLOW_CHANGES=true`, and then nobody was asked. That setting still
   works, for a computer without a screen.

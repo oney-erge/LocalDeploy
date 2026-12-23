@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional
 
 from .. import __version__
 from . import config, estimator, recommender
-from .engines import get as get_engine
+from .engines import EngineError, get as get_engine
 
 SMALLEST_MB = 256  # below it a difference says more about rounding than about the estimate
 _MODEL = ("arch", "params_b", "quant", "layers", "experts")
@@ -42,6 +42,13 @@ def _row(dep: Dict[str, Any], machine: Dict[str, Any]) -> Optional[Dict[str, Any
             "details": estimate["model"], **memory, "speed_tps": speed}
 
 
+def _row_or_none(dep: Dict[str, Any], machine: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    try:
+        return _row(dep, machine)
+    except EngineError:  # an engine this version does not know: the other models still have a row
+        return None
+
+
 def _typical(rows: List[Dict[str, Any]], *kinds: str) -> Optional[int]:
     off = [abs(row[kind]["off_percent"]) for row in rows for kind in kinds if row[kind]]
     return round(median(off)) if off else None
@@ -51,7 +58,7 @@ def report() -> Dict[str, Any]:
     """``typical``: half of the estimates are at most this far off, in percent. ``too_low``: the memory estimate that fell
     shortest, which is the kind of mistake that keeps a model from starting."""
     machine = recommender.hardware()
-    rows = [row for row in (_row(dep, machine) for dep in config.deployments().values() if not dep.get("duplicate_of")) if row]
+    rows = [row for row in (_row_or_none(dep, machine) for dep in config.deployments().values() if not dep.get("duplicate_of")) if row]
     low = [(row[kind]["off_percent"], row["deployment"]) for row in rows for kind in ("vram_mb", "ram_mb") if row[kind] and row[kind]["off_percent"] < 0]
     worst = min(low, default=None)
     return {"rows": rows, "typical": {"memory": _typical(rows, "vram_mb", "ram_mb"), "speed": _typical(rows, "speed_tps")},
@@ -59,11 +66,12 @@ def report() -> Dict[str, Any]:
 
 
 def _shared(rows: List[Dict[str, Any]], machine: Dict[str, Any]) -> Dict[str, Any]:
-    """Only what is copied here can be shared. A model is named only when anyone can look it up on Hugging Face."""
+    """Only what is copied here can be shared. No model is named: a name can be a private folder's or a customer's, also
+    for a file in LocalDeploy's own model folder. Its size, quantization and layers are what the estimate is made from."""
     return {
         "format": "localdeploy-estimates-1", "localdeploy": __version__,
         "computer": {"gpu": machine.get("gpu"), "vram_mb": machine.get("vram_mb"), "ram_mb": machine.get("ram_mb"),
                      "gpu_bandwidth_gbs": machine.get("bandwidth_gbs"), "unified_memory": machine.get("unified_memory"),
                      "system": platform.system()},
-        "models": [{**{key: row["details"].get(key) for key in _MODEL}, "file": row["model"] if row["model"].startswith("hf:") else None,
+        "models": [{**{key: row["details"].get(key) for key in _MODEL},
                     **{key: row[key] for key in ("engine", "context", "kv_type", "placement", "vram_mb", "ram_mb", "speed_tps")}} for row in rows]}

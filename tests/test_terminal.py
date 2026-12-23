@@ -1,6 +1,7 @@
 """The command line: every command against a real local server, in text and as JSON, with failures a person can read."""
 from __future__ import annotations
 
+import io
 import json
 import os
 import subprocess
@@ -255,3 +256,24 @@ def test_a_failed_answer_ends_a_script_but_not_a_conversation(gateway, types, ca
     types("one", "two")
     terminal.main(["chat", "local/coder"])
     assert capsys.readouterr().err.count("does not know this command") == 2
+
+
+def test_stopping_an_answer_says_so_and_the_conversation_goes_on(gateway, types, capsys, monkeypatch):
+    """An exception is true even when it says nothing, so Ctrl+C printed an empty line."""
+    monkeypatch.setattr(terminal.sys.stdin, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr(terminal, "_say", lambda body: (_ for _ in ()).throw(KeyboardInterrupt()))
+    types("one", "two")
+    terminal.main(["chat"])
+    assert capsys.readouterr().err.count("Stopped.") == 2
+
+
+@pytest.mark.parametrize("start", [b"", b"\xef\xbb\xbf"], ids=["plain", "with PowerShell's byte-order mark"])
+def test_questions_from_a_file_keep_their_letters(gateway, capsys, monkeypatch, start):
+    """On Windows a pipe was read in the old code page, so the model was asked something else."""
+    monkeypatch.undo()
+    asked = []
+    monkeypatch.setattr(terminal, "call", lambda method, path, body, timeout: asked.append(body["messages"][0]["content"]) or
+                        {"choices": [{"message": {"content": "ok"}}]})
+    monkeypatch.setattr(terminal.sys, "stdin", io.TextIOWrapper(io.BytesIO(start + "çok güzel\n".encode()), encoding="cp1252"))
+    terminal.main(["chat", "--json"])
+    assert asked == ["çok güzel"]

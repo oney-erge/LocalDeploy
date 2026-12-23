@@ -306,7 +306,8 @@ def default_chat() -> Optional[str]:
     """The deployment that answers a request without a model when no default profile does: local/chat, the name Get & run
     gives a first model, else the first name that chats."""
     known = deployments()
-    chats = {name: dep_id for name, dep_id in names().items() if (known.get(dep_id) or {}).get("kind", "") == "chat"}
+    chats = {name: dep_id for name, dep_id in names().items()
+             if dep_id.startswith(OLLAMA_MODEL) or (known.get(dep_id) or {}).get("kind", "") == "chat"}
     return chats.get("local/chat") or next(iter(chats.values()), None)
 
 

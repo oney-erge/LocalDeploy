@@ -69,6 +69,16 @@ def test_the_answer_and_doctor_name_the_replacement_and_the_caller():
     assert "Use GET /hub/engines" in issue["detail"]
 
 
+def test_a_refused_request_is_not_a_program_and_the_list_has_an_end(monkeypatch):
+    monkeypatch.setenv("API_TOKEN", "secret")
+    assert client.get("/system/ollama-status", headers={"Authorization": "Bearer wrong"}).status_code == 401
+    assert retired.calls() == []
+    monkeypatch.delenv("API_TOKEN")
+    for number in range(retired._MOST + 20):
+        client.get("/system/ollama-status", headers={"User-Agent": f"changing/{number}"})
+    assert len(retired.calls()) == retired._MOST
+
+
 def test_other_routes_and_our_own_calls_are_not_mentioned():
     assert "deprecation" not in client.get("/health", headers={"User-Agent": "my-app/1.0"}).headers
     assert "deprecation" in client.get("/system/ollama-status", headers=api_auth_headers()).headers

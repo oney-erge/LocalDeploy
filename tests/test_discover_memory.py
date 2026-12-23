@@ -22,7 +22,7 @@ def test_compare_supported_contexts(monkeypatch, limit, requested, expected):
             "kv_elems_per_token": 131072, "vocab_size": 128256, "embedding_length": 4096}
     header = Mock(return_value=info)
     budget = Mock(return_value=MACHINE)
-    monkeypatch.setattr(hub.recommender, "_header_for", header)
+    monkeypatch.setattr(hub.recommender, "header_for", header)
     monkeypatch.setattr(hub.estimator, "budget", budget)
     response = hub.discover_estimate(REF, context=requested)
     assert response["success"], response
@@ -40,7 +40,7 @@ def test_compare_supported_contexts(monkeypatch, limit, requested, expected):
 
 def test_bad_context_and_missing_header(monkeypatch):
     header = Mock(return_value=None)
-    monkeypatch.setattr(hub.recommender, "_header_for", header)
+    monkeypatch.setattr(hub.recommender, "header_for", header)
     assert not hub.discover_estimate(REF, context=-1)["success"]
     header.assert_not_called()
     assert "No GGUF header" in hub.discover_estimate(REF)["error"]

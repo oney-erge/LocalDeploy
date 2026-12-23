@@ -75,5 +75,11 @@ def test_the_file_to_share_names_no_deployment_and_no_private_file(measured):
     text = json.dumps(shared)
     assert "secret" not in text and "private" not in text and "someone" not in text and "Users" not in text
     assert set(shared) == {"format", "localdeploy", "computer", "models"}
-    assert {model["file"] for model in shared["models"]} == {None, "hf:unsloth/Qwen3.5-8B-GGUF/Qwen3.5-8B-Q4_K_M.gguf"}
+    assert "Qwen3.5-8B" not in text and "hf:" not in text, "a file in LocalDeploy's own folder can be private too"
     assert shared["computer"]["gpu"] == "RTX 4070" and shared["models"][0]["quant"] == "Q4_K_M"
+
+
+def test_one_deployment_with_an_unknown_engine_does_not_empty_the_page(measured):
+    measured.note("public", 5000, 90)
+    config.save_hub(lambda hub, _cfg: hub["deployments"].update({"odd": {"engine": "exllama", "model": "x"}}))
+    assert [row["deployment"] for row in accuracy.report()["rows"]] == ["public"]

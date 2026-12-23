@@ -638,7 +638,7 @@ def discover_estimate(ref: str, use_case: str = "chat", context: Optional[int] =
     def work() -> Dict[str, Any]:
         if context is not None and context <= 0:
             raise ValueError("Context length must be positive.")
-        info = recommender._header_for(ref)  # noqa: SLF001
+        info = recommender.header_for(ref)
         if not info:
             raise ValueError("No GGUF header for this reference (Strata and safetensors models are sized by their engine).")
         limit = int(info.get("context_length") or 0)
@@ -749,11 +749,12 @@ def agents_request(request_id: str) -> Dict[str, Any]:
 class AgentAnswer(BaseModel):
     allow: bool
     always: bool = False  # also allow this kind of change from now on
+    seen: Optional[List[str]] = None  # the facts on the screen; when they no longer hold, nothing is done
 
 
 @router.post("/agents/requests/{request_id}/answer")
 def agents_answer(request_id: str, req: AgentAnswer) -> Dict[str, Any]:
-    return _safe(lambda: {"request": approvals.answer(request_id, req.allow, req.always)})
+    return _safe(lambda: {"request": approvals.answer(request_id, req.allow, req.always, req.seen)})
 
 
 # --- is there something better? -------------------------------------------------------------------------

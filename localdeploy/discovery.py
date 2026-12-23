@@ -48,7 +48,7 @@ def running() -> Optional[Dict[str, Any]]:
     try:
         found = json.loads(path().read_text(encoding="utf-8"))
         alive = _started(int(found["pid"])) == found["process_started"]
-        return found if alive and loopback.url_accepts(found["url"]) else None
+        return found if alive and loopback.url_listens(found["url"]) else None
     except (OSError, ValueError, KeyError, TypeError):
         return None
 

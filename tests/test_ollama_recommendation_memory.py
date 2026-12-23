@@ -16,7 +16,7 @@ def test_recommendation_uses_runtime_kv_type(monkeypatch, exact, engine, flash, 
         "OLLAMA_FLASH_ATTENTION": flash, "OLLAMA_KV_CACHE_TYPE": cache,
     })
     info = {"tensor_bytes": 1024**3, "kv_elems_per_token": 16384, "layers": 16}
-    monkeypatch.setattr(recommender, "_header_for", lambda ref: info)
+    monkeypatch.setattr(recommender, "header_for", lambda ref: info)
     monkeypatch.setattr(recommender, "_approx_info", lambda *args: info)
     monkeypatch.setattr(recommender, "_projector", lambda *args: None)
     monkeypatch.setattr(recommender, "_measured_tps", lambda *args: (None, None))

@@ -43,7 +43,28 @@ def test_an_open_local_port_is_found_by_name_and_address():
         server.listen()
         port = server.getsockname()[1]
         assert machine.accepts(port)
-        assert loopback.url_accepts(f"http://localhost:{port}/v1")
+        assert loopback.url_listens(f"http://localhost:{port}/v1")
+
+
+def test_a_busy_program_is_not_taken_for_a_stopped_one():
+    """With its queue full Windows refuses a connection exactly like a closed port. Of 32 requests at once to a server
+    that lets 5 wait, 26 were answered with "Nothing listens"."""
+    with socket.socket() as server:
+        server.bind(("127.0.0.1", 0))
+        server.listen(1)
+        port = server.getsockname()[1]
+        waiting = []
+        try:
+            for _ in range(8):  # nobody takes them
+                waiting.append(socket.socket())
+                waiting[-1].setblocking(False)
+                waiting[-1].connect_ex(("127.0.0.1", port))
+            time.sleep(0.05)
+            assert not machine.accepts(port, timeout=0.2)
+            assert loopback.url_listens(f"http://127.0.0.1:{port}/v1")
+        finally:
+            for sock in waiting:
+                sock.close()
 
 
 def test_callers_that_arrive_together_share_one_slow_read():

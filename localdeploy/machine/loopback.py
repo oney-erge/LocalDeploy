@@ -5,6 +5,7 @@ A request to a program that is not running fails at once here. ``requests`` alon
 """
 from __future__ import annotations
 
+import errno
 import socket
 import struct
 import sys
@@ -14,6 +15,7 @@ from urllib.parse import urlsplit
 import requests
 
 _SIO_TCP_INITIAL_RTO = 0x98000011
+_BUSY = {errno.EAGAIN, errno.EWOULDBLOCK, errno.EINPROGRESS, errno.ETIMEDOUT}  # no answer in time: not a refusal
 
 
 def _no_syn_retries(sock: socket.socket) -> None:
@@ -28,8 +30,8 @@ def _no_syn_retries(sock: socket.socket) -> None:
                                      ctypes.byref(returned), None, None)
 
 
-def accepts(port: int, host: str = "127.0.0.1", timeout: float = 0.5) -> bool:
-    """True when a program accepts connections on this local port."""
+def _connect(port: int, host: str = "127.0.0.1", timeout: float = 0.5) -> int:
+    """0 when a program on this local port took a connection, else the error's number."""
     family = socket.AF_INET6 if ":" in host else socket.AF_INET
     with socket.socket(family, socket.SOCK_STREAM) as sock:
         if sys.platform == "win32":
@@ -39,24 +41,44 @@ def accepts(port: int, host: str = "127.0.0.1", timeout: float = 0.5) -> bool:
                 pass  # an older Windows: the timeout below still bounds the wait
         sock.settimeout(timeout)
         try:
-            return sock.connect_ex((host, int(port))) == 0
-        except OSError:
-            return False
+            return sock.connect_ex((host, int(port)))
+        except OSError as exc:
+            return exc.errno or errno.ECONNREFUSED
 
 
-def url_accepts(url: str) -> bool:
-    """``accepts`` for a loopback base URL such as http://127.0.0.1:11434."""
+def accepts(port: int, host: str = "127.0.0.1", timeout: float = 0.5) -> bool:
+    """True when a program accepts connections on this local port."""
+    return _connect(port, host, timeout) == 0
+
+
+def _has_listener(port: int) -> bool:
+    """Whether some program has this port open (6 ms, so it is asked only after a refusal)."""
+    import psutil
+
+    try:
+        return any(c.status == psutil.CONN_LISTEN and c.laddr and c.laddr.port == port for c in psutil.net_connections(kind="tcp"))
+    except (psutil.Error, OSError):
+        return False
+
+
+def url_listens(url: str) -> bool:
+    """False only when no program listens at a loopback URL such as http://127.0.0.1:11434.
+
+    A program with too many connections waiting is not a stopped one. Linux and macOS let the next connection wait;
+    Windows refuses it exactly like a closed port, so there the list of open ports decides."""
     parts = urlsplit(url)
     host = parts.hostname or "127.0.0.1"
     port = parts.port or (443 if parts.scheme == "https" else 80)
-    if host == "localhost":
-        return accepts(port, "127.0.0.1") or accepts(port, "::1")
-    return accepts(port, host)
+    for address in ("127.0.0.1", "::1") if host == "localhost" else (host,):
+        error = _connect(port, address)
+        if error == 0 or error in _BUSY:
+            return True
+    return sys.platform == "win32" and _has_listener(port)
 
 
 def _at_once(url: str) -> str:
     host = urlsplit(url).hostname or ""
-    if (host in {"localhost", "::1"} or host.startswith("127.")) and not url_accepts(url):
+    if (host in {"localhost", "::1"} or host.startswith("127.")) and not url_listens(url):
         raise requests.ConnectionError(f"Nothing listens at {url}.")
     return url
 

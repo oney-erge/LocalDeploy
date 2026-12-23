@@ -22,7 +22,7 @@ export function AgentRequests() {
     retry: false,
   });
   const answer = useMutation({
-    mutationFn: ({ id, ...body }: { id: string; allow: boolean; always?: boolean }) =>
+    mutationFn: ({ id, ...body }: { id: string; allow: boolean; always?: boolean; seen?: string[] }) =>
       api.post<{ success: boolean; error?: string; request: AgentRequest }>(`/hub/agents/requests/${id}/answer`, body).then(ok),
     onSuccess: ({ request }) => setAllowed(request.state === "allowed" ? request : null),
     onSettled: () => queryClient.invalidateQueries(),
@@ -56,10 +56,10 @@ export function AgentRequests() {
             </ul>
             {request.reason && <p className="mt-2 text-sm text-muted wrap-anywhere">The agent says: “{request.reason}”</p>}
             <div className="mt-3 flex flex-wrap gap-2">
-              <Button variant="primary" busy={busy && answer.variables.allow && !answer.variables.always} disabled={answer.isPending} onClick={() => answer.mutate({ id: request.id, allow: true })}>
+              <Button variant="primary" busy={busy && answer.variables.allow && !answer.variables.always} disabled={answer.isPending} onClick={() => answer.mutate({ id: request.id, allow: true, seen: request.facts })}>
                 Allow once
               </Button>
-              <Button title="Agents do this from now on without asking. Change it on the Clients page." busy={busy && !!answer.variables.always} disabled={answer.isPending} onClick={() => answer.mutate({ id: request.id, allow: true, always: true })}>
+              <Button title="Agents do this from now on without asking. Change it on the Clients page." busy={busy && !!answer.variables.always} disabled={answer.isPending} onClick={() => answer.mutate({ id: request.id, allow: true, always: true, seen: request.facts })}>
                 Always allow {ALWAYS[request.change] || "this"}
               </Button>
               <Button variant="ghost" busy={busy && !answer.variables.allow} disabled={answer.isPending} onClick={() => answer.mutate({ id: request.id, allow: false })}>
@@ -73,4 +73,4 @@ export function AgentRequests() {
   );
 }
 
-const ALWAYS: Record<string, string> = { get_and_run: "downloads", start_model: "starting", stop_model: "stopping" };
+const ALWAYS: Record<string, string> = { get_and_run: "downloading and starting", start_model: "starting", stop_model: "stopping" };

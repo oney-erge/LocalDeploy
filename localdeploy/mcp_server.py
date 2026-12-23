@@ -125,6 +125,8 @@ def _outcome(asked: Dict[str, Any]) -> Dict[str, Any]:
     request = asked["request"]
     if request["state"] == "declined":
         raise RuntimeError(f"The user said no: {request['title']}. Do not ask again unless they bring it up.")
+    if request["state"] == "expired":
+        raise RuntimeError(f"The user did not answer: {request['title']}. Ask again if it is still needed.")
     if request["state"] == "allowed" and _unfinished(request):
         return {"status": "allowed", "request": request["id"], "message": "It is being done now. Call job_status with this request."}
     if _unfinished(request):

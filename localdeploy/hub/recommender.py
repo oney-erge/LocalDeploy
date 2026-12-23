@@ -64,7 +64,7 @@ def hardware() -> Dict[str, Any]:
             "wsl": system.wsl_available()}
 
 
-def _header_for(ref: str) -> Optional[Dict[str, Any]]:
+def header_for(ref: str) -> Optional[Dict[str, Any]]:
     """GGUF summary for a variant, from disk when present, otherwise from the remote file's header (cached)."""
     from .engines.ollama import ollama_blobs
 
@@ -331,7 +331,7 @@ def _evaluate(card: Dict[str, Any], variant: Dict[str, Any], use_case: str, hw: 
         info = None
         if exact:
             try:
-                info = _header_for(variant["ref"])
+                info = header_for(variant["ref"])
             except Exception:  # noqa: BLE001 - fall back to an approximation from the size
                 info = None
         if not info:

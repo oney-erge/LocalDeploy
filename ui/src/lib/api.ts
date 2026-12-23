@@ -133,7 +133,7 @@ export type AgentRequest = {
   title: string;
   facts: string[];  // what LocalDeploy knows about it
   reason: string;  // the agent's own words
-  state: "waiting" | "allowed" | "declined";
+  state: "waiting" | "allowed" | "declined" | "expired";
   asked_at: number;
   result: { success?: boolean; error?: string; job?: Job } | null;
 };

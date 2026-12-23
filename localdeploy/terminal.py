@@ -334,7 +334,7 @@ def fetch_chat(a: argparse.Namespace) -> Dict[str, Any]:
             except (KeyboardInterrupt, SystemExit) as exc:
                 if not typed:
                     raise  # a script gets the message and exit code 1
-                print(f"\n{exc or 'Stopped.'}", file=sys.stderr)  # the conversation goes on without this question
+                print(f"\n{str(exc) or 'Stopped.'}", file=sys.stderr)  # the conversation goes on without this question
                 continue
             messages = [*asked, {"role": "assistant", "content": answer}]
     return {"name": a.name or None, "messages": messages}
@@ -474,6 +474,8 @@ def main(argv: Optional[list] = None) -> None:
         # or answer outside it. Other programs read UTF-8; a terminal keeps its own encoding.
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace", **({} if stream.isatty() else {"encoding": "utf-8"}))
+    if hasattr(sys.stdin, "reconfigure") and not sys.stdin.isatty():
+        sys.stdin.reconfigure(encoding="utf-8-sig", errors="replace")  # PowerShell can put a byte-order mark first
     parser = argparse.ArgumentParser(prog="localdeploy", description="LocalDeploy from the terminal (the gateway must be running).")
     sub = parser.add_subparsers(dest="command", required=True)
     for name, command in _COMMANDS.items():

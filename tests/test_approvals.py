@@ -4,12 +4,15 @@ from __future__ import annotations
 import json
 import threading
 import time
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
 import api_server
+from localdeploy import jobs
 from localdeploy.hub import approvals, config, getrun, scheduler, state
+from localdeploy.hub.engines import llamacpp, ollama
 
 from tests.waiting import ended
 
@@ -29,10 +32,13 @@ def here(tmp_path, monkeypatch):
     done = []
     running = {"chat-8b"}
     monkeypatch.setattr(scheduler, "is_running", lambda dep_id: dep_id in running)
-    monkeypatch.setattr(scheduler, "plan", lambda dep: {"fits": True, "evict": [{"dep_id": "chat-8b"}], "reason": ""})
+    client = TestClient(api_server.app)
+    client.stops = ["chat-8b"]  # what has to go for a model that starts
+    monkeypatch.setattr(scheduler, "plan", lambda dep, estimate=None: {"fits": True, "evict": [{"dep_id": d} for d in client.stops], "reason": ""})
+    monkeypatch.setattr(approvals.recommender, "header_for", lambda ref: None)
+    monkeypatch.setattr(llamacpp, "find_server", lambda *_: Path("llama-server"))
     monkeypatch.setattr(scheduler, "stop", lambda dep_id, reason: done.append(("stop", dep_id)) or running.discard(dep_id) or {"stopped": dep_id})
     monkeypatch.setattr(scheduler, "start", lambda dep_id, job=None, reason="": done.append(("start", dep_id)) or {"dep_id": dep_id})
-    client = TestClient(api_server.app)
 
     def ask(change, reason="Because.", **params):
         return client.post("/hub/agents/requests", json={"change": change, "params": params, "reason": reason}).json()
@@ -117,7 +123,7 @@ def test_a_request_that_could_not_work_is_refused_before_anyone_is_asked(here, m
     here.running.add("coder-4b")
     assert "is running already" in here.ask("start_model", name="local/coder")["error"]
     here.running.clear()
-    monkeypatch.setattr(scheduler, "plan", lambda dep: {"fits": False, "evict": [], "reason": "Not enough memory."})
+    monkeypatch.setattr(scheduler, "plan", lambda dep, estimate=None: {"fits": False, "evict": [], "reason": "Not enough memory."})
     assert here.ask("start_model", name="local/coder")["error"] == "Not enough memory."
     assert "Unknown deployment" in here.ask("start_model", name="local/nothing")["error"]
     assert "Name the model" in here.ask("get_and_run", engine="ollama")["error"]
@@ -127,16 +133,95 @@ def test_a_request_that_could_not_work_is_refused_before_anyone_is_asked(here, m
 
 def test_a_download_shows_its_size_its_source_and_the_name_it_takes(here, monkeypatch):
     files = {"repo": "unsloth/Qwen3-8B-GGUF", "files": [{"path": "Qwen3-8B-Q4_K_M.gguf", "size": 5_030_000_000}], "projector": None}
-    monkeypatch.setattr(getrun, "plan", lambda ref, engine, use_case: {"download": {"kind": "hf", "ref": ref, "spec": files}, "deployment": {}})
+    monkeypatch.setattr(getrun, "plan", lambda ref, engine, use_case: {"download": {"kind": "hf", "ref": ref, "spec": files},
+                                                                       "deployment": {"engine": engine, "model": ref, "kind": "chat"}})
+    monkeypatch.setattr(approvals.recommender, "header_for", lambda ref: {"params_b": 8})
+    monkeypatch.setattr(approvals.estimator, "estimate_remote", lambda info, context, **_: {"vram_mb": 6000, "ram_mb": 500})
     ran = []
     monkeypatch.setattr(getrun, "get_and_run", lambda job, ref, engine, use_case, name, *rest: ran.append((ref, engine, use_case, name, rest)) or {"names": [name]})
     asked = here.ask("get_and_run", ref="hf:unsloth/Qwen3-8B-GGUF/Qwen3-8B-Q4_K_M.gguf", engine="llamacpp", use_case="coding", name="local/coder",
                      use_reserve=True)["request"]  # not something an agent may choose: it would not be shown
     assert asked["title"] == "Download and start Qwen3-8B-Q4_K_M"
-    assert asked["facts"] == ["Downloads 5.0 GB from unsloth/Qwen3-8B-GGUF on Hugging Face", "Runs on llama.cpp",
-                              "local/coder will use it instead of Qwen3.5-4B-Q4_K_M"]
+    assert asked["facts"] == ["Downloads 5.0 GB from unsloth/Qwen3-8B-GGUF on Hugging Face", "Runs on llama.cpp", "Stops chat-8b to make room",
+                              "Requests for local/coder go to it instead of Qwen3.5-4B-Q4_K_M"]
     ended(here.answer(asked, allow=True)["request"]["result"]["job"]["id"])
     assert ran[0][:4] == ("hf:unsloth/Qwen3-8B-GGUF/Qwen3-8B-Q4_K_M.gguf", "llamacpp", "coding", "local/coder") and True not in ran[0][4][:2]
+    assert here.get(f"/hub/agents/requests/{asked['id']}").json()["request"]["result"]["job"]["state"] == "done"
+
+
+@pytest.mark.parametrize("ref, title, source", [
+    ("ollama:llama3.2:1b", "llama3.2:1b", "the Ollama library"),
+    ("someone/llama3.2", "someone/llama3.2", "someone's models in the Ollama library"),
+    ("hf.co/other/Llama-3.2-GGUF:Q4_K_M", "hf.co/other/Llama-3.2-GGUF:Q4_K_M", "other/Llama-3.2-GGUF on Hugging Face"),
+    ("ollama:models.example.com/x/llama3.2", "models.example.com/x/llama3.2", "models.example.com, which is not the Ollama library"),
+])
+def test_a_download_names_whose_model_it_is(here, monkeypatch, ref, title, source):
+    """Every source but Hugging Face files was called "the Ollama library", and the owner's name was left out."""
+    monkeypatch.setattr(getrun, "_installed_ollama", lambda tag: False)
+    monkeypatch.setattr(scheduler, "residents", lambda: [{"dep_id": "chat-8b"}])
+    asked = here.ask("get_and_run", ref=ref, engine="ollama")["request"]
+    assert asked["title"] == f"Download and start {title}"
+    assert asked["facts"][0] == f"Downloads a model of unknown size from {source}"
+    assert "May stop chat-8b to make room: how much memory it takes is not known yet" in asked["facts"]
+
+
+def test_a_model_that_is_here_still_says_what_stops_and_what_is_installed(here, monkeypatch):
+    monkeypatch.setattr(getrun, "_installed_ollama", lambda tag: True)
+    monkeypatch.setattr(llamacpp, "find_server", lambda *_: None)
+    asked = here.ask("get_and_run", ref="ollama:gemma3:4b", engine="llamacpp")["request"]
+    assert asked["title"] == "Start gemma3:4b"
+    assert asked["facts"] == ["The model is already on this computer", "Runs on llama.cpp, which is downloaded and installed first",
+                              "Stops chat-8b to make room", "Programs reach it as local/ollama-gemma3-4b"]
+
+
+@pytest.mark.parametrize("name, before", [("my-profile", "gemma3:4b"), ("coder-4b", "Qwen3.5-4B-Q4_K_M"), ("local/tag", "qwen3:14b"),
+                                          ("local/chat", "qwen3:8b"), ("mistral:7b", "mistral:7b"), ("gpt-4o", None)])
+def test_taking_over_any_kind_of_name_is_said(here, monkeypatch, name, before):
+    config.save_hub(lambda hub, cfg: (cfg["profiles"].update({"my-profile": {"backend": "ollama", "model_id": "gemma3:4b", "enabled": True}}),
+                                      hub["names"].update({"local/tag": "ollama:qwen3:14b"})))
+    monkeypatch.setattr(getrun, "_installed_ollama", lambda tag: True)
+    monkeypatch.setattr(ollama, "installed", lambda tag: tag == "mistral:7b")
+    facts = here.ask("get_and_run", ref="ollama:llama3.2:1b", engine="ollama", name=name)["request"]["facts"]
+    assert (f"Requests for {name} go to it instead of {before}" if before else f"Programs reach it as {name}") in facts
+
+
+def test_an_answer_to_an_outdated_card_does_nothing(here):
+    """More memory was free when the agent asked: meanwhile the start would stop a model, and the card must say so."""
+    here.stops = []
+    asked = here.ask("start_model", name="local/coder")["request"]
+    assert asked["facts"] == ["Qwen3.5-4B-Q4_K_M on llama.cpp"]
+    here.stops = ["chat-8b"]
+    late = here.answer(asked, allow=True, always=True, seen=asked["facts"])
+    assert not late["success"] and "has changed" in late["error"] and here.done == [] and approvals.rules()["start_model"] == "ask"
+    shown = here.get("/hub/agents").json()["waiting"][0]
+    assert shown["facts"][-1] == "Stops chat-8b to make room"
+    assert here.answer(shown, allow=True, seen=shown["facts"])["request"]["state"] == "allowed" and here.done == [("start", "coder-4b")]
+
+
+def test_a_late_always_does_not_become_the_rule(here):
+    asked = here.ask("stop_model", name="local/chat")["request"]
+    here.answer(asked, allow=False)
+    assert "answered already" in here.answer(asked, allow=True, always=True)["error"] and approvals.rules()["stop_model"] == "ask"
+
+
+def test_a_waiting_request_is_carried_out_once_its_kind_is_always_allowed(here):
+    asked = here.ask("stop_model", name="local/chat")["request"]
+    approvals.set_rule("stop_model", "allow")
+    again = here.ask("stop_model", name="local/chat")["request"]
+    assert again["id"] == asked["id"] and again["state"] == "allowed" and here.done == [("stop", "chat-8b")]
+
+
+def test_nobody_answers_a_question_from_long_ago(here, monkeypatch):
+    asked = here.ask("stop_model", name="local/chat")["request"]
+    monkeypatch.setattr(approvals, "WAITS_S", -1)
+    assert here.get("/hub/agents").json()["waiting"] == [] and "too old" in here.answer(asked, allow=True)["error"] and here.done == []
+    assert here.get(f"/hub/agents/requests/{asked['id']}").json()["request"]["state"] == "expired"
+
+
+def test_how_a_job_ended_is_known_after_the_list_of_jobs_forgot_it(here, monkeypatch):
+    asked = here.answer(here.ask("start_model", name="local/coder")["request"], allow=True)["request"]
+    ended(asked["result"]["job"]["id"])
+    monkeypatch.setattr(jobs, "_JOBS", {})
     assert here.get(f"/hub/agents/requests/{asked['id']}").json()["request"]["result"]["job"]["state"] == "done"
 
 

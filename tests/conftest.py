@@ -66,8 +66,8 @@ def _a_faked_answer_is_a_running_program(monkeypatch):
 
     from localdeploy.machine import loopback
 
-    real, listens = (requests.get, requests.post), loopback.url_accepts
-    monkeypatch.setattr(loopback, "url_accepts", lambda url: (requests.get, requests.post) != real or listens(url))
+    real, listens = (requests.get, requests.post), loopback.url_listens
+    monkeypatch.setattr(loopback, "url_listens", lambda url: (requests.get, requests.post) != real or listens(url))
 
 
 @pytest.fixture(autouse=True)

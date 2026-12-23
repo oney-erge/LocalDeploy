@@ -1034,6 +1034,7 @@ app = FastAPI(
     version=localdeploy.__version__,
     telemetry={"tracing": False, "metrics": False, "logs": False, "operation_spans": False},
 )
+app.add_middleware(retired.Notice)  # added first, so it is asked last: only about requests that may go on
 
 
 def _host_is_loopback(host: str) -> bool:
@@ -1925,7 +1926,6 @@ if env_bool("ENABLE_MCP", True):
 
 
 retired.mark(app)
-app.add_middleware(retired.Notice)
 
 
 def serve() -> None:

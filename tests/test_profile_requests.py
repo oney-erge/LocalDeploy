@@ -194,6 +194,9 @@ def test_after_get_and_run_a_request_needs_no_model(engine, monkeypatch, tmp_pat
     names["local/chat"] = "talker"
     path.write_text(json.dumps({"version": 1, "profiles": {}, "hub": {"deployments": deployments, "names": names}}), encoding="utf-8")
     assert ask().headers["X-LocalDeploy-Deployment"] == "talker"
+    names["local/chat"] = "ollama:qwen3:14b"  # a model of Ollama's that nobody set up
+    path.write_text(json.dumps({"version": 1, "profiles": {}, "hub": {"deployments": deployments, "names": names}}), encoding="utf-8")
+    assert ask().headers["X-LocalDeploy-Deployment"] == "ollama:qwen3:14b"
 
 
 def test_the_messages_api_works_with_a_server_that_only_speaks_openai(engine):
