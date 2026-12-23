@@ -231,6 +231,19 @@ def build_server(gateway: Gateway, allow_changes: Optional[bool] = None) -> Any:
                                                                "limit": _limit(limit, 10)}, timeout=_REMOTE)
 
     @tool()
+    async def find_better_model(name: str, use_case: Optional[str] = None) -> dict:
+        """Say whether another model would probably serve a name (such as local/coder) better on this machine: the model
+        it uses now, ranked with the models that fit. A candidate with ahead true ranks higher. This is an estimate, not
+        a test: suggest that the user compares them on their own questions (LocalDeploy's page "Is there something
+        better?", or `localdeploy better <name> --try <ref>`). It changes nothing.
+
+        Args:
+            name: A client-facing name or a deployment id, as list_models shows them.
+            use_case: coding, chat, vision, long or fast; by default the one the name is for.
+        """
+        return await gateway.request("GET", "/hub/better", {"name": name, "use_case": use_case}, timeout=_REMOTE)
+
+    @tool()
     async def decide(state: str, question: str, options: Optional[Dict[str, str]] = None, model: Optional[str] = None) -> dict:
         """Ask a decision model a typed question about a text: it answers with a probability for every option, in about
         a second on a CPU, without generating text. Use it to classify or route a message.

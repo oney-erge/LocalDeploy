@@ -6,6 +6,7 @@ an Ollama tag, a Hugging Face GGUF, a Strata catalog entry and a safetensors rep
 """
 from __future__ import annotations
 
+import itertools
 import re
 from typing import Any, Dict, Optional
 
@@ -18,6 +19,17 @@ KIND_FOR_USE_CASE = {"embed": "embed", "rerank": "rerank", "decision": "decision
 
 def slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:48]
+
+
+def _id_for(ref: str, engine: str, known: Dict[str, Dict[str, Any]]) -> str:
+    """The deployment's id for a model: the one it has, or a new one. Two long file names can shorten to the same id,
+    and the second model must not take over the first one's deployment."""
+    wanted = slug(f"{engine}-{ref.split('/')[-1].replace('.gguf', '')}")
+    for number in itertools.count(1):
+        dep_id = wanted if number == 1 else f"{wanted[:44]}-{number}"
+        if dep_id not in known or known[dep_id].get("model") == ref:
+            return dep_id
+    raise AssertionError("unreachable")
 
 
 def _installed_ollama(tag: str) -> bool:
@@ -108,17 +120,16 @@ def default_context(use_case: str, run_ref: str) -> int:
     return min(wanted, trained) if trained else wanted
 
 
-def get_and_run(job: Any, ref: str, engine: str, use_case: str = "chat", name: Optional[str] = None,
-                context: Optional[int] = None, take_use_case_name: bool = False, client_default: Optional[str] = None,
-                check: bool = True, device: Optional[str] = None, quantize: Optional[str] = None,
-                use_reserve: bool = False, reasoning: Optional[str] = None) -> Dict[str, Any]:
-    """``device`` (auto, cpu, gpu) places a decision model; ``quantize`` (for example Q4_K_M) makes that file once from
-    a downloaded BF16/F16 GGUF and runs it. ``use_reserve`` (Start anyway) lets the model use LocalDeploy's RAM reserve;
-    ``reasoning`` ("off") is a llama.cpp chat model's default for requests that do not ask to think."""
+def prepare(job: Any, ref: str, engine: str, use_case: str = "chat", context: Optional[int] = None,
+            device: Optional[str] = None, quantize: Optional[str] = None, use_reserve: bool = False,
+            reasoning: Optional[str] = None) -> Dict[str, Any]:
+    """Download a model when it is not here, and set up a deployment for it, without starting it or giving it a name.
+    Returns the deployment's id, and whether it is ``new``."""
     steps = plan(ref, engine, use_case)
     result: Dict[str, Any] = {"ref": ref, "engine": engine}
     if quantize and not (ref.startswith("hf:") and ref.endswith(".gguf")):
         raise ValueError("quantize applies to a Hugging Face GGUF file (hf:<repo>/<file>.gguf).")
+    known = config.deployments(include_disabled_profiles=True)
     if steps.get("strata_entry"):
         from ..strata import catalog as strata_catalog
 
@@ -142,8 +153,8 @@ def get_and_run(job: Any, ref: str, engine: str, use_case: str = "chat", name: O
             made = decisions.quantize(job, paths.models_dir() / ref[3:], quantize)
             run_ref = "hf:" + made.relative_to(paths.models_dir()).as_posix()
             result["quantized"] = run_ref
-        dep_id = slug(f"{steps['deployment']['engine']}-{run_ref.split('/')[-1].replace('.gguf', '')}")
-        existing = config.deployments(include_disabled_profiles=True).get(dep_id)
+        dep_id = _id_for(run_ref, steps["deployment"]["engine"], known)
+        existing = known.get(dep_id)
         fields = {**steps["deployment"], "model": run_ref, "title": run_ref, "ttl_minutes": 30}
         if context:
             fields["context"] = int(context)
@@ -171,7 +182,20 @@ def get_and_run(job: Any, ref: str, engine: str, use_case: str = "chat", name: O
             result["device"] = chosen
         if not existing or existing.get("source") == "hub":
             config.upsert_deployment(dep_id, {**(existing or {}), **fields} if existing else fields)
-    result["deployment"] = dep_id
+    library.forget()
+    _ensure_llamacpp(job, dep_id)
+    return {**result, "deployment": dep_id, "new": dep_id not in known}
+
+
+def get_and_run(job: Any, ref: str, engine: str, use_case: str = "chat", name: Optional[str] = None,
+                context: Optional[int] = None, take_use_case_name: bool = False, client_default: Optional[str] = None,
+                check: bool = True, device: Optional[str] = None, quantize: Optional[str] = None,
+                use_reserve: bool = False, reasoning: Optional[str] = None) -> Dict[str, Any]:
+    """``device`` (auto, cpu, gpu) places a decision model; ``quantize`` (for example Q4_K_M) makes that file once from
+    a downloaded BF16/F16 GGUF and runs it. ``use_reserve`` (Start anyway) lets the model use LocalDeploy's RAM reserve;
+    ``reasoning`` ("off") is a llama.cpp chat model's default for requests that do not ask to think."""
+    result = prepare(job, ref, engine, use_case, context, device, quantize, use_reserve, reasoning)
+    dep_id = result["deployment"]
     names = config.names()
     result["names"] = []
     use_case_name = NAME_FOR_USE_CASE.get(use_case)
@@ -182,8 +206,6 @@ def get_and_run(job: Any, ref: str, engine: str, use_case: str = "chat", name: O
         result["names"].append(chosen)
     if takes_use_case and use_case_name not in result["names"]:
         result["names"].append(use_case_name)
-    library._CACHE["items"] = None  # noqa: SLF001
-    _ensure_llamacpp(job, dep_id)
     job.update(phase="start", message=f"Starting {dep_id}")
     if not scheduler.is_running(dep_id):
         try:

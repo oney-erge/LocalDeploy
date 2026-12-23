@@ -16,6 +16,7 @@ const ChatPage = lazy(() => import("./pages/Chat"));
 const DecidePage = lazy(() => import("./pages/Decide"));
 const RoutingPage = lazy(() => import("./pages/Routing"));
 const BenchmarkPage = lazy(() => import("./pages/Benchmark"));
+const BetterPage = lazy(() => import("./pages/Better"));
 const ClientsPage = lazy(() => import("./pages/Clients"));
 const SettingsPage = lazy(() => import("./pages/Settings"));
 
@@ -228,6 +229,7 @@ function Shell() {
             <Route path="/decide" element={<DecidePage />} />
             <Route path="/routing" element={<RoutingPage />} />
             <Route path="/benchmark" element={<BenchmarkPage />} />
+            <Route path="/better" element={<BetterPage />} />
             <Route path="/clients" element={<ClientsPage />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />

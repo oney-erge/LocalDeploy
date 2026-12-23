@@ -8,6 +8,7 @@
       "ollama":      {"OLLAMA_MAX_LOADED_MODELS": "3", ...},
       "deployments": {"<id>": {"engine": "llamacpp", "model": "...", "kind": "chat", "context": 32768, ...}},
       "names":       {"local/coder": "<deployment id>"},
+      "names_before": {"local/coder": "<the deployment it had before>"},  # what going back returns to
       "groups":      {"coding": {"members": ["<id>", ...], "mode": "shared" | "exclusive"}}
     }
 
@@ -36,6 +37,7 @@ DEFAULTS: Dict[str, Any] = {
     "ollama": {},
     "deployments": {},
     "names": {},
+    "names_before": {},
     "groups": {},
     "routers": {},
 }
@@ -89,7 +91,9 @@ def save_hub(mutate, reason: str = "hub change") -> Dict[str, Any]:
     with _WRITE_LOCK:
         config = json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {"profiles": {}}
         hub = config.setdefault("hub", {})
+        before = _targets(hub)
         mutate(hub, config)
+        _remember_names(hub, before)
         backups = path.parent / "logs" / "backups"
         backups.mkdir(parents=True, exist_ok=True)
         if path.exists():
@@ -279,9 +283,37 @@ def get_deployment(dep_id: str) -> Dict[str, Any]:
     raise EngineError(f"Unknown deployment '{dep_id}'.")
 
 
+def _targets(hub: Dict[str, Any]) -> Dict[str, str]:
+    return {k: (v.get("deployment") if isinstance(v, dict) else v) for k, v in (hub.get("names") or {}).items()}
+
+
+def _remember_names(hub: Dict[str, Any], before: Dict[str, str]) -> None:
+    """Keeps, for each name that was pointed at another deployment, the one it had. Called for every write, so going
+    back works whichever part of LocalDeploy changed the name."""
+    now = _targets(hub)
+    kept = {name: old for name, old in (hub.get("names_before") or {}).items() if name in now}
+    kept.update({name: old for name, old in before.items() if name in now and now[name] != old})
+    if kept or "names_before" in hub:
+        hub["names_before"] = kept
+
+
 def names() -> Dict[str, str]:
-    raw = hub_section().get("names") or {}
-    return {k: (v.get("deployment") if isinstance(v, dict) else v) for k, v in raw.items()}
+    return _targets(hub_section())
+
+
+def names_before(known: Optional[Dict[str, Dict[str, Any]]] = None) -> Dict[str, str]:
+    """For each name that can go back: the deployment it had before, when that still exists (``known``: all of them)."""
+    known, now = known if known is not None else deployments(include_disabled_profiles=True), names()
+    return {name: old for name, old in (hub_section().get("names_before") or {}).items() if old in known and now.get(name) != old}
+
+
+def restore_name(name: str) -> str:
+    """Point a name back at the deployment it had before; doing it twice returns to the newer one."""
+    old = names_before().get(name)
+    if not old:
+        raise EngineError(f"There is nothing to go back to for '{name}'.")
+    set_name(name, old)
+    return old
 
 
 def resolve(name: Optional[str]) -> Optional[str]:

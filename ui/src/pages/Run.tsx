@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ExternalLink, FileText, Gauge, Play, Plus, SlidersHorizontal, Square, Star, Trash2, Zap } from "lucide-react";
+import { ExternalLink, FileText, Gauge, Play, Plus, SlidersHorizontal, Square, Star, Trash2, Undo2, Zap } from "lucide-react";
+import { Link } from "react-router";
 import { api, ok, type Deployment, type DeploymentsResponse, type Engine, type Job } from "../lib/api";
 import { cn, gb, tps, verdictTone } from "../lib/format";
-import { Badge, Button, Card, CardTitle, Dialog, Field, Input, Select, Spinner, Switch, Textarea } from "../components/ui";
+import { Badge, Button, Card, CardTitle, Dialog, Field, Input, Select, Spinner, Switch, Textarea, buttonStyles } from "../components/ui";
 import { CodeBlock, Empty, ErrorNote, JobView, MemoryBars, Note, PageHeader } from "../components/common";
 import { CacheNote, contextSize, SavedMemory } from "../components/MemoryDetails";
 
@@ -229,11 +230,16 @@ function NamesCard({ data }: { data: DeploymentsResponse }) {
       setNewName("");
     },
   });
+  const undo = useMutation({
+    mutationFn: (name: string) => api.post<{ success: boolean; error?: string }>("/hub/names/undo", { name }).then(ok),
+    onSuccess: invalidate,
+  });
   const deps = data.deployments.filter((d) => d.enabled !== false);
+  const isChat = (id: string) => deps.some((d) => d.id === id && d.kind === "chat");
   return (
     <Card>
       <CardTitle title="Names" hint="Clients ask for a name such as local/coder. Point it at another deployment here and no client changes. A name loads its model on the first request." />
-      <ErrorNote error={set.error} />
+      <ErrorNote error={set.error || undo.error} />
       <ul className="flex flex-col gap-1.5" data-testid="names">
         {Object.entries(data.names)
           .sort(([a], [b]) => a.localeCompare(b))
@@ -249,6 +255,14 @@ function NamesCard({ data }: { data: DeploymentsResponse }) {
                   </option>
                 ))}
               </Select>
+              {data.names_before?.[name] && (
+                <Button size="sm" variant="ghost" aria-label={`Point ${name} back at ${data.names_before[name]}`} title={`Back to ${data.names_before[name]}`} onClick={() => undo.mutate(name)}>
+                  <Undo2 className="h-3.5 w-3.5" aria-hidden />
+                </Button>
+              )}
+              {isChat(target) && (
+                <Link to={`/better?name=${encodeURIComponent(name)}`} className={buttonStyles({ size: "sm", variant: "ghost" })}>Something better?</Link>
+              )}
               <Button size="sm" variant="ghost" aria-label={`Remove ${name}`} onClick={() => set.mutate({ name, deployment: null })}>
                 <Trash2 className="h-3.5 w-3.5" aria-hidden />
               </Button>

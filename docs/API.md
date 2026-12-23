@@ -38,6 +38,10 @@ Everything the web UI's pages use.
 
 | Method | Path | What it does |
 | --- | --- | --- |
+| `GET` | `/hub/better` | The model behind a name, ranked with the models that would run on this machine. |
+| `POST` | `/hub/better/judge` |  |
+| `GET` | `/hub/better/last` | The last comparison for a name and what came out of it, the questions for the next one, and the job of one that runs now. |
+| `POST` | `/hub/better/try` | Set the other model up next to the one in use and ask both the same questions. The name does not change. |
 | `GET` | `/hub/browse` |  |
 | `POST` | `/hub/browse/download` |  |
 | `GET` | `/hub/browse/files` |  |
@@ -82,11 +86,14 @@ Everything the web UI's pages use.
 | `POST` | `/hub/library/delete-preview` |  |
 | `GET` | `/hub/measurements` |  |
 | `POST` | `/hub/names` |  |
+| `POST` | `/hub/names/undo` | Point a name back at the deployment it had before its last change. |
 | `GET` | `/hub/ollama/settings` |  |
 | `POST` | `/hub/ollama/settings` |  |
 | `GET` | `/hub/overview` |  |
 | `POST` | `/hub/pick-best` |  |
 | `POST` | `/hub/quality` |  |
+| `POST` | `/hub/questions` | Save a question for a name's comparisons. It stays on this machine. |
+| `DELETE` | `/hub/questions/{question_id}` |  |
 | `POST` | `/hub/quickcheck/{dep_id}` |  |
 | `POST` | `/hub/reap` |  |
 | `GET` | `/hub/recommend` |  |

@@ -4,6 +4,21 @@ All notable changes to this project should be documented here.
 
 ## Unreleased
 
+### Is there something better?
+
+- **Find out whether a newer model is worth it, for one name, on your machine.** Next to each name on Run, or with
+  `localdeploy better local/coder`: LocalDeploy ranks the model you use with the ones that fit, sets another one up next to it
+  and asks both the same questions. You see which answers were better, how fast each model writes and how much memory it
+  takes. Your apps keep the old model until you switch, with one click, and one click goes back.
+- **Your own questions decide.** Save them on that page, or with the bookmark next to a message in Chat, pictures included.
+  Give an expected text and the answer is graded; otherwise you choose the better one before you see which model wrote it.
+- **Going back works for every name**, whatever changed it: `localdeploy undo local/coder`, or the arrow next to the name.
+- **Agents can ask too:** the MCP tool `find_better_model`. It only reads.
+- **Compare and the quantization check** loaded two large models again for every question when they did not fit together, and
+  let Ollama models think although every other check switches that off. Each model now answers all questions in one go, the
+  same way everywhere.
+- **Two files with long, similar names** could get the same deployment, so that getting the second replaced the first.
+
 ### Coding agents
 
 - **`localdeploy connect claude`** (or `codex`, `opencode`, `kilo`, `continue`) puts your models into a coding agent with one

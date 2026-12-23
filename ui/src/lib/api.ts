@@ -329,6 +329,7 @@ export type Group = { members: string[]; mode: string };
 export type DeploymentsResponse = {
   deployments: Deployment[];
   names: Record<string, string>;
+  names_before: Record<string, string>; // what going back returns a name to
   groups: Record<string, Group>;
   budget: Budget;
 };

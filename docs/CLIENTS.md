@@ -85,6 +85,7 @@ The tools:
 | `library` | Models already on this machine: size, quantization, what uses each (`detail=true` for paths and digests) |
 | `search_models` | Search Hugging Face, the Ollama library, ModelScope, LM Studio's picks and the curated list |
 | `recommend_models` | Models that fit this machine for a use case (coding, chat, vision, long, embed, rerank, fast) |
+| `find_better_model` | Whether another model probably serves a name such as `local/coder` better on this machine |
 | `check_fit` | Whether one GGUF file fits, from its header, before downloading it |
 | `decide` | Ask a decision model a typed question about a text: each option's probability, without writing text |
 

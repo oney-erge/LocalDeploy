@@ -15,6 +15,11 @@ from localdeploy import terminal
 
 PICK = {"rank": 1, "variant": {"ref": "qwen3.5:4b"}, "engine": "ollama", "reason": "Fits.", "fits_now": True}
 BLOCKED = {**PICK, "variant": {"ref": "big:9b"}, "fits_now": False, "reason": "Needs 2.0 GB more GPU memory (blender holds 3.2 GB)."}
+_SIDE = {"score": 1.0, "text": "Yes."}
+TRIAL = {"at": 1.0, "name": "local/coder", "in_use": "current", "current": {"deployment": "coder"}, "candidate": {"deployment": "other"},
+         "rows": [{"title": "", "question": "Capital of Italy?", "graded": True, "choice": None, "current": {**_SIDE, "score": 0.0}, "candidate": _SIDE},
+                  {"title": "", "question": [{"type": "image_url"}], "graded": False, "choice": None, "current": _SIDE, "candidate": _SIDE}],
+         "summary": {"message": "The new model was better on 1 of 1 question and worse on 0.", "open": 1}}
 ANSWERS = {
     ("GET", "/hub/running"): {"budget": {"vram_used_mb": 2048, "vram_total_mb": 8192, "ram_available_mb": 10240},
                               "running": [{"dep_id": "coder", "engine": "llamacpp", "vram_mb": None, "pinned": True}]},
@@ -34,12 +39,21 @@ ANSWERS = {
     ("GET", "/hub/jobs/j1"): {"job": {"state": "done", "percent": 100, "phase": "ready", "log": ["downloading"], "label": "Get",
                                       "result": {"names": ["local/coder"], "deployment": "coder", "decode_tps": 50, "quickcheck": {"decode_tps": 50}}}},
     ("POST", "/hub/clients/opencode/configure"): {"success": True, "path": "opencode.jsonc", "models": ["local/coder"], "default": "local/coder"},
+    ("GET", "/hub/better"): {"model": "qwen3.5:2b", "engine": "ollama", "current": {**PICK, "installed": True}, "message": "Compare them.",
+                             "candidates": [{**PICK, "variant": {"ref": "big:9b", "size_bytes": 6 * 10**9}, "installed": False}]},
+    ("GET", "/hub/better/last"): {"trial": TRIAL, "questions": [{"id": 3, "content": "Capital of Italy?", "expect": "Rome"}]},
+    ("POST", "/hub/better/try"): {"job": {"id": "j2"}},
+    ("GET", "/hub/jobs/j2"): {"job": {"state": "done", "percent": 100, "phase": "ask", "log": [], "label": "Compare", "result": {"trial": TRIAL}}},
+    ("POST", "/hub/questions"): {"questions": []},
+    ("POST", "/hub/names"): {"names": {"local/coder": "coder"}},
+    ("POST", "/hub/names/undo"): {"deployment": "coder", "names": {"local/coder": "coder"}},
     ("GET", "/health"): {"server": "ok"},
     ("POST", "/v1/chat/completions"): {"choices": [{"message": {"content": "héllo → 你好"}}]},
 }
 COMMANDS = [["status"], ["ps"], ["names"], ["recommend"], ["pick", "coding"], ["search", "qwen"], ["get", "qwen3.5:4b"], ["run", "local/coder"],
             ["run", "local/coder", "hi"], ["stop", "local/coder"], ["check", "local/coder"], ["library"], ["downloads"], ["doctor", "--fix", "all"],
-            ["connect", "opencode"]]
+            ["connect", "opencode"], ["better", "local/coder"], ["better", "local/coder", "--try", "big:9b"], ["better", "local/coder", "--last"],
+            ["questions", "local/coder"], ["use", "local/coder", "coder"], ["undo", "local/coder"]]
 
 
 def test_connect_hands_the_rest_of_the_line_to_the_agent(gateway, monkeypatch, capsys):

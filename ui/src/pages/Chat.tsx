@@ -1,7 +1,7 @@
 // A chat playground on any name or profile, built on assistant-ui with a runtime that talks to the gateway's
 // OpenAI-compatible API: streaming, reasoning, images, tool calls, tok/s, and two models side by side.
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type FC } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FC } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router";
 import {
   AssistantRuntimeProvider,
@@ -20,8 +20,8 @@ import {
   type ThreadMessage,
 } from "@assistant-ui/react";
 import { MarkdownTextPrimitive } from "@assistant-ui/react-markdown";
-import { ArrowUp, Brain, Columns2, Copy, ImagePlus, RotateCcw, Square, Wrench, X } from "lucide-react";
-import { api, ApiError, streamChat, type ChatMessage } from "../lib/api";
+import { ArrowUp, Bookmark, BookmarkCheck, Brain, Columns2, Copy, ImagePlus, RotateCcw, Square, Wrench, X } from "lucide-react";
+import { api, ApiError, ok, streamChat, type ChatMessage } from "../lib/api";
 import { cn } from "../lib/format";
 import { Button, Card, Field, Input, Select, Spinner, Textarea, buttonStyles } from "../components/ui";
 import { ErrorNote, PageHeader } from "../components/common";
@@ -171,9 +171,30 @@ function Stats() {
   );
 }
 
+/** The name a thread talks to, for its messages; none where a question cannot be kept for it (a router). */
+const QuestionsFor = createContext<string | null>(null);
+
+function SaveQuestion() {
+  const name = useContext(QuestionsFor);
+  const queryClient = useQueryClient();
+  const message = useAuiState((s) => s.message) as ThreadMessage;
+  const save = useMutation({
+    mutationFn: () => api.post<{ success: boolean; error?: string }>("/hub/questions", { name, content: toOpenAI([message], "")[0].content }).then(ok),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["better-last", name] }),
+  });
+  if (!name) return null;
+  const label = save.isSuccess ? "Saved for comparing models" : save.error ? save.error.message : "Save this question for comparing models";
+  return (
+    <Button size="icon" variant="ghost" className="self-center" aria-label={label} title={label} busy={save.isPending} disabled={save.isSuccess} onClick={() => save.mutate()}>
+      {!save.isPending && (save.isSuccess ? <BookmarkCheck className="h-3.5 w-3.5" aria-hidden /> : <Bookmark className={cn("h-3.5 w-3.5", save.error && "text-bad")} aria-hidden />)}
+    </Button>
+  );
+}
+
 function UserMessage() {
   return (
-    <MessagePrimitive.Root className="flex justify-end">
+    <MessagePrimitive.Root className="flex justify-end gap-1">
+      <SaveQuestion />
       <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-accent px-3.5 py-2 text-sm text-accent-fg">
         <MessagePrimitive.Attachments
           components={{
@@ -405,6 +426,7 @@ export default function ChatPage() {
   const runtimeA = useChatRuntime(current, chatModels.find((m) => m.id === current)?.localdeploy?.engine === "ollama", settings);
   const runtimeB = useChatRuntime(second, chatModels.find((m) => m.id === second)?.localdeploy?.engine === "ollama", settings);
   const set = (key: keyof Settings, value: string) => setSettings({ ...settings, [key]: value });
+  const comparable = (id: string) => (chatModels.find((m) => m.id === id)?.localdeploy?.kind === "router" ? null : id);
   const label = (id: string) => {
     const m = chatModels.find((x) => x.id === id);
     if (m?.localdeploy?.kind === "router") return `${id} (router: picks a model per message)`;
@@ -478,17 +500,17 @@ export default function ChatPage() {
             <>
               <div className="grid min-h-0 flex-1 grid-cols-2 gap-3">
                 <AssistantRuntimeProvider runtime={runtimeA}>
-                  <Thread title={current} composer={false} />
+                  <QuestionsFor value={comparable(current)}><Thread title={current} composer={false} /></QuestionsFor>
                 </AssistantRuntimeProvider>
                 <AssistantRuntimeProvider runtime={runtimeB}>
-                  <Thread title={second} composer={false} />
+                  <QuestionsFor value={comparable(second)}><Thread title={second} composer={false} /></QuestionsFor>
                 </AssistantRuntimeProvider>
               </div>
               <SharedComposer left={runtimeA} right={runtimeB} />
             </>
           ) : (
             <AssistantRuntimeProvider runtime={runtimeA}>
-              <Thread composer />
+              <QuestionsFor value={comparable(current)}><Thread composer /></QuestionsFor>
             </AssistantRuntimeProvider>
           )}
         </Card>

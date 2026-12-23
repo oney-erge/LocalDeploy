@@ -299,6 +299,15 @@ def quant_from_name(filename: str) -> Optional[str]:
     return match.group(1).upper() if match else None
 
 
+def model_name(ref: str) -> str:
+    """What a model is called, however it is packaged: ``qwen3-5-9b`` for ``qwen3.5:9b-q8_0``, for
+    ``hf:unsloth/Qwen3.5-9B-GGUF/Qwen3.5-9B-Q4_K_M.gguf`` and for a card named "Qwen3.5 9B"."""
+    text = re.sub(r"\(.*?\)", "", str(ref or "")).replace("\\", "/").rsplit("/", 1)[-1]
+    text = SPLIT_RE.sub("", text)
+    text = re.sub(r"(?i)\.gguf$", "", text).removeprefix("ollama:").removesuffix(":latest")
+    return re.sub(r"[^a-z0-9]+", "-", _QUANT_IN_NAME.sub("", text).lower()).strip("-")
+
+
 def split_parts(path: Path) -> List[Path]:
     """All parts of a split GGUF (``-00001-of-00003.gguf``), in order; just the file otherwise."""
     match = SPLIT_RE.search(path.name)

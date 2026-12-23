@@ -85,9 +85,26 @@ def hf_cache_items() -> List[Dict[str, Any]]:
     return items
 
 
+def _gguf_item(path: Path) -> Dict[str, Any]:
+    parts = gguf.split_parts(path)
+    present = [p for p in parts if p.exists()]
+    info = gguf.read_cached(path) if len(present) == len(parts) else None
+    mmproj = [p for p in path.parent.glob("*.gguf") if "mmproj" in p.name.lower()]
+    own = paths.models_dir().resolve()
+    is_own = path.resolve().is_relative_to(own)
+    rel = path.resolve().relative_to(own).as_posix() if is_own else None
+    size = sum(p.stat().st_size for p in present)
+    return {
+        "id": f"file:{path}", "store": "localdeploy" if is_own else "gguf-folder", "name": rel or path.name,
+        "path": str(path), "files": [str(p) for p in present], "format": "gguf", "size_bytes": size, "frees_bytes": size,
+        "complete": len(present) == len(parts), "info": _brief(info), "vision": bool(mmproj),
+        "owner": "localdeploy" if is_own else "you", "modified": path.stat().st_mtime, "runs_on": ["llamacpp"],
+        "model_ref": f"hf:{rel}" if is_own else str(path),
+    }
+
+
 def gguf_dir_items() -> List[Dict[str, Any]]:
     items = []
-    own = paths.models_dir().resolve()
     seen: set = set()
     for folder in config.model_dirs():
         if not folder.exists():
@@ -95,23 +112,10 @@ def gguf_dir_items() -> List[Dict[str, Any]]:
         for path in sorted(folder.rglob("*.gguf")):
             if "mmproj" in path.name.lower() or path.name.endswith(".part"):
                 continue
-            parts = gguf.split_parts(path)
-            if parts[0] != path or str(path) in seen:
+            if gguf.split_parts(path)[0] != path or str(path) in seen:
                 continue
             seen.add(str(path))
-            present = [p for p in parts if p.exists()]
-            info = gguf.read_cached(path) if len(present) == len(parts) else None
-            mmproj = [p for p in path.parent.glob("*.gguf") if "mmproj" in p.name.lower()]
-            is_own = str(path.resolve()).startswith(str(own))
-            rel = path.resolve().relative_to(own).as_posix() if is_own else None
-            items.append({
-                "id": f"file:{path}", "store": "localdeploy" if is_own else "gguf-folder", "name": rel or path.name,
-                "path": str(path), "files": [str(p) for p in present], "format": "gguf",
-                "size_bytes": sum(p.stat().st_size for p in present), "frees_bytes": sum(p.stat().st_size for p in present),
-                "complete": len(present) == len(parts), "info": _brief(info), "vision": bool(mmproj),
-                "owner": "localdeploy" if is_own else "you", "modified": path.stat().st_mtime, "runs_on": ["llamacpp"],
-                "model_ref": f"hf:{rel}" if is_own else str(path),
-            })
+            items.append(_gguf_item(path))
     return items
 
 
@@ -152,6 +156,20 @@ def _attach_usage(items: List[Dict[str, Any]]) -> None:
         item["unused"] = not used and not loaded
 
 
+def _path_key(path: Any) -> str:
+    """One spelling of a file's path: on Windows either slash and any case name the same file."""
+    return os.path.normcase(str(path or ""))
+
+
+def item_for(dep: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The model on this machine that a deployment runs, also when its file is outside the folders listed here."""
+    found = next((item for item in items(usage=False) if not item.get("error") and _references(dep, item)), None)
+    model = Path(str(dep.get("model") or ""))
+    if found is None and model.suffix.lower() == ".gguf" and model.is_file():
+        found = _gguf_item(model)
+    return found
+
+
 def _references(dep: Dict[str, Any], item: Dict[str, Any]) -> bool:
     model = str(dep.get("model") or "")
     store = item["store"]
@@ -160,7 +178,7 @@ def _references(dep: Dict[str, Any], item: Dict[str, Any]) -> bool:
     if store == "strata":
         return dep["engine"] == "strata"
     if store in ("localdeploy", "gguf-folder"):
-        return model in (item.get("model_ref"), item.get("path")) or model in (item.get("files") or [])
+        return model == item.get("model_ref") or _path_key(model) in {_path_key(p) for p in [item.get("path"), *(item.get("files") or [])]}
     if store == "huggingface-cache":
         return model.startswith(item["path"]) or model == item["name"]
     if store in ("wsl-hf-cache", "afterimage"):

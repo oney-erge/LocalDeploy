@@ -7,7 +7,7 @@ import sqlite3
 import threading
 import time
 from contextlib import contextmanager
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Callable, Dict, Iterator, List, Optional
 
 from . import paths
 
@@ -27,6 +27,8 @@ CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL, kind TEXT, dep_id TEXT, message TEXT
 );
 CREATE TABLE IF NOT EXISTS model_headers (path TEXT PRIMARY KEY, stamp TEXT, summary TEXT);
+CREATE TABLE IF NOT EXISTS questions (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, content TEXT, expect TEXT, at REAL);
+CREATE TABLE IF NOT EXISTS trials (name TEXT PRIMARY KEY, trial TEXT);
 """
 
 
@@ -67,6 +69,46 @@ def model_header(path: str, stamp: str) -> Optional[Dict[str, Any]]:
 def save_model_header(path: str, stamp: str, summary: Dict[str, Any]) -> None:
     with _db() as conn:
         conn.execute("INSERT OR REPLACE INTO model_headers VALUES (?,?,?)", (path, stamp, json.dumps(summary)))
+
+
+# --- the questions a model is judged by, and the last comparison for each name -----------------------
+
+def questions(name: str) -> List[Dict[str, Any]]:
+    with _db() as conn:
+        rows = conn.execute("SELECT * FROM questions WHERE name=? ORDER BY id", (name,)).fetchall()
+    return [{**dict(row), "content": json.loads(row["content"])} for row in rows]
+
+
+def add_question(name: str, content: Any, expect: Optional[str]) -> int:
+    with _db() as conn:
+        done = conn.execute("INSERT INTO questions (name, content, expect, at) VALUES (?,?,?,?)", (name, json.dumps(content), expect, time.time()))
+        return int(done.lastrowid or 0)
+
+
+def delete_question(question_id: int) -> bool:
+    with _db() as conn:
+        return conn.execute("DELETE FROM questions WHERE id=?", (question_id,)).rowcount > 0
+
+
+def trial(name: str) -> Optional[Dict[str, Any]]:
+    with _db() as conn:
+        row = conn.execute("SELECT trial FROM trials WHERE name=?", (name,)).fetchone()
+    return json.loads(row["trial"]) if row else None
+
+
+def save_trial(name: str, value: Dict[str, Any]) -> None:
+    with _db() as conn:
+        conn.execute("INSERT OR REPLACE INTO trials VALUES (?,?)", (name, json.dumps(value)))
+
+
+def change_trial(name: str, change: Callable[[Dict[str, Any]], None]) -> Optional[Dict[str, Any]]:
+    """Read, change and write a name's trial in one step, so two answers given at once are both kept."""
+    with _LOCK:
+        value = trial(name)
+        if value is not None:
+            change(value)
+            save_trial(name, value)
+        return value
 
 
 # --- runs ----------------------------------------------------------------------------------------

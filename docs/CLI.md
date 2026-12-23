@@ -23,6 +23,11 @@ On macOS or Linux, use `./run.sh --no-browser`.
 | `localdeploy run local/coder "fix the failing test"` | Ask a name something (streamed); without a prompt, start it |
 | `localdeploy status` | What is running, with VRAM and RAM |
 | `localdeploy names` | Client-facing names and the deployments behind them |
+| `localdeploy better local/coder` | Whether another model would probably serve that name better here |
+| `localdeploy better local/coder --try <model>` | Set the other model up next to it and ask both the same questions; the name does not change |
+| `localdeploy questions local/coder [--add "..." --expect "..."]` | The questions a name's models are compared on |
+| `localdeploy use local/coder <deployment>` | Point a name at another deployment |
+| `localdeploy undo local/coder` | Point it back at the one before |
 | `localdeploy stop local/coder` | Stop the deployment behind a name |
 | `localdeploy check local/fast` | One-minute speed and quality check |
 | `localdeploy library [--unused]` | Every model on disk, what uses it, and its size |

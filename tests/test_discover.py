@@ -157,8 +157,8 @@ def test_a_refused_start_names_the_program_that_holds_the_memory(monkeypatch):
 def test_a_laptop_card_does_not_borrow_the_desktop_cards_measurement(monkeypatch):
     card = {"measured_tps": {"RTX 5090": 186}}
     desktop, laptop, ti = ({"gpu": f"NVIDIA GeForce {name}"} for name in ("RTX 5090", "RTX 5090 Laptop GPU", "RTX 5090 Ti"))
-    assert recommender._measured_tps("x", card, desktop) == (186.0, "reference")
-    assert recommender._measured_tps("x", card, laptop) == (None, None) == recommender._measured_tps("x", card, ti)
+    assert recommender._measured_tps({"ref": "x"}, card, desktop) == (186.0, "reference")
+    assert recommender._measured_tps({"ref": "x"}, card, laptop) == (None, None) == recommender._measured_tps({"ref": "x"}, card, ti)
 
 
 def test_recommender_counts_memory_held_by_models_it_can_unload(monkeypatch):
