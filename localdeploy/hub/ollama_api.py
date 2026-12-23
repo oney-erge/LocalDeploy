@@ -208,21 +208,10 @@ def _done_fields(name: str, started: float, usage: Dict[str, Any], finish: Optio
             "eval_count": usage.get("completion_tokens") or 0}
 
 
-def _error_of(resp: Response) -> JSONResponse:
-    """A failed answer of the gateway or an engine, as Ollama says it: {"error": "text"}."""
-    text = bytes(resp.body).decode("utf-8", "replace")
-    try:
-        error = json.loads(text)["error"]
-        text = str(error["message"] if isinstance(error, dict) else error)
-    except (KeyError, TypeError, ValueError):
-        pass
-    return _error(resp.status_code, text[:2000])
-
-
 def _answer(name: str, resp: Response, started: float, key: str) -> Response:
     """Turn an OpenAI chat answer into Ollama's chat (``key='message'``) or generate (``key='response'``) shape."""
     if resp.status_code >= 400:
-        return _error_of(resp)
+        return _error(resp.status_code, proxy.error_text(resp))
     if not hasattr(resp, "body_iterator"):
         data = json.loads(resp.body)
         choice = (data.get("choices") or [{}])[0]
@@ -254,8 +243,7 @@ def _answer(name: str, resp: Response, started: float, key: str) -> Response:
                 except ValueError:
                     continue
                 if event.get("error"):
-                    error = event["error"]
-                    yield (json.dumps({"error": str(error.get("message") if isinstance(error, dict) else error)}) + "\n").encode()
+                    yield (json.dumps({"error": proxy.error_message(event)}) + "\n").encode()
                     return
                 usage = event.get("usage") or usage
                 for choice in event.get("choices") or []:
@@ -419,7 +407,7 @@ def _embed(path: str, body: Dict[str, Any]) -> Response:
     texts = body.get("prompt") or "" if legacy else body.get("input")
     resp = proxy.forward(str(dep_id), "embeddings", {"model": body["model"], "input": [texts] if isinstance(texts, str) else list(texts or [])})
     if resp.status_code >= 400:
-        return _error_of(resp)
+        return _error(resp.status_code, proxy.error_text(resp))
     data = json.loads(resp.body)
     vectors = [d["embedding"] for d in sorted(data["data"], key=lambda d: d["index"])]
     if legacy:

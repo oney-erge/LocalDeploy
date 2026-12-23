@@ -23,6 +23,7 @@ class Engine:
     managed_process = False         # LocalDeploy starts one process per deployment
     exclusive_default = False       # takes the whole machine (Strata)
     supports_anthropic = False      # serves /v1/messages natively
+    takes_repeat_penalty = False    # knows the field of that name, which is not in the OpenAI API
     supports_sleep = False          # can release VRAM without unloading the weights (vLLM)
     default_ttl_minutes = 30
     loads_at_start = True           # False when weights load on the first request (start-time memory means nothing)

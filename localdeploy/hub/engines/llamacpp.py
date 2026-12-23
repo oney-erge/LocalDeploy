@@ -209,6 +209,7 @@ class LlamaCppEngine(Engine):
     systemone_model = False
     managed_process = True
     supports_anthropic = True
+    takes_repeat_penalty = True
     default_ttl_minutes = 30
 
     def detect(self) -> Dict[str, Any]:

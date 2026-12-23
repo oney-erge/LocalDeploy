@@ -253,7 +253,11 @@ The API defaults are intentionally conservative. Use `compare_models.py` for nor
 
 **Names and deployments** (such as `local/coder`): the model's context window is the limit, for the prompt and for the answer. `GLOBAL_MAX_PROMPT_CHARS` and `GLOBAL_MAX_OUTPUT_TOKENS` lower it for every model when they are set. A prompt over one million characters is refused for windows up to 125K tokens, and over eight characters per token for larger ones.
 
-**Profiles in `config.json`** keep the fixed limits below. For every request, the server combines three sources in this order. The final value is always bounded by the profile and global caps. A request cannot raise a server-side limit.
+A deployment can set its own `max_prompt_chars`, `max_output_tokens`, `max_images` and `timeout_seconds`; the lowest limit that somebody set applies, and an answer that was shortened by one has the header `X-LocalDeploy-Max-Tokens-Clamped`.
+
+**Profiles on llama.cpp and on other servers** follow the same rules through `/v1/chat/completions`, `/v1/messages` and `/v1/responses`, with the limits their profile names.
+
+**Profiles on Ollama, and LocalDeploy's own routes** (`/chat`, `/vision`), keep the fixed limits below. For every request, the server combines three sources in this order. The final value is always bounded by the profile and global caps. A request cannot raise a server-side limit.
 
 ### 1. Global caps
 

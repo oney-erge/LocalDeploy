@@ -41,7 +41,8 @@ DEFAULTS: Dict[str, Any] = {
 _WRITE_LOCK = threading.Lock()
 KEEP_CONFIG_BACKUPS = 30
 DEPLOYMENT_KEYS = ("engine", "model", "kind", "context", "kv", "settings", "tuned", "ttl_minutes", "pin", "exclusive",
-                   "title", "served_name", "request_defaults", "port", "notes", "restart", "use_reserve")
+                   "title", "served_name", "request_defaults", "port", "notes", "restart", "use_reserve",
+                   "max_prompt_chars", "max_output_tokens", "max_images", "timeout_seconds", "describe_schema", "supports_vision")
 
 
 def config_path() -> Path:
@@ -127,7 +128,21 @@ def _profile_deployment(name: str, profile: Dict[str, Any]) -> Dict[str, Any]:
                     "settings": {"base_url": _profile_base_url(profile, backend) + "/v1"}})
     else:
         dep["model"] = profile.get("model_id")
+    if backend != "strata":  # Strata's profile travels whole, and Strata reads its own fields
+        dep.update(_profile_request_fields(profile, backend))
     return dep
+
+
+def _profile_request_fields(profile: Dict[str, Any], backend: str) -> Dict[str, Any]:
+    """What a profile says about requests rather than about the model: its limits, and what is sent when a client is silent."""
+    fields = {k: profile[k] for k in ("max_prompt_chars", "max_output_tokens", "max_images", "timeout_seconds", "supports_vision")
+              if profile.get(k) is not None}
+    defaults = {k: profile[k] for k in ("temperature", "top_p", "repeat_penalty") if profile.get(k) is not None}
+    if backend == "llamacpp":
+        fields["describe_schema"] = True
+        if isinstance(profile.get("think"), bool):
+            defaults["chat_template_kwargs"] = {"enable_thinking": profile["think"]}
+    return {**fields, "request_defaults": defaults}
 
 
 _EXTERNAL_BACKENDS = {"llamacpp", "lmstudio", "vllm", "docker", "openai"}

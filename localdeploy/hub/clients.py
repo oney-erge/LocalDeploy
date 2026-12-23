@@ -126,7 +126,7 @@ def takes_images(dep: Dict[str, Any]) -> bool:
             return bool(get_engine("llamacpp").resolve_model(dep).get("mmproj"))  # type: ignore[attr-defined]
     except Exception:  # noqa: BLE001 - the model is not on this machine
         return False
-    return bool((dep.get("profile") or {}).get("supports_vision"))
+    return bool((dep.get("profile") or dep).get("supports_vision"))
 
 
 def _capabilities(dep: Dict[str, Any]) -> Dict[str, Any]:

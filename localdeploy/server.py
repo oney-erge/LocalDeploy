@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 import localdeploy
 from localdeploy.backends import decision
 from localdeploy.backends import llamacpp_managed
-from localdeploy.backends.llamacpp import call_llamacpp, llama_health_cached
+from localdeploy.backends.llamacpp import llama_health_cached
 from localdeploy.backends.ollama import (
     call_ollama_detailed,
     embed_ollama,
@@ -30,11 +30,7 @@ from localdeploy.backends.ollama import (
     ollama_models_cached,
     stream_ollama_events,
 )
-from localdeploy.backends.openai_compatible import (
-    call_openai_compatible,
-    embed_openai_compatible,
-    stream_openai_compatible,
-)
+from localdeploy.backends.openai_compatible import embed_openai_compatible
 from localdeploy.backends.strata import call_strata, strata_health_cached
 from localdeploy.streaming import ClosingStreamingResponse, aclose_quietly, event_data
 from localdeploy.utils import (
@@ -47,6 +43,7 @@ from localdeploy.utils import (
     env_float,
     env_int,
     get_backend_base_url,
+    image_type,
     model_dump_compat,
     model_validate_compat,
     require_gpu_only,
@@ -382,6 +379,8 @@ def resolve_profile(
 
     requested_model = request_data.get("model")
     if requested_model:
+        if profile.get("managed") and str(requested_model) != str(profile.get("model_id")):
+            return profile_name, profile, f"Model '{requested_model}' is not available here. GET /v1/models lists the names that are."
         profile["model_id"] = str(requested_model)
 
     backend = str(profile.get("backend", "")).lower()
@@ -464,6 +463,8 @@ def openai_request_to_local_payload(request_model: OpenAIChatCompletionRequest) 
 
     prompt = "\n\n".join(conversation_parts).strip()
     if request_model.response_format:
+        from localdeploy.hub.proxy import response_format_instruction
+
         prompt = f"{prompt}\n\n{response_format_instruction(request_model.response_format)}".strip()
 
     payload: Dict[str, Any] = {
@@ -492,36 +493,6 @@ def openai_request_to_local_payload(request_model: OpenAIChatCompletionRequest) 
     if isinstance(template, dict) and isinstance(template.get("enable_thinking"), bool):
         payload["think"] = template["enable_thinking"]
     return payload, bool(images)
-
-
-def response_format_instruction(response_format: Dict[str, Any]) -> str:
-    format_type = response_format.get("type")
-    if format_type == "json_schema":
-        json_schema = response_format.get("json_schema") or {}
-        schema = json_schema.get("schema") or {}
-        required = schema.get("required") or []
-        properties = schema.get("properties") or {}
-        property_lines = []
-        for key, details in properties.items():
-            if isinstance(details, dict):
-                value_type = details.get("type", "value")
-                description = details.get("description")
-                suffix = f" - {description}" if description else ""
-                property_lines.append(f"- {key}: {value_type}{suffix}")
-            else:
-                property_lines.append(f"- {key}")
-        return (
-            "Return only valid JSON. Do not use markdown or code fences. "
-            "Return a data object that conforms to this schema; do not return the schema itself. "
-            f"Required keys: {', '.join(required) if required else 'use the schema properties'}. "
-            f"Properties:\n{chr(10).join(property_lines) if property_lines else json.dumps(properties, ensure_ascii=False)}"
-        )
-    if format_type == "json_object":
-        return "Return only one valid JSON object. Do not use markdown or code fences."
-    return (
-        "Return only valid JSON when possible. Do not use markdown or code fences. "
-        f"Response format request: {json.dumps(response_format, ensure_ascii=False)}"
-    )
 
 
 def prepare_request(
@@ -766,6 +737,8 @@ def _note_monitor_request(
     try:
         from .control import monitor as monitor_mod
 
+        if prepared.get("logged"):
+            return
         monitor_mod.record_request(
             profile=prepared.get("profile_name"),
             model=prepared.get("model"),
@@ -797,6 +770,41 @@ def _note_monitor_request_started(prepared: Dict[str, Any]) -> None:
         pass
 
 
+def _ask_by_name(prepared: Dict[str, Any]) -> Dict[str, Any]:
+    """A request of LocalDeploy's own API (/chat, /vision, a benchmark), over the path every other request takes."""
+    from localdeploy.hub.proxy import error_text, forward
+
+    messages = prepared.get("messages") or []
+    if not messages:
+        question: Any = prepared["prompt"]
+        if prepared["images_base64"]:
+            question = [{"type": "text", "text": question}, *(
+                {"type": "image_url", "image_url": {"url": f"data:{image_type(image)};base64,{image}"}} for image in prepared["images_base64"])]
+        system = [{"role": "system", "content": prepared["system_prompt"]}] if prepared["system_prompt"] else []
+        messages = [*system, {"role": "user", "content": question}]
+    body = {"model": prepared["model"], "messages": messages, "stream": False,
+            "max_tokens": prepared["max_output_tokens_used"], "timeout_seconds": prepared["timeout_seconds"],
+            **{key: prepared[key] for key in ("temperature", "top_p", "repeat_penalty", "response_format", "tools", "tool_choice")
+               if prepared.get(key) not in (None, [])}}
+    if isinstance(prepared.get("think"), bool) and prepared["backend"] == "llamacpp":
+        body["chat_template_kwargs"] = {"enable_thinking": prepared["think"]}
+    response = forward(prepared["profile_name"], "chat", body)
+    prepared["logged"] = "X-LocalDeploy-Deployment" in response.headers  # the engine was asked, and forward() wrote that down
+    if response.status_code >= 400:
+        raise BackendCallError(error_text(response))
+    try:
+        data = json.loads(response.body)
+        choice = data["choices"][0]
+        message = choice.get("message") or {}
+    except (ValueError, KeyError, IndexError, TypeError) as exc:
+        raise BackendCallError(f"{prepared['backend']} returned an invalid chat response: {bytes(response.body)[:500]!r}") from exc
+    usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+    timings = data.get("timings") if isinstance(data.get("timings"), dict) else {}
+    return {"content": str(message.get("content") or ""), "tool_calls": message.get("tool_calls") or [], "done_reason": choice.get("finish_reason"),
+            "metrics": {"prompt_eval_count": usage.get("prompt_tokens"), "eval_count": usage.get("completion_tokens"),
+                        "tokens_per_second": timings.get("predicted_per_second") or usage.get("tokens_per_second")}}
+
+
 def run_local_request(kind: str, request_data: Dict[str, Any]) -> Dict[str, Any]:
     prepared, error_response = prepare_request(kind, request_data, require_enabled=True)
     if error_response:
@@ -810,15 +818,8 @@ def run_local_request(kind: str, request_data: Dict[str, Any]) -> Dict[str, Any]
         if prepared["backend"] == "ollama":
             details = call_ollama_detailed(prepared)
             content = details.get("content") or ""
-        elif prepared["backend"] == "llamacpp":
-            if prepared.get("tools"):
-                details = call_openai_compatible(prepared)
-                content = details.get("content") or ""
-            else:
-                content = call_llamacpp(prepared)
-                details = {"content": content, "tool_calls": [], "metrics": {}}
-        elif prepared["backend"] in {"lmstudio", "vllm", "docker", "openai"}:
-            details = call_openai_compatible(prepared)
+        elif prepared["backend"] in {"llamacpp", "lmstudio", "vllm", "docker", "openai"}:
+            details = _ask_by_name(prepared)
             content = details.get("content") or ""
         elif prepared["backend"] == "strata":
             content = call_strata(prepared)
@@ -1126,53 +1127,21 @@ def openai_stream_response(request_model: OpenAIChatCompletionRequest) -> Stream
 
         started = time.perf_counter()
 
-        if prepared["backend"] == "llamacpp" and not prepared.get("tools"):
-            try:
-                content = call_llamacpp(prepared)
-            except BackendCallError as exc:
-                _note_monitor_request(prepared, prepared["kind"], False, time.perf_counter() - started, error=str(exc))
-                yield openai_sse_error(completion_id, model_name, str(exc))
-                yield "data: [DONE]\n\n"
-                return
-            except Exception as exc:
-                _note_monitor_request(prepared, prepared["kind"], False, time.perf_counter() - started, error=str(exc))
-                yield openai_sse_error(completion_id, model_name, f"Unexpected error: {exc}")
-                yield "data: [DONE]\n\n"
-                return
-            _note_monitor_request(prepared, prepared["kind"], True, time.perf_counter() - started)
-            yield openai_sse_chunk(completion_id, model_name, {"role": "assistant"}, None)
-            if content:
-                yield openai_sse_chunk(completion_id, model_name, {"content": content}, None)
-            yield openai_sse_chunk(completion_id, model_name, {}, "stop")
-            yield "data: [DONE]\n\n"
-            return
-
         yield openai_sse_chunk(completion_id, model_name, {"role": "assistant"}, None)
         finish_reason = "stop"
         metrics_seen: Dict[str, Any] = {}
         try:
-            events = (
-                stream_ollama_events(prepared)
-                if prepared["backend"] == "ollama"
-                else stream_openai_compatible(prepared)
-            )
-            for event in events:
+            for event in stream_ollama_events(prepared):
                 if event.get("reasoning_content"):
                     yield openai_sse_chunk(completion_id, model_name, {"reasoning_content": event["reasoning_content"]}, None)
                 if event.get("content"):
                     yield openai_sse_chunk(completion_id, model_name, {"content": event["content"]}, None)
                 if event.get("tool_calls"):
                     finish_reason = "tool_calls"
-                    streamed_tool_calls = (
-                        normalize_tool_calls(event["tool_calls"])
-                        if prepared["backend"] == "ollama"
-                        else event["tool_calls"]
-                    )
-                    if prepared["backend"] == "ollama":
-                        streamed_tool_calls = [
-                            {**tool_call, "index": index}
-                            for index, tool_call in enumerate(streamed_tool_calls)
-                        ]
+                    streamed_tool_calls = [
+                        {**tool_call, "index": index}
+                        for index, tool_call in enumerate(normalize_tool_calls(event["tool_calls"]))
+                    ]
                     yield openai_sse_chunk(
                         completion_id, model_name, {"tool_calls": streamed_tool_calls}, None
                     )
@@ -2057,16 +2026,7 @@ def _responses_stream_response(
         message_started = False
         message_id = f"msg_{int(time.time() * 1000)}"
         try:
-            if prepared["backend"] == "llamacpp" and not prepared.get("tools"):
-                backend_events: Iterator[Dict[str, Any]] = iter(
-                    [{"content": call_llamacpp(prepared), "tool_calls": [], "metrics": {}}]
-                )
-            elif prepared["backend"] == "ollama":
-                backend_events = stream_ollama_events(prepared)
-            else:
-                backend_events = stream_openai_compatible(prepared)
-
-            for event in backend_events:
+            for event in stream_ollama_events(prepared):
                 chunk = str(event.get("content") or "")
                 if chunk:
                     if not message_started:

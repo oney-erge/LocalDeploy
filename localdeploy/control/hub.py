@@ -404,14 +404,6 @@ class ClientRequest(BaseModel):
     default: Optional[str] = None
 
 
-def _error_text(value: Any, fallback: str = "The model request failed.") -> str:
-    """The message in an engine's error value, whatever shape it came in (object, string or something else)."""
-    error = value.get("error") if isinstance(value, dict) else None
-    if isinstance(error, dict):
-        return str(error.get("message") or error)
-    return str(error) if error else fallback
-
-
 @router.post("/clients/test")
 async def client_test(req: ClientRequest) -> Dict[str, Any]:
     from starlette.concurrency import run_in_threadpool
@@ -444,11 +436,7 @@ async def client_test(req: ClientRequest) -> Dict[str, Any]:
     response = await run_in_threadpool(proxy.forward, dep_id, "chat", {
         **greeting, "max_tokens": 1024 if reasoning else 256, "stream": True})
     if response.status_code >= 400:
-        try:
-            data = json.loads(response.body)
-        except (TypeError, ValueError):
-            return {"success": False, "error": "The model request failed."}
-        return {"success": False, "error": _error_text(data)}
+        return {"success": False, "error": proxy.error_text(response)}
     parts = []
     reasoned = False  # a model that ignores /no_think can spend the whole test budget reasoning: it still answered
     complete = False
@@ -464,7 +452,7 @@ async def client_test(req: ClientRequest) -> Dict[str, Any]:
                 if not isinstance(parsed, dict):
                     return {"success": False, "error": "The model returned an invalid stream."}
                 if parsed.get("error"):
-                    return {"success": False, "error": _error_text(parsed)}
+                    return {"success": False, "error": proxy.error_message(parsed)}
                 for choice in parsed.get("choices") or []:
                     delta = (choice.get("delta") if isinstance(choice, dict) else None) or {}
                     parts.append(delta.get("content") or "")

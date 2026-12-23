@@ -24,6 +24,14 @@ All notable changes to this project should be documented here.
   for one of them; a model could be replaced in the middle of its answer; the request limits and the Monitor's log did
   not know about these requests; and a problem was an unexplained error 500.
 
+### Profiles
+
+- **Profiles on llama.cpp and on servers you run yourself take the same path as names.** They had one of their own, which
+  dropped pictures without saying so (the model answered without having seen them), sent a whole conversation as one
+  message, ignored `think`, and held a streamed answer back until it was complete.
+- **A limit on the length of answers also holds for a request that names none.** `GLOBAL_MAX_OUTPUT_TOKENS` only shortened
+  what a client asked for.
+
 ### Installing
 
 - **LocalDeploy installs next to other Python packages.** It asked for one exact version of each dependency, which clashed with

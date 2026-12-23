@@ -14,9 +14,11 @@ from typing import Any, Dict, List
 
 import pytest
 import requests
+from fastapi.testclient import TestClient
 
-from localdeploy.backends import llamacpp, llamacpp_managed
-from localdeploy.hub import config, scheduler, state, system
+from localdeploy import server as gateway
+from localdeploy.backends import llamacpp_managed
+from localdeploy.hub import config, proxy, scheduler, state, system
 from localdeploy.hub.engines import EngineError, base as engine_base
 from localdeploy.hub.engines import llamacpp as llamacpp_engine
 from localdeploy.utils import BackendCallError
@@ -186,23 +188,25 @@ def server(monkeypatch):
     # Too little RAM to run a second model partly on the CPU, so a second model needs the first one's place.
     monkeypatch.setattr(system, "ram_memory", lambda: {"total_mb": 16000, "available_mb": 9000})
     monkeypatch.setattr(scheduler.time, "sleep", lambda seconds: None)
+    monkeypatch.setenv("ENABLE_LLAMA_CPP", "true")
     yield fake
     llamacpp_managed.stop_all(force=True)
     scheduler._LEASES.clear()
     scheduler._UNCERTAIN.clear()
 
 
-def _prepared(profile: Dict[str, Any], timeout: int = 5) -> Dict[str, Any]:
-    return {"profile": profile, "model": profile["model_id"], "system_prompt": "", "prompt": "p", "temperature": 0.1,
-            "top_p": 0.9, "max_output_tokens_used": 16, "timeout_seconds": timeout}
+def _ask(name: str) -> requests.Response:
+    return TestClient(gateway.app).post("/v1/chat/completions", json={"model": name, "messages": [{"role": "user", "content": "p"}]})
 
 
 class Reply:
     ok = True
     status_code = 200
+    headers = {"content-type": "application/json"}
+    content = b'{"choices": [{"message": {"content": "hi"}}]}'
 
-    def json(self):
-        return {"choices": [{"message": {"content": "hi"}}]}
+    def close(self):
+        pass
 
 
 def test_the_first_request_starts_the_server_and_the_next_reuses_it(server, tmp_path, monkeypatch) -> None:
@@ -251,11 +255,11 @@ def test_a_server_that_exits_while_starting_reports_why(server, tmp_path, monkey
 
 def test_a_chat_request_for_a_managed_profile_goes_to_the_server_localdeploy_started(server, tmp_path, monkeypatch) -> None:
     sent = {}
-    monkeypatch.setattr(llamacpp.requests, "post", lambda url, json=None, timeout=None: sent.update(url=url) or Reply())
+    monkeypatch.setattr(proxy.requests, "post", lambda url, **_: sent.update(url=url) or Reply())
     profile = _profile(tmp_path)
     _write_profiles(tmp_path, monkeypatch, profile)
 
-    assert llamacpp.call_llamacpp(_prepared(profile)) == "hi"
+    assert _ask("qwen35_9b").json()["choices"][0]["message"]["content"] == "hi"
     assert sent["url"].startswith(llamacpp_managed.status()["server"]) and sent["url"].endswith("/v1/chat/completions")
     assert server.commands == ["qwen35_9b"]
     assert llamacpp_managed.status()["active_requests"] == 0
@@ -270,13 +274,13 @@ def test_active_request_blocks_switch_and_idle_stop_until_response(server, tmp_p
         assert release.wait(5)
         return Reply()
 
-    monkeypatch.setattr(llamacpp.requests, "post", post)
+    monkeypatch.setattr(proxy.requests, "post", post)
     profile, other = _profile(tmp_path, idle_stop_seconds=1), _profile(tmp_path, name="other")
     _write_profiles(tmp_path, monkeypatch, profile, other)
 
     def call():
         try:
-            assert llamacpp.call_llamacpp(_prepared(profile)) == "hi"
+            assert _ask("qwen35_9b").status_code == 200
         except BaseException as exc:  # noqa: BLE001
             errors.append(exc)
 
@@ -302,11 +306,10 @@ def test_timeout_keeps_server_from_being_reaped_or_switched(server, tmp_path, mo
     def timeout(*_args, **_kwargs):
         raise requests.Timeout("response lost")
 
-    monkeypatch.setattr(llamacpp.requests, "post", timeout)
+    monkeypatch.setattr(proxy.requests, "post", timeout)
     profile, other = _profile(tmp_path, idle_stop_seconds=1), _profile(tmp_path, name="other")
     _write_profiles(tmp_path, monkeypatch, profile, other)
-    with pytest.raises(BackendCallError, match="timed out"):
-        llamacpp.call_llamacpp(_prepared(profile, timeout=1))
+    assert _ask("qwen35_9b").status_code == 504
     assert llamacpp_managed.status()["outcome_uncertain"] is True
     assert llamacpp_managed.stop_all() is False
     assert scheduler.reap_idle(now=state.get_run("qwen35_9b")["last_used"] + 3600) == []

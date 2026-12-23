@@ -136,18 +136,67 @@ def _relay(upstream: requests.Response, stream: bool, extra_headers: Optional[Di
     return Response(content=payload, status_code=upstream.status_code, media_type=content_type.split(";")[0], headers=headers)
 
 
+def error_message(value: Any, fallback: str = "The model request failed.") -> str:
+    """The message in an engine's error value, whatever shape it came in (object, string or something else)."""
+    error = value.get("error") if isinstance(value, dict) else None
+    if isinstance(error, dict):
+        return str(error.get("message") or error)
+    return str(error) if error else fallback
+
+
+def error_text(response: Response) -> str:
+    """Why ``forward`` answered with an error."""
+    text = bytes(response.body).decode("utf-8", "replace")
+    try:
+        return error_message(json.loads(text))
+    except ValueError:
+        return text[:2000] or "The model request failed."
+
+
 def profile_target(model: Optional[str]) -> Optional[str]:
-    """The profile-backed deployment that serves ``model`` when its engine speaks the API natively (Strata).
-    Ollama and llama.cpp profiles keep LocalDeploy's own request path, which sets per-profile context and options."""
+    """The profile-backed deployment that serves ``model``. Ollama's profiles still have LocalDeploy's own request path,
+    which sends a context and options with each request."""
     if not isinstance(model, str) or not model:
         return None
     from api_server import load_config, profile_for_openai_model
 
-    name, _override = profile_for_openai_model(load_config(), model)
-    profile = (load_config().get("profiles") or {}).get(name)
-    return name if profile and str(profile.get("backend", "")).lower() == "strata" else None
+    name, unknown = profile_for_openai_model(load_config(), model)
+    profile = (load_config().get("profiles") or {}).get(name) or {}
+    backend = str(profile.get("backend") or "ollama").lower()
+    if backend in ("ollama", "decision") or (unknown and profile.get("managed")):
+        return None
+    return name
 
-_LOCAL_ONLY = {"profile", "context_limit", "safe_mode", "allow_clamp", "timeout_seconds", "repeat_penalty"}
+
+def response_format_instruction(response_format: Dict[str, Any]) -> str:
+    format_type = response_format.get("type")
+    if format_type == "json_schema":
+        json_schema = response_format.get("json_schema") or {}
+        schema = json_schema.get("schema") or {}
+        required = schema.get("required") or []
+        properties = schema.get("properties") or {}
+        property_lines = []
+        for key, details in properties.items():
+            if isinstance(details, dict):
+                value_type = details.get("type", "value")
+                description = details.get("description")
+                suffix = f" - {description}" if description else ""
+                property_lines.append(f"- {key}: {value_type}{suffix}")
+            else:
+                property_lines.append(f"- {key}")
+        return (
+            "Return only valid JSON. Do not use markdown or code fences. "
+            "Return a data object that conforms to this schema; do not return the schema itself. "
+            f"Required keys: {', '.join(required) if required else 'use the schema properties'}. "
+            f"Properties:\n{chr(10).join(property_lines) if property_lines else json.dumps(properties, ensure_ascii=False)}"
+        )
+    if format_type == "json_object":
+        return "Return only one valid JSON object. Do not use markdown or code fences."
+    return (
+        "Return only valid JSON when possible. Do not use markdown or code fences. "
+        f"Response format request: {json.dumps(response_format, ensure_ascii=False)}"
+    )
+_LOCAL_ONLY = {"profile", "context_limit", "safe_mode", "allow_clamp", "timeout_seconds"}
 _PATHS = {"chat": "/v1/chat/completions", "messages": "/v1/messages", "embeddings": "/v1/embeddings", "rerank": "/v1/rerank",
           "decide": "/v1/systemone"}
 _KIND_FOR = {"chat": "chat", "messages": "chat", "embeddings": "embed", "rerank": "rerank", "decide": "decision"}
@@ -165,20 +214,52 @@ def target(model: Optional[str]) -> Optional[str]:
 
 
 def limits(dep: Dict[str, Any]) -> Dict[str, Any]:
-    """{prompt_chars, output_tokens, set_by}: what a deployment accepts. The lowest limit somebody set, in .env or in the
-    profile; without one its context window decides. Coding agents send 60,000 characters before the first question
+    """{prompt_chars, output_tokens, images, set_by}: what a deployment accepts. The lowest limit somebody set, in .env or
+    for the model; without one its context window decides. Coding agents send 60,000 characters before the first question
     and write files of thousands of tokens, so there is no small default."""
-    profile = dep.get("profile") or {}
+    own = {**(dep.get("profile") or {}), **dep}
+    where = "the profile" if dep.get("source") == "profile" else "the deployment"
 
     def lowest(variable: str, field: str) -> Any:
         found = [(value, source) for value, source in ((env_int(variable, 0), f"{variable} in .env"),
-                                                       (int(profile.get(field) or 0), f"{field} of the profile")) if value > 0]
+                                                       (int(own.get(field) or 0), f"{field} of {where}")) if value > 0]
         return min(found) if found else (None, None)
 
     prompt, set_by = lowest("GLOBAL_MAX_PROMPT_CHARS", "max_prompt_chars")
     if prompt is None:
         prompt, set_by = prompt_guard_chars(int(dep.get("context") or 0)), "the model's context window"
-    return {"prompt_chars": prompt, "output_tokens": lowest("GLOBAL_MAX_OUTPUT_TOKENS", "max_output_tokens")[0], "set_by": set_by}
+    return {"prompt_chars": prompt, "output_tokens": lowest("GLOBAL_MAX_OUTPUT_TOKENS", "max_output_tokens")[0], "set_by": set_by,
+            "images": lowest("GLOBAL_MAX_IMAGES", "max_images")}
+
+
+def _image_problem(messages: Any, allowed: Tuple[Optional[int], Optional[str]]) -> Optional[str]:
+    """Why the pictures of a request are refused: too many of them, or one too large. Only limits somebody set count."""
+    found = []
+    for message in messages if isinstance(messages, list) else []:
+        content = message.get("content") if isinstance(message, dict) else None
+        for part in content if isinstance(content, list) else []:
+            if isinstance(part, dict) and part.get("type") in ("image_url", "image"):
+                url = part.get("image_url")
+                found.append(str((url.get("url") if isinstance(url, dict) else url) or (part.get("source") or {}).get("data") or ""))
+    most, set_by = allowed
+    if most and len(found) > most:
+        return f"Too many images: {len(found)} exceeds configured limit {most} ({set_by})."
+    megabytes = env_int("GLOBAL_MAX_IMAGE_MB", 0)
+    for image in found if megabytes else []:
+        size = len(image.rsplit(",", 1)[-1]) * 3 / 4 / 1048576
+        if size > megabytes:
+            return f"Image is too large: {size:.1f} MB exceeds configured limit {megabytes} MB (GLOBAL_MAX_IMAGE_MB in .env)."
+    return None
+
+
+def _describe_schema(messages: List[Dict[str, Any]], response_format: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Say in the last question what the answer must look like. The engine enforces a schema without showing it to the model."""
+    last = next((i for i in range(len(messages) - 1, -1, -1) if messages[i].get("role") == "user"), None)
+    if last is None:
+        return messages
+    text, content = response_format_instruction(response_format), messages[last].get("content")
+    said = [*content, {"type": "text", "text": text}] if isinstance(content, list) else f"{content or ''}\n\n{text}".strip()
+    return [*messages[:last], {**messages[last], "content": said}, *messages[last + 1:]]
 
 
 def forward(dep_id: str, api: str, body: Dict[str, Any]) -> Response:
@@ -193,8 +274,12 @@ def forward(dep_id: str, api: str, body: Dict[str, Any]) -> Response:
         return _error(400, f"'{body.get('model')}' is a {dep.get('kind', 'chat')} model; this endpoint needs a {want_kind} model.", anthropic)
     if anthropic and not engine.supports_anthropic:
         return _error(501, f"{engine.title} has no Anthropic Messages API; use /v1/chat/completions for '{body.get('model')}'.", anthropic)
-    if dep.get("enabled") is False:
-        return _error(404, f"Profile '{dep_id}' is disabled in config.json.", anthropic)
+    if dep.get("source") == "profile":
+        from api_server import load_config, resolve_profile
+
+        refused = resolve_profile(load_config(), {"profile": dep_id})[2]
+        if refused:
+            return _error(404 if "disabled" in refused else 400, refused, anthropic)
     if dep["engine"] == "strata":
         from ..utils import enable_strata
 
@@ -208,6 +293,13 @@ def forward(dep_id: str, api: str, body: Dict[str, Any]) -> Response:
         if size > allowed["prompt_chars"]:
             return _error(400, f"Prompt is too large: {size} characters exceeds configured limit {allowed['prompt_chars']} "
                                f"({allowed['set_by']}).", anthropic)
+        schema, most = len(json.dumps(body.get("response_format") or "")), env_int("GLOBAL_MAX_RESPONSE_SCHEMA_CHARS", 0)
+        if most and schema > most:
+            return _error(400, f"Response schema is too large: {schema} characters exceeds configured limit {most} "
+                               "(GLOBAL_MAX_RESPONSE_SCHEMA_CHARS in .env).", anthropic)
+        refused = _image_problem(body.get("messages"), allowed["images"])
+        if refused:
+            return _error(400, refused, anthropic)
     try:
         # A lease keeps the deployment from being evicted, idle-stopped or switched until the answer is passed on.
         run = scheduler.acquire(dep_id, reason=f"request for {body.get('model')}")
@@ -226,7 +318,11 @@ def forward(dep_id: str, api: str, body: Dict[str, Any]) -> Response:
     try:
         upstream_body = {k: v for k, v in body.items() if k not in _LOCAL_ONLY}
         requested = upstream_body.get("model")
-        upstream_body["model"] = engine.upstream_model(dep, run)
+        # A server that runs somewhere else can have more models than the one its profile names.
+        elsewhere = dep["engine"] == "external" and dep.get("source") == "profile" and requested not in (None, dep_id)
+        upstream_body["model"] = requested if elsewhere else engine.upstream_model(dep, run)
+        if not engine.takes_repeat_penalty:
+            upstream_body.pop("repeat_penalty", None)
         if api == "decide" and not engine.systemone_model:
             upstream_body.pop("model")  # llama-server hosts one model and answers for it
         defaults = dict(dep.get("request_defaults") or {})
@@ -235,7 +331,10 @@ def forward(dep_id: str, api: str, body: Dict[str, Any]) -> Response:
 
             defaults = {**reasoning_fields(profile), **defaults}
         for key, value in defaults.items():
-            upstream_body.setdefault(key, value)  # a client's own choice always wins
+            if key != "repeat_penalty" or engine.takes_repeat_penalty:
+                upstream_body.setdefault(key, value)  # a client's own choice always wins
+        if dep.get("describe_schema") and api == "chat" and isinstance(upstream_body.get("response_format"), dict):
+            upstream_body["messages"] = _describe_schema(upstream_body.get("messages") or [], upstream_body["response_format"])
         if api == "chat" and isinstance(upstream_body.get("messages"), list):
             upstream_body["messages"] = one_system_message(upstream_body["messages"])
         elif anthropic and isinstance(upstream_body.get("messages"), list):  # its opening system text has a field of its own
@@ -246,6 +345,8 @@ def forward(dep_id: str, api: str, body: Dict[str, Any]) -> Response:
             _thinking_off_for_ollama(upstream_body)
         clamped = None
         cap = allowed["output_tokens"]
+        if cap and api == "chat" and not (upstream_body.get("max_tokens") or upstream_body.get("max_completion_tokens")):
+            upstream_body["max_tokens"] = cap  # a request that names no limit must not get past one
         for key in ("max_tokens", "max_completion_tokens"):
             if cap and isinstance(upstream_body.get(key), int) and upstream_body[key] > cap:
                 upstream_body[key] = clamped = cap
@@ -256,7 +357,8 @@ def forward(dep_id: str, api: str, body: Dict[str, Any]) -> Response:
         state.touch(dep_id)
         try:
             upstream = requests.post(f"{base}{_PATHS[api]}", json=upstream_body, headers=headers, stream=stream,
-                                     timeout=(5, int(dep.get("timeout_seconds") or 7200)), allow_redirects=False)
+                                     timeout=(5, int(body.get("timeout_seconds") or dep.get("timeout_seconds") or 7200)),
+                                     allow_redirects=False)
         except requests.ConnectionError:
             scheduler.release(dep_id)  # nothing answered, so nothing is running for this request
             return _error(503, f"{engine.title} is not answering at {base} for '{requested}'.", anthropic, "engine_down")
