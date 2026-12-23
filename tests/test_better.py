@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import json
 import threading
-import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -16,6 +15,7 @@ from fastapi.testclient import TestClient
 from localdeploy import jobs
 from localdeploy.hub import better, config, getrun, gguf, library, quality, quickcheck, recommender, scheduler, state
 from localdeploy.hub.engines import settings_hash
+from tests.waiting import ended
 
 PROJECT = Path(__file__).resolve().parent.parent
 PICTURE = [{"type": "text", "text": "What color is this?"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}]
@@ -73,13 +73,7 @@ def client(server):
 
 
 def _tried(client, **wanted) -> dict:
-    job = client.post("/hub/better/try", json={"name": "local/coder", "deployment": "new-dep", **wanted}).json()["job"]
-    for _ in range(200):
-        job = client.get(f"/hub/jobs/{job['id']}").json()["job"]
-        if job["state"] not in ("queued", "running"):
-            break
-        time.sleep(0.02)
-    return job
+    return ended(client.post("/hub/better/try", json={"name": "local/coder", "deployment": "new-dep", **wanted}).json()["job"]["id"])
 
 
 # --- the whole way --------------------------------------------------------------------------------------------------
