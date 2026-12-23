@@ -131,6 +131,7 @@ def _gpu(
     source: str,
     estimated: bool = False,
     utilization_pct: Optional[float] = None,
+    bandwidth_gbs: Optional[int] = None,
 ) -> Dict[str, Any]:
     if free is None and total is not None and used is not None:
         free = max(0, total - used)
@@ -150,13 +151,16 @@ def _gpu(
         # Compute (SM) utilization, not memory bandwidth - NVIDIA only today.
         # None on sources that can't report it.
         "utilization_pct": utilization_pct,
+        # Peak memory bandwidth, which bounds decode speed. None where the driver does not report it.
+        "bandwidth_gbs": bandwidth_gbs,
     }
 
 
 def _query_nvidia() -> List[Dict[str, Any]]:
     return [
         _gpu(gpu["name"], "NVIDIA", "CUDA", gpu["total_mb"], gpu["free_mb"], gpu["used_mb"], gpu["driver"], source=gpu["source"],
-             utilization_pct=float(gpu["utilization_pct"]) if gpu["utilization_pct"] is not None else None)
+             utilization_pct=float(gpu["utilization_pct"]) if gpu["utilization_pct"] is not None else None,
+             bandwidth_gbs=gpu.get("bandwidth_gbs"))
         for gpu in nvml.nvidia_gpus()
     ]
 
@@ -383,6 +387,13 @@ def _query_macos_displays() -> List[Dict[str, Any]]:
     return gpus
 
 
+# Published peak figures by chip, most specific first: macOS does not report them. Not measured here.
+_APPLE_BANDWIDTH_GBS = {
+    "m4 max": 546, "m4 pro": 273, "m4": 120, "m3 ultra": 819, "m3 max": 400, "m3 pro": 150, "m3": 100,
+    "m2 ultra": 800, "m2 max": 400, "m2 pro": 200, "m2": 100, "m1 ultra": 800, "m1 max": 400, "m1 pro": 200, "m1": 68,
+}
+
+
 def _detect_apple_gpu(system: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     if platform.system() != "Darwin" or platform.machine() != "arm64":
         return None
@@ -394,6 +405,7 @@ def _detect_apple_gpu(system: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         None,
         unified=True,
         source="unified-system-memory",
+        bandwidth_gbs=next((figure for key, figure in _APPLE_BANDWIDTH_GBS.items() if key in (chip or "").lower()), 100),
     )
     gpu["shared_memory_total_mb"] = system.get("ram_total_mb")
     gpu["shared_memory_available_mb"] = system.get("ram_available_mb")
@@ -576,7 +588,9 @@ def detect_hardware() -> Dict[str, Any]:
     if apple:
         gpus.append(apple)
     gpus = _dedupe_gpus(gpus)
-    gpus.sort(key=lambda gpu: gpu.get("vram_free_mb") or gpu.get("vram_total_mb") or 0, reverse=True)
+    # The GPUs models run on come first, so "the GPU" is gpus[0] for every reader.
+    gpus = [gpu for pool in summarize_gpus(gpus)["compatible_groups"]
+            for gpu in sorted((gpus[index] for index in pool["gpu_indexes"]), key=lambda gpu: -(_available_mb(gpu) or 0))]
     summary = summarize_gpus(gpus)
 
     if not gpus:
@@ -612,14 +626,14 @@ def ram_memory() -> Optional[Dict[str, int]]:
 
 
 def gpu_memory() -> Optional[Dict[str, int]]:
-    """Total, used and free memory of the GPUs models run on, in MB: the first pool of ``summarize_gpus``, so admission,
-    fit checks and the monitor use one figure. None without a GPU that has memory of its own, or when the system cannot
+    """Total, used and free memory of the GPUs models run on, in MB: admission, fit checks and the monitor use this one
+    figure. None without a GPU that has memory of its own, or when the system cannot
     say how much of it is free."""
-    gpus = detect_hardware()["gpus"]
-    pools = summarize_gpus(gpus)["compatible_groups"]
+    found = detect_hardware()
+    pools = found["gpu_summary"]["compatible_groups"]
     if not pools or pools[0]["shared_memory"]:
         return None
-    pool = [gpus[index] for index in pools[0]["gpu_indexes"]]
+    pool = [found["gpus"][index] for index in pools[0]["gpu_indexes"]]
     if any(gpu.get("vram_total_mb") is None or gpu.get("vram_free_mb") is None for gpu in pool):
         return None
     total, free = (sum(int(gpu[key]) for gpu in pool) for key in ("vram_total_mb", "vram_free_mb"))

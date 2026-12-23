@@ -3,10 +3,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip as ChartTooltip, XAxis, YAxis } from "recharts";
 import { CheckCircle2, Cpu, Sparkles, Square, Wrench } from "lucide-react";
-import { api, ok, type Budget, type DoctorIssue, type Engine, type Pick, type Resident } from "../lib/api";
+import { api, ok, type Budget, type DoctorIssue, type Engine, type Pick, type Recommendations, type Resident } from "../lib/api";
 import { ago, gb, USE_CASES } from "../lib/format";
 import { Badge, Button, Card, CardTitle, Dialog, Field, Select, Spinner } from "../components/ui";
-import { Empty, ErrorNote, JobView, MemoryBars, Note, PageHeader, Working } from "../components/common";
+import { BetterIfFreed, Empty, ErrorNote, JobView, MemoryBars, Note, PageHeader, Working } from "../components/common";
 import { GetAndRun } from "../components/GetAndRun";
 
 type Hardware = {
@@ -67,9 +67,10 @@ function PickBest({ compact, onReview }: { compact?: boolean; onReview: (request
 function Recommendation({ useCase, prefer, onClose }: PickRequest & { onClose: () => void }) {
   const recommendation = useQuery({
     queryKey: ["recommend", useCase, prefer, 1],
-    queryFn: ({ signal }) => api.get<{ success: boolean; error?: string; picks: Pick[] }>(`/hub/recommend?use_case=${useCase}&prefer=${prefer}&limit=1`, signal).then(ok),
+    queryFn: ({ signal }) => api.get<Recommendations>(`/hub/recommend?use_case=${useCase}&prefer=${prefer}&limit=1`, signal).then(ok),
   });
-  const pick = recommendation.data?.picks[0];
+  const [chosen, setChosen] = useState<Pick | null>(null);
+  const pick = chosen || recommendation.data?.picks[0];
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()} title={pick?.model.name || "Recommended model"} description={pick?.reason}>
       {recommendation.isPending ? (
@@ -80,7 +81,10 @@ function Recommendation({ useCase, prefer, onClose }: PickRequest & { onClose: (
           <Button className="mt-3" busy={recommendation.isFetching} onClick={() => recommendation.refetch()}>Try again</Button>
         </>
       ) : pick ? (
-        <GetAndRun key={pick.variant.ref} variant={pick.variant} useCase={useCase} pick={pick} onClose={onClose} />
+        <div className="flex flex-col gap-3">
+          {!chosen && <BetterIfFreed better={recommendation.data?.better_if_freed} picks={recommendation.data?.picks || []} onOpen={setChosen} />}
+          <GetAndRun key={pick.variant.ref} variant={pick.variant} useCase={useCase} pick={pick} onClose={onClose} />
+        </div>
       ) : (
         <Empty>No model fits this use case. <Link className="font-medium text-accent underline" to="/discover" onClick={onClose}>Browse models</Link></Empty>
       )}

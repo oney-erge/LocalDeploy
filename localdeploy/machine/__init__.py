@@ -12,7 +12,8 @@ from .inventory import detect_hardware, estimate_gpu_placement, gpu_memory, ram_
 from .loopback import accepts
 from .memory import forget, remember
 from .nvml import cuda_major, nvidia_gpus
-from .processes import gpu_processes, process_gpu_mb
+from .processes import gpu_processes, process_gpu_mb, ram_programs
 
 __all__ = ["accepts", "cuda_major", "detect_hardware", "estimate_gpu_placement", "forget", "gpu_memory",
-           "gpu_processes", "nvidia_gpus", "process_gpu_mb", "ram_memory", "remember", "summarize_gpus"]
+           "gpu_processes", "nvidia_gpus", "process_gpu_mb", "ram_memory", "ram_programs", "remember",
+           "summarize_gpus"]

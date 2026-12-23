@@ -26,6 +26,7 @@ CREATE INDEX IF NOT EXISTS idx_meas ON measurements(dep_id, settings_hash, kind)
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL, kind TEXT, dep_id TEXT, message TEXT
 );
+CREATE TABLE IF NOT EXISTS model_headers (path TEXT PRIMARY KEY, stamp TEXT, summary TEXT);
 """
 
 
@@ -52,6 +53,20 @@ def _row(row: Optional[sqlite3.Row]) -> Optional[Dict[str, Any]]:
         except ValueError:
             pass
     return out
+
+
+# --- model file headers ---------------------------------------------------------------------------
+
+def model_header(path: str, stamp: str) -> Optional[Dict[str, Any]]:
+    """The summary saved for this file, unless the file (its ``stamp``) has changed since."""
+    with _db() as conn:
+        row = conn.execute("SELECT summary FROM model_headers WHERE path=? AND stamp=?", (path, stamp)).fetchone()
+    return json.loads(row["summary"]) if row else None
+
+
+def save_model_header(path: str, stamp: str, summary: Dict[str, Any]) -> None:
+    with _db() as conn:
+        conn.execute("INSERT OR REPLACE INTO model_headers VALUES (?,?,?)", (path, stamp, json.dumps(summary)))
 
 
 # --- runs ----------------------------------------------------------------------------------------

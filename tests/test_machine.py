@@ -144,8 +144,42 @@ def test_a_script_is_named_after_its_folder(monkeypatch):
     assert processes.program_name(3) == "process 3"
 
 
-def test_this_machine_answers_quickly_once_known():
+def test_the_programs_holding_ram_are_grouped_by_name(monkeypatch):
+    monkeypatch.setattr(processes, "_ram_by_pid", lambda: [
+        (1, "chrome.exe", 700), (2, "chrome.exe", 500), (3, "MsMpEng.exe", 1100), (4, "note.exe", 40), (5, "llama-server.exe", 8000)])
+    monkeypatch.setattr(processes, "_part_of_the_system", lambda pid: pid == 3)
+    rows = processes.ram_programs(512, without={5})
+    assert [(row["name"], row["ram_mb"]) for row in rows] == [("chrome", 1200)], "not the antivirus, nor our own server"
+
+
+@pytest.mark.skipif(processes.sys.platform != "win32", reason="reads Windows' process table")
+def test_windows_reports_every_process_in_one_call():
+    import os
+
+    import psutil
+
+    rows = {pid: mb for pid, _name, mb in windows.process_ram()}
+    own = psutil.Process(os.getpid()).memory_info().rss // 1048576
+    assert len(rows) > 20 and abs(rows[os.getpid()] - own) <= max(20, own // 5)
+
+
+def test_bandwidth_comes_from_the_cards_own_bus_and_clock(monkeypatch):
+    class Library:
+        nvmlDeviceGetMemoryBusWidth = nvmlDeviceGetMaxClockInfo = staticmethod(lambda *args: 0)
+
+    for bits, mhz, expected in ((384, 10501, 1008), (256, 6001, 384), (512, 14001, 1792)):  # 4090, 3080 Laptop, 5090
+        figures = iter((bits, mhz))
+        monkeypatch.setattr(nvml, "_number", lambda *args, figures=figures: next(figures))
+        assert nvml._bandwidth_gbs(Library, None) == expected
+
+
+def test_a_repeated_reading_starts_no_program(monkeypatch):
+    """The Home page polls: at one nvidia-smi or PowerShell per request, 30 seconds of it started 28 processes."""
+    from localdeploy.machine import tools
+
     machine.detect_hardware()
-    started = time.perf_counter()
-    machine.detect_hardware()
-    assert time.perf_counter() - started < 0.5
+    started = []
+    monkeypatch.setattr(tools.subprocess, "run", lambda command, **kwargs: started.append(command))
+    for _ in range(3):
+        machine.detect_hardware()
+    assert started == []

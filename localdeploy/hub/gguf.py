@@ -8,6 +8,7 @@ gives the KV-cache cost per token.
 from __future__ import annotations
 
 import re
+import sqlite3
 import struct
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -351,10 +352,30 @@ def is_gguf(path: Path) -> bool:
 
 
 _CACHE: Dict[Tuple[str, int, float], Dict[str, Any]] = {}
+SUMMARY_VERSION = 1  # raise it when ``summarize`` changes, so saved summaries are read again
+
+
+def _saved_or_read(path: Path, stamp: str) -> Dict[str, Any]:
+    """The summary from an earlier run, or read now and saved. Reading steps over a vocabulary of several hundred thousand
+    strings (0.2 s a file), which every restart paid again for every model on the machine."""
+    from . import state
+
+    try:
+        saved = state.model_header(str(path), stamp)
+    except (sqlite3.Error, ValueError, OSError):  # an unreadable cache costs time, never an answer
+        saved = None
+    if saved is not None:
+        return saved
+    summary = read_file(path)
+    try:
+        state.save_model_header(str(path), stamp, summary)
+    except (sqlite3.Error, OSError):
+        pass
+    return summary
 
 
 def read_cached(path: Path) -> Optional[Dict[str, Any]]:
-    """read_file with an in-process cache keyed by path, size and mtime; None when unreadable."""
+    """read_file, remembered by path, size and modification time, also across restarts; None when unreadable."""
     try:
         stat = Path(path).stat()
     except OSError:
@@ -362,7 +383,7 @@ def read_cached(path: Path) -> Optional[Dict[str, Any]]:
     key = (str(path), stat.st_size, stat.st_mtime)
     if key not in _CACHE:
         try:
-            _CACHE[key] = read_file(Path(path))
+            _CACHE[key] = _saved_or_read(Path(path), f"{SUMMARY_VERSION}:{stat.st_size}:{stat.st_mtime}")
         except (GGUFError, OSError, struct.error):
             return None
     return _CACHE[key]

@@ -226,6 +226,18 @@ def test_gguf_reads_sizes_experts_and_kv(tmp_path):
     assert info["vocab_size"] == 3
 
 
+def test_a_model_header_is_read_once_across_restarts(tmp_path, monkeypatch):
+    path = moe_gguf(tmp_path / "moe-Q4_K_M.gguf")
+    reads = []
+    real = gguf.read_file
+    monkeypatch.setattr(gguf, "read_file", lambda p: reads.append(p) or real(p))
+    first = gguf.read_cached(path)
+    gguf._CACHE.clear()  # what a restart does
+    assert gguf.read_cached(path) == first and len(reads) == 1
+    os.utime(path, (1, 1))  # another file took its place
+    assert gguf.read_cached(path) == first and len(reads) == 2
+
+
 def test_gguf_split_parts_and_quant_names(tmp_path):
     assert [p.name for p in gguf.split_parts(tmp_path / "x-00001-of-00003.gguf")] == [
         "x-00001-of-00003.gguf", "x-00002-of-00003.gguf", "x-00003-of-00003.gguf"]
@@ -1045,9 +1057,26 @@ def test_library_answers_from_a_stale_scan_and_rescans_behind_it(monkeypatch):
     assert marked == [1, 1]  # each cached answer re-marked what is loaded and what uses it
 
 
+def test_an_installed_ollama_is_started_when_a_model_needs_it(monkeypatch):
+    from localdeploy.hub.engines import EngineError, ollama
+
+    answers = iter([{"installed": True, "running": False}] * 3 + [{"installed": True, "running": True}] * 2)
+    started = []
+    monkeypatch.setattr(ollama.OllamaEngine, "detect", lambda self: next(answers))
+    monkeypatch.setattr(ollama, "_start_daemon", lambda env=None: started.append(env))
+    monkeypatch.setattr(ollama.time, "sleep", lambda seconds: None)
+    ollama.ENGINE.ensure_running()
+    ollama.ENGINE.ensure_running()
+    assert started == [None], "started once, and left alone when it runs"
+    monkeypatch.setattr(ollama.OllamaEngine, "detect", lambda self: {"installed": False, "running": False})
+    with pytest.raises(EngineError, match="not installed"):
+        ollama.ENGINE.ensure_running()
+
+
 def test_an_ollama_pull_shows_one_bar_for_the_whole_model(monkeypatch, tmp_path):
     from localdeploy.control import _ollama
     from localdeploy.hub import catalog, downloads
+    monkeypatch.setattr("localdeploy.hub.engines.ollama.OllamaEngine.detect", lambda self: {"installed": True, "running": True})
 
     # Ollama announces each layer only when it starts it: 207 MB, then 812 MB. Discover showed 1.0 GB for the tag.
     events = [{"status": "pulling manifest"},
@@ -1125,6 +1154,7 @@ def test_cancelling_an_ollama_download_ends_the_pull(monkeypatch):
     # Measured: after Cancel, Ollama kept writing the model file; the pull's connection stayed open until the GC.
     from localdeploy.control import _ollama
     from localdeploy.hub import downloads
+    monkeypatch.setattr("localdeploy.hub.engines.ollama.OllamaEngine.detect", lambda self: {"installed": True, "running": True})
 
     closed = []
 

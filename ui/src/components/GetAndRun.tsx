@@ -5,7 +5,7 @@ import { Download } from "lucide-react";
 import { api, ok, type Engine, type Job, type Pick, type Variant } from "../lib/api";
 import { bytes, gb, seconds } from "../lib/format";
 import { Button, Field, Input, Select, buttonStyles } from "./ui";
-import { ErrorNote, JobView, Note } from "./common";
+import { ErrorNote, JobView, Note, MemoryNeeded } from "./common";
 
 const DEFAULT_NAME: Record<string, string> = {
   coding: "local/coder",
@@ -108,6 +108,7 @@ export function GetAndRun({ variant, useCase, pick, projector, title, reasoning,
           <div><dt className="text-xs text-muted">Estimated memory</dt><dd>{gb(pick.estimate.vram_mb)} VRAM + {gb(pick.estimate.ram_mb)} RAM</dd></div>
         )}
       </dl>
+      <MemoryNeeded pick={pick} />
       <p className="text-sm text-muted">
         LocalDeploy downloads the model, installs what runs it if needed, and starts it on this computer. It stays here: your
         chats never leave this machine.

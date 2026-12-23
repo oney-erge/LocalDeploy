@@ -48,7 +48,7 @@ def test_curated_list_is_well_formed():
 def _machine(monkeypatch, vram_gb: int, ram_gb: int, gpu: str):
     monkeypatch.setattr(recommender, "hardware", lambda: {
         "gpu": gpu, "vram_mb": vram_gb * 1024, "ram_mb": ram_gb * 1024,
-        "bandwidth_gbs": recommender.GPU_BANDWIDTH.get(gpu.split()[-1].lower(), 400), "cpu_cores": 8, "wsl": False})
+        "bandwidth_gbs": {"5090": 1792}.get(gpu.split()[-1], 272), "cpu_cores": 8, "wsl": False})
     monkeypatch.setattr(recommender, "_installed_refs", lambda: {})
 
 
@@ -77,6 +77,90 @@ def test_recommender_accounts_for_free_memory(monkeypatch):
     assert recommender._evaluate(card, variant, "coding", hw, {}, exact=False) is None
 
 
+def _busy_laptop(monkeypatch, vram_free: int = 3000, ram_free: int = 30000):
+    """An 8 GB laptop card and 40 GB of RAM, part of both taken by other programs."""
+    from localdeploy import machine
+
+    monkeypatch.setattr(recommender, "hardware", lambda: {
+        "gpu": "NVIDIA GeForce RTX 3080 Laptop GPU", "vram_mb": 8192, "ram_mb": 40352, "bandwidth_gbs": 384, "cpu_cores": 8,
+        "wsl": False, "unified_memory": False, "vram_available_mb": vram_free, "ram_available_mb": ram_free,
+        "vram_reserve_mb": 1536, "ram_reserve_mb": 6144, "ollama_installed": True})
+    monkeypatch.setattr(recommender, "_installed_refs", lambda: {})
+    monkeypatch.setattr(machine, "gpu_processes", lambda at_least_mb=0: [
+        {"pid": 11, "name": "python (ComfyUI)", "vram_mb": 4100}, {"pid": 12, "name": "blender", "vram_mb": 900}])
+    monkeypatch.setattr(machine, "ram_programs", lambda at_least_mb=512, without=(): [
+        {"name": "chrome", "ram_mb": 9000, "pids": [21]}, {"name": "Code", "ram_mb": 1500, "pids": [22]}])
+
+
+@pytest.mark.parametrize("use_case", list(USE_CASES))
+def test_every_use_case_answers_while_other_programs_hold_the_memory(monkeypatch, use_case):
+    """With ComfyUI open, coding, vision, long and fast once answered with an empty list on a machine that runs a dozen
+    models for each of them."""
+    _busy_laptop(monkeypatch, vram_free=2900, ram_free=7600)
+    result = recommender.recommend(use_case, online=False)
+    assert result["picks"] and result["considered"]
+    for pick in result["picks"]:
+        if pick["fits_now"]:
+            assert pick["freeing"] is None
+        else:
+            assert pick["freeing"]["held_by"] and "than is free now (" in pick["reason"]
+
+
+def test_a_pick_that_needs_memory_names_the_programs_that_hold_it(monkeypatch):
+    _busy_laptop(monkeypatch, vram_free=1600)
+    picks = recommender.recommend("coding", online=False)["picks"]
+    blocked = next(p for p in picks if not p["fits_now"] and p["freeing"]["vram_mb"])
+    assert blocked["freeing"]["held_by"][0] == {"name": "python (ComfyUI)", "memory": "GPU", "mb": 4100}
+    assert "python (ComfyUI) holds 4.0 GB of GPU memory" in blocked["reason"]
+
+
+def test_a_model_that_fits_now_comes_before_one_that_needs_memory_freed(monkeypatch):
+    _busy_laptop(monkeypatch)
+    picks = recommender.recommend("chat", online=False, limit=6)["picks"]
+    usable = [p for p in picks if (p["measured_tps"] or p["predicted_tps"]) >= recommender.MIN_TPS["chat"]]
+    order = [p["fits_now"] for p in usable]
+    assert order == sorted(order, reverse=True) and True in order
+    assert len({p["model"]["id"] for p in picks}) == len(picks), "a model is listed once"
+
+
+def test_a_better_model_is_offered_when_closing_a_program_would_make_room(monkeypatch):
+    _busy_laptop(monkeypatch)
+    result = recommender.recommend("chat", online=False, limit=1)
+    better = result["better_if_freed"]
+    assert result["picks"][0]["fits_now"] and better and not better["fits_now"]
+    assert better["score"] > result["picks"][0]["score"]
+    _busy_laptop(monkeypatch, vram_free=8192, ram_free=40352)
+    free = recommender.recommend("chat", online=False, limit=1)
+    assert free["better_if_freed"] is None and free["picks"][0]["fits_now"]
+    _busy_laptop(monkeypatch, vram_free=1600)  # nothing fast enough fits now: the first pick already says what to close
+    first = recommender.recommend("coding", online=False, limit=1)
+    assert not first["picks"][0]["fits_now"] and first["better_if_freed"] is None
+
+
+def test_pick_best_says_what_to_close_instead_of_downloading_what_cannot_start(monkeypatch):
+    _busy_laptop(monkeypatch, vram_free=600, ram_free=6200)
+    with pytest.raises(RuntimeError, match=r"needs .* than is free now \(python \(ComfyUI\) holds"):
+        getrun.pick_best(None, "coding")
+
+
+def test_a_refused_start_names_the_program_that_holds_the_memory(monkeypatch):
+    from localdeploy import machine
+    from localdeploy.hub import estimator, scheduler
+
+    monkeypatch.setattr(estimator, "estimate", lambda dep, **kwargs: {"basis": "measured", "vram_mb": 6000, "ram_mb": 500})
+    monkeypatch.setattr(machine, "gpu_processes", lambda at_least_mb=0: [{"pid": 11, "name": "blender", "vram_mb": 3000}])
+    budget = {"vram_total_mb": 8192, "vram_free_mb": 5000, "vram_reserve_mb": 1024, "ram_available_mb": 20000, "ram_reserve_mb": 4096}
+    decision = scheduler.plan({"id": "a", "engine": "vllm", "model": "m"}, current=[], machine=budget)
+    assert not decision["fits"] and "blender holds 2.9 GB of GPU memory: close it to make room" in decision["reason"]
+
+
+def test_a_laptop_card_does_not_borrow_the_desktop_cards_measurement(monkeypatch):
+    card = {"measured_tps": {"RTX 5090": 186}}
+    desktop, laptop, ti = ({"gpu": f"NVIDIA GeForce {name}"} for name in ("RTX 5090", "RTX 5090 Laptop GPU", "RTX 5090 Ti"))
+    assert recommender._measured_tps("x", card, desktop) == (186.0, "reference")
+    assert recommender._measured_tps("x", card, laptop) == (None, None) == recommender._measured_tps("x", card, ti)
+
+
 def test_recommender_counts_memory_held_by_models_it_can_unload(monkeypatch):
     from localdeploy.hub import scheduler
 
@@ -97,14 +181,14 @@ def test_recommender_counts_memory_held_by_models_it_can_unload(monkeypatch):
 def test_recommender_accounts_for_disk_and_engine_readiness(monkeypatch):
     monkeypatch.setattr(recommender, "_measured_tps", lambda *args: (None, None))
     hw = {"gpu": "GPU", "vram_mb": 8192, "ram_mb": 32768, "bandwidth_gbs": 400,
-          "ollama_ready": False, "ollama_disk_free": 100, "model_disk_free": 10**10}
+          "ollama_installed": False, "ollama_disk_free": 100, "model_disk_free": 10**10}
     card = {"name": "Example", "params_b": 1, "rank": {"chat": 1}}
     variant = {"ref": "example:latest", "engine": "ollama", "size_bytes": 1000}
     assert recommender._evaluate(card, variant, "chat", hw, {}, exact=False) is None
     hw["ollama_disk_free"] = 10**10
     pick = recommender._evaluate(card, variant, "chat", hw, {}, exact=False)
     assert pick and pick["needs_ollama"]
-    assert "requires Ollama to be running" in recommender._reason(pick, hw, "chat")
+    assert "requires Ollama, which is not installed" in recommender._reason(pick, hw, "chat")
 
 
 def test_get_and_run_preserves_name_if_start_fails(monkeypatch, tmp_path):
@@ -170,7 +254,7 @@ def test_recommender_on_apple_silicon(monkeypatch):
     from localdeploy.control import hardware as hw_module
 
     monkeypatch.setattr(hw_module, "detect_hardware", lambda: {
-        "gpus": [{"name": "Apple M2 Pro GPU (Metal)", "vram_total_mb": None, "unified_memory": True}],
+        "gpus": [{"name": "Apple M2 Pro GPU (Metal)", "vram_total_mb": None, "unified_memory": True, "bandwidth_gbs": 200}],
         "system": {"ram_total_mb": 32768, "physical_cores": 10}})
     monkeypatch.setattr(recommender.estimator, "budget", lambda: {
         "vram_free_mb": None, "ram_available_mb": 32768, "vram_reserve_mb": 1536, "ram_reserve_mb": 6144})

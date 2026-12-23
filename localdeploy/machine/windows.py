@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import ctypes
 import re
+import struct
 import sys
 import threading
 from typing import Any, Dict, List, Tuple
@@ -39,6 +40,33 @@ def _call(obj: Any, index: int, types: Tuple[Any, ...], *args: Any) -> int:
     """Call one method of a COM object by its place in the interface."""
     table = ctypes.cast(obj, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
     return ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, *types)(table[index])(obj, *args)
+
+
+def process_ram() -> List[Tuple[int, str, int]]:
+    """(pid, program, RAM in MB) for every process, in one call of about 10 ms. Opening each process for the same
+    figure took 5 s with 460 of them, most of it on those Windows protects."""
+    if sys.platform != "win32":
+        return []
+    query = ctypes.WinDLL("ntdll").NtQuerySystemInformation
+    room = 1 << 20
+    while True:
+        buffer, needed = ctypes.create_string_buffer(room), ctypes.c_ulong()
+        status = query(5, buffer, room, ctypes.byref(needed)) & 0xFFFFFFFF
+        if status != 0xC0000004:  # the buffer was large enough
+            break
+        room = needed.value + 65536
+    if status != 0:
+        return []
+    raw, base, at, rows = buffer.raw, ctypes.addressof(buffer), 0, []
+    while True:  # SYSTEM_PROCESS_INFORMATION, 64-bit: each entry says where the next one starts
+        following, = struct.unpack_from("<I", raw, at)
+        length, = struct.unpack_from("<H", raw, at + 56)
+        text, pid, working_set = (struct.unpack_from("<Q", raw, at + offset)[0] for offset in (64, 80, 144))
+        if length:
+            rows.append((pid, raw[text - base:text - base + length].decode("utf-16-le", "replace"), working_set // _MB))
+        if not following:
+            return rows
+        at += following
 
 
 def adapters() -> List[Dict[str, Any]]:

@@ -144,6 +144,8 @@ Settings → Quantization quality check sends the same benchmark tests, with gre
 4. It ranks by quality, fit and speed. The `prefer` setting (`balanced`, `quality` or `speed`) shifts the balance.
 5. It returns the top picks, each with a reason in one sentence.
 
+**When other programs hold the memory**, the recommender still answers. A model that fits next to them comes first. One that would fit after closing something says how much is missing and which program holds it (`fits_now: false`, with `freeing.held_by`), and `better_if_freed` names a stronger model that is out of reach for the same reason. Models LocalDeploy can unload itself count as free.
+
 **Get & run** (`localdeploy get`, `POST /hub/get-and-run`) takes a reference: an Ollama tag, `hf:<repo>/<file>.gguf`, `strata:<catalog id>`, or a Hugging Face repo for vLLM/Afterimage. Then it:
 1. downloads what is missing through the queue;
 2. creates the deployment;

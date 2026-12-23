@@ -213,6 +213,8 @@ def build_server(gateway: Gateway, allow_changes: Optional[bool] = None) -> Any:
     @tool()
     async def recommend_models(use_case: str = "coding", prefer: str = "balanced", limit: int = 3) -> dict:
         """Recommend models that fit this machine's GPU and RAM for a use case, ranked by expected quality and speed.
+        A pick with fits_now false fits only after other programs give memory back: its freeing field names them, so
+        tell the user what to close. better_if_freed is a stronger model that is out of reach for the same reason.
 
         Args:
             use_case: coding, chat, vision, long (128K+ context), embed, rerank, fast (small helper models) or

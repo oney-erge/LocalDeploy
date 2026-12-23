@@ -188,10 +188,10 @@ def test_quick_check_asks_a_decision_model_a_question(monkeypatch):
 
 
 def test_recommender_places_each_decision_model_and_estimates_its_answer_time(monkeypatch):
-    monkeypatch.setattr(recommender, "hardware", lambda: {"gpu": "test"})
+    monkeypatch.setattr(recommender, "hardware", lambda: {
+        "gpu": "test", "vram_mb": 32000, "vram_available_mb": 30000, "vram_reserve_mb": 1024,
+        "ram_mb": 64000, "ram_available_mb": 48000, "ram_reserve_mb": 4096})
     monkeypatch.setattr(recommender, "_installed_refs", lambda: {})
-    monkeypatch.setattr(recommender.estimator, "budget", lambda: {"vram_total_mb": 32000, "vram_free_mb": 30000, "vram_reserve_mb": 1024,
-                                                                  "ram_available_mb": 48000, "ram_reserve_mb": 4096})
     monkeypatch.setattr(decisions, "default_threads", lambda cores=None: 8)
     result = recommender.recommend("decision", prefer="balanced", limit=5)
     picks = {p["model"]["id"].split(":", 1)[-1]: p for p in result["picks"]}

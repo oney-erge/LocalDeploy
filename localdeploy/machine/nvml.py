@@ -14,6 +14,7 @@ from .memory import LIVE_SECONDS, STATIC_SECONDS, remember
 
 _MB = 1048576
 _NOT_AVAILABLE = 0xFFFFFFFFFFFFFFFF
+_MEMORY_CLOCK = 2
 _lock = threading.Lock()
 _library: Any = None
 
@@ -108,6 +109,16 @@ def _memory(nvml: Any, handle: Any) -> Any:
     return older
 
 
+def _bandwidth_gbs(nvml: Any, handle: Any) -> Optional[int]:
+    """Peak memory bandwidth from the card's own bus width and memory clock (two transfers per clock, as GDDR and HBM
+    report it): 1,008 for an RTX 4090, 384 for a laptop RTX 3080 that a table of names would count as a desktop card."""
+    try:
+        bits, mhz = _number(nvml.nvmlDeviceGetMemoryBusWidth, handle), _number(nvml.nvmlDeviceGetMaxClockInfo, handle, _MEMORY_CLOCK)
+    except AttributeError:  # an older driver
+        return None
+    return round(bits / 8 * mhz * 2 / 1000) if bits and mhz else None
+
+
 def _read_nvml() -> List[Dict[str, Any]]:
     nvml = _load()
     driver = ctypes.create_string_buffer(96)
@@ -126,7 +137,8 @@ def _read_nvml() -> List[Dict[str, Any]]:
             "total_mb": int(memory.total // _MB), "used_mb": int(memory.used // _MB), "free_mb": int(memory.free // _MB),
             "utilization_pct": busy, "temp_c": _number(nvml.nvmlDeviceGetTemperature, handle, 0),
             "power_w": round(power / 1000, 1) if power is not None else None,
-            "power_limit_w": round(limit / 1000, 1) if limit is not None else None, "source": "nvml",
+            "power_limit_w": round(limit / 1000, 1) if limit is not None else None,
+            "bandwidth_gbs": _bandwidth_gbs(nvml, handle), "source": "nvml",
         })
     return gpus
 
@@ -149,7 +161,7 @@ def _parse_smi(text: str) -> List[Dict[str, Any]]:
         total, used, free, busy = (int(v) if v is not None else None for v in map(number, parts[2:6]))
         gpus.append({"name": parts[0], "driver": parts[1], "total_mb": total, "used_mb": used, "free_mb": free,
                      "utilization_pct": busy, "temp_c": number(parts[6]), "power_w": number(parts[7]),
-                     "power_limit_w": number(parts[8]), "source": "nvidia-smi"})
+                     "power_limit_w": number(parts[8]), "bandwidth_gbs": None, "source": "nvidia-smi"})
     return gpus
 
 

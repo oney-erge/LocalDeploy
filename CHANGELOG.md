@@ -4,6 +4,29 @@ All notable changes to this project should be documented here.
 
 ## Unreleased
 
+### Faster, and one answer about this machine
+
+- **Pages answer in a fraction of a second.** GPU, memory and port facts come from one place (`localdeploy.machine`),
+  read from the drivers' own libraries instead of by starting `nvidia-smi` or PowerShell for every request. Measured on
+  Windows with an RTX 3080 laptop: Home's 30 seconds of polling started 28 helper processes and now starts none;
+  the hardware page went from 2.1 s to 0.03 s, engines from 2.5 s to 0.2 s, a repeated recommendation from 5.2 s to
+  0.2 s, and the gateway is ready in about 3 s after the first start instead of 7.
+- **A program that is not running no longer costs 2 seconds** each time LocalDeploy looks for it: Windows retries a refused
+  local connection, and LocalDeploy now asks it not to.
+- **Model files are read once.** What LocalDeploy learns from a GGUF header is kept across restarts.
+- **Laptops with integrated graphics:** the card with its own memory is always the one models are planned for. Free RAM
+  behind Intel or AMD integrated graphics could outrank it, and a 14 GB model "fit" an 8 GB card.
+
+### Recommendations
+
+- **Every use case gets an answer while other programs are open.** With an image generator holding 5 GB of GPU memory, coding,
+  vision, long and fast returned nothing. A model that fits now comes first; one that would fit says how much memory is
+  missing and which program holds it, in Discover, Home, the command line and MCP. A stronger model that is only out of
+  reach for that reason is named too. A start refused for lack of memory names the program as well.
+- **Speed predictions use the card's real memory bandwidth**, as its driver reports it. A laptop RTX 3080 was counted as
+  the desktop card, which doubled its predicted speed.
+- **Ollama is started when a model needs it**, instead of asking you to start it and try again.
+
 ### Fixes
 
 - **Pick the best model for me and Discover no longer demote the best model while another one is loaded:** the

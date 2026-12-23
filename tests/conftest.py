@@ -78,5 +78,8 @@ def _isolate_hub(monkeypatch, tmp_path):
     from localdeploy import machine
     from localdeploy.hub import scheduler
 
+    monkeypatch.setattr(machine, "gpu_processes", lambda at_least_mb=0: [])
+    monkeypatch.setattr(machine, "ram_programs", lambda at_least_mb=512, without=(): [])
+
     machine.forget()
     scheduler.invalidate()

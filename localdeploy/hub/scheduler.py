@@ -17,7 +17,7 @@ import time
 from contextlib import contextmanager
 from typing import Any, Dict, Iterator, List, Optional
 
-from . import config, estimator, measurement, state, system
+from . import config, estimator, measurement, pressure, state, system
 from .engines import EngineError, get as get_engine, settings_hash
 
 _LOCK = threading.RLock()
@@ -349,6 +349,9 @@ def plan(dep: Dict[str, Any], current: Optional[List[Dict[str, Any]]] = None, ma
         busy_now = [r["dep_id"] for r in current if r.get("busy")]
         if busy_now:
             short.append(f"{', '.join(busy_now)} cannot be stopped while answering a request")
+        held_by = pressure.sentence(pressure.holders(need_vram - free_vram - freed_vram, need_ram - free_ram - freed_ram))
+        if held_by:
+            short.append(f"{held_by}: close it to make room")
         # Only the reserve is in the way: it would start if it could use the reserve down to the floor.
         use_reserve = (fits_vram and not fits_ram and reserve_ram > RESERVE_FLOOR_MB
                        and need_ram <= max(0, available_ram - RESERVE_FLOOR_MB) + freed_ram)

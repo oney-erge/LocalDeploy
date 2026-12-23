@@ -112,7 +112,12 @@ def cmd_recommend(a: argparse.Namespace) -> None:
     for p in data["picks"]:
         print(f"  {p['rank']}. {p['variant']['ref']}  [{p['engine']}]")
         print(f"     {p['reason']}")
-    if data["picks"]:
+    better = data.get("better_if_freed")
+    if better and not any(p["variant"]["ref"] == better["variant"]["ref"] and not p["fits_now"] for p in data["picks"]):
+        print(f"  Better with more memory free: {better['reason']}")
+    if data["picks"] and not data["picks"][0]["fits_now"]:
+        print("\nClose what you can and ask again: nothing that is fast enough fits next to the programs open now.")
+    elif data["picks"]:
         print(f"\nGet the first one:  ld get {data['picks'][0]['variant']['ref']} --engine {data['picks'][0]['engine']} --use-case {a.use_case}")
 
 

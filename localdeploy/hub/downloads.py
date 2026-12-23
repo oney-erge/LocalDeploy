@@ -185,7 +185,9 @@ def _expected_ollama_size(tag: str) -> int:
 
 def _pull_ollama(job: Any, tag: str) -> Dict[str, Any]:
     from ..control import _ollama
+    from .engines.ollama import ENGINE
 
+    ENGINE.ensure_running(job)
     # Ollama reports each layer (weights, vision projector, template) on its own, by digest, and only once it starts
     # it. Sum the layers against the size Discover showed, so the bar fills once for the whole model instead of
     # restarting per layer.

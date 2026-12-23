@@ -215,10 +215,13 @@ def get_and_run(job: Any, ref: str, engine: str, use_case: str = "chat", name: O
 def pick_best(job: Any, use_case: str, prefer: str = "balanced", client_default: Optional[str] = None) -> Dict[str, Any]:
     from .recommender import recommend
 
-    picks = recommend(use_case, prefer=prefer, limit=1)["picks"]
+    picks = recommend(use_case, prefer=prefer)["picks"]
     if not picks:
         raise RuntimeError(f"No model for '{use_case}' fits this machine.")
-    best = picks[0]
+    best = next((pick for pick in picks if pick["fits_now"]), None)
+    if best is None:  # say it before downloading gigabytes that could not start
+        raise RuntimeError(f"{picks[0]['model']['name']} is the best model for '{use_case}' on this machine, but it "
+                           f"{picks[0]['freeing']['message']}. Close what you can and try again.")
     job.log(f"best pick: {best['variant']['ref']} on {best['engine']}: {best['reason']}")
     result = get_and_run(job, best["variant"]["ref"], best["engine"], use_case, context=best["context"],
                          take_use_case_name=True, client_default=client_default)
