@@ -3,8 +3,8 @@
 GET /system/update-check compares the running LocalDeploy version against
 the project's own GitHub releases feed. Like the Hugging Face model search,
 this is the one deliberate outbound egress path in this feature, gated by
-the same OFFLINE=true switch that disables all other internet calls, and
-called once when the UI starts. Fully offline installations can disable it.
+the same OFFLINE=true switch that disables all other internet calls. It is
+sent only when somebody calls the route; the UI does not call it.
 
 No telemetry: this is a plain GET against GitHub's public releases API for
 this project's own repository. Nothing about the local machine, its models,
