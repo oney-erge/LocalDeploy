@@ -82,7 +82,7 @@ def header_for(ref: str) -> Optional[Dict[str, Any]]:
                 raise CatalogError(f"No model file for {tag} in Ollama's registry.")
             return _slim(gguf.read_remote(url))
 
-        return cached(f"header:{ref}", 30 * 24 * 3600, remote, version=2)
+        return cached(f"header:{ref}", 30 * 24 * 3600, remote, version=3)
     if ref.lower().endswith(".gguf") and not ref.startswith("hf:"):  # a file in a folder of the user's
         return gguf.read_cached(Path(ref)) if Path(ref).is_file() else None
     if ref.startswith("hf:"):
@@ -94,12 +94,12 @@ def header_for(ref: str) -> Optional[Dict[str, Any]]:
         repo, path = "/".join(ref[3:].split("/")[:2]), "/".join(ref[3:].split("/")[2:])
         from .catalog.huggingface import header
 
-        return cached(f"header:{ref}", 30 * 24 * 3600, lambda: _slim(header(repo, path)), version=2)
+        return cached(f"header:{ref}", 30 * 24 * 3600, lambda: _slim(header(repo, path)), version=3)
     return None
 
 
 def _slim(info: Dict[str, Any]) -> Dict[str, Any]:
-    return {k: v for k, v in info.items() if k not in ("layer_bytes",)} | {"layer_bytes": []}
+    return info if info.get("expert_bytes") else {**info, "layer_bytes": [], "expert_layer_bytes": []}
 
 
 def _approx_info(size_bytes: int, params_b: float, active_b: Optional[float], context_len: int) -> Dict[str, Any]:

@@ -226,7 +226,8 @@ def summarize(parsed: Dict[str, Any], filename: str = "") -> Dict[str, Any]:
     arch = str(meta.get("general.architecture") or "unknown")
     sizes = _tensor_sizes(parsed)
     total = sum(s for _, _, s in sizes)
-    expert = sum(s for n, _, s in sizes if "_exps" in n or ".experts." in n)
+    expert = 0
+    expert_layers: Dict[int, int] = {}
     params = 0
     for _, dims, _ in sizes:
         count = 1
@@ -237,6 +238,11 @@ def summarize(parsed: Dict[str, Any], filename: str = "") -> Dict[str, Any]:
     per_layer: Dict[int, int] = {}
     for name, _, size in sizes:
         match = re.match(r"blk\.(\d+)\.", name)
+        if "_exps" in name or ".experts." in name:
+            expert += size
+            if match:
+                index = int(match.group(1))
+                expert_layers[index] = expert_layers.get(index, 0) + size
         if match:
             per_layer[int(match.group(1))] = per_layer.get(int(match.group(1)), 0) + size
     heads = _arch_value(meta, arch, "attention.head_count")
@@ -289,6 +295,7 @@ def summarize(parsed: Dict[str, Any], filename: str = "") -> Dict[str, Any]:
         "split_count": int(meta.get("split.count") or 1),
         "tensor_bytes": total,
         "expert_bytes": expert,
+        "expert_layer_bytes": [expert_layers.get(i, 0) for i in range(layers)],
         "dense_bytes": total - expert,
         "layer_bytes": [per_layer.get(i, 0) for i in range(layers)],
         "is_projector": arch == "clip" or "mmproj" in filename.lower(),
@@ -334,10 +341,10 @@ def read_file(path: Path) -> Dict[str, Any]:
             for key in ("tensor_bytes", "expert_bytes", "dense_bytes"):
                 combined[key] += summary[key]
             combined["params_b"] = round(combined["params_b"] + summary["params_b"], 2)
-            layer_bytes = combined["layer_bytes"]
-            for i, size in enumerate(summary["layer_bytes"]):
-                if i < len(layer_bytes):
-                    layer_bytes[i] += size
+            for key in ("layer_bytes", "expert_layer_bytes"):
+                for i, size in enumerate(summary[key]):
+                    if i < len(combined[key]):
+                        combined[key][i] += size
     assert combined is not None
     combined["file_bytes"] = sum(p.stat().st_size for p in parts)
     combined["parts"] = [str(p) for p in parts]
@@ -362,7 +369,7 @@ def is_gguf(path: Path) -> bool:
 
 
 _CACHE: Dict[Tuple[str, int, float], Dict[str, Any]] = {}
-SUMMARY_VERSION = 1  # raise it when ``summarize`` changes, so saved summaries are read again
+SUMMARY_VERSION = 2  # raise it when ``summarize`` changes, so saved summaries are read again
 
 
 def _saved_or_read(path: Path, stamp: str) -> Dict[str, Any]:

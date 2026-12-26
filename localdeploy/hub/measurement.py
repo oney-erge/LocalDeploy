@@ -120,6 +120,13 @@ def lookup(dep: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     details = extra.get("measurement")
     if not isinstance(details, dict) or details.get("engine") != dep["engine"] or "ram_mb" not in extra:
         return None
+    if dep["engine"] == "llamacpp":
+        from .placement import Placement
+
+        plan = Placement.read({**(dep.get("settings") or {}), **(dep.get("tuned") or {})})
+        # Old launches silently dropped the expert count when both settings were supplied.
+        if plan.gpu_layers != 0 and plan.cpu_experts is not None and details.get("n_cpu_moe") != plan.cpu_experts:
+            return None
     if not extra.get("devices") or extra["devices"] != _devices(int(time.monotonic() // 60)):
         return None
     return {"basis": "measured", "vram_mb": int(row["value"]), "ram_mb": extra.get("ram_mb"),

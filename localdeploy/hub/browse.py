@@ -90,7 +90,8 @@ def inspect(repo: str, path: str, context: Optional[int] = None) -> Dict[str, An
             scale = total / max(1, info.get("file_bytes") or total)
             for key in ("tensor_bytes", "expert_bytes", "dense_bytes"):
                 info[key] = int(info[key] * scale)
-            info["layer_bytes"] = [int(b * scale) for b in info.get("layer_bytes") or []]
+            # A single shard cannot tell us which layers the other shards contain.
+            info["layer_bytes"] = info["expert_layer_bytes"] = []
     fit = estimator.estimate_remote(info, context)
     return {"model": {k: info.get(k) for k in ("arch", "quant", "params_b", "context_length", "layers", "experts", "experts_used", "mtp_layers")},
             "estimate": fit}

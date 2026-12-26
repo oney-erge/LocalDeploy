@@ -223,6 +223,7 @@ def test_gguf_reads_sizes_experts_and_kv(tmp_path):
     assert info["layers"] == 2 and info["experts"] == 8 and info["experts_used"] == 2
     assert info["expert_bytes"] == 60000 and info["dense_bytes"] == 5000
     assert info["layer_bytes"] == [32000, 32000]
+    assert info["expert_layer_bytes"] == [30000, 30000]
     assert info["kv_elems_per_token"] == 2 * 2 * (16 + 16)  # layers * kv heads * (k + v head dim)
     assert info["vocab_size"] == 3
 
@@ -821,6 +822,34 @@ def test_llamacpp_command_uses_only_flags_the_build_supports(tmp_path, monkeypat
     assert "--n-cpu-moe" not in text and "--load-mode" not in text
     embed = llamacpp.ENGINE.command({"id": "e", "model": str(model), "kind": "embed"}, 8102)
     assert "--embeddings" in embed and "--slot-save-path" not in embed
+
+
+@pytest.mark.parametrize("option", ["--n-cpu-moe", "-ncmoe"])
+def test_explicit_layer_settings_survive_planning_and_launch(tmp_path, monkeypatch, option):
+    from localdeploy.hub.measurement import llama_settings
+
+    model = moe_gguf(tmp_path / "m.gguf")
+    monkeypatch.setattr(llamacpp, "find_server", lambda binary=None: tmp_path / "llama-server")
+    monkeypatch.setattr(llamacpp, "server_help", lambda e: f"--device --fit [on|off] {option}")
+    settings = {"gpu_layers": 10, "n_cpu_moe": 42}
+    dep = {"id": "d", "model": str(model), "settings": settings}
+    engine = llamacpp.ENGINE
+    assert engine.as_planned(dep, "cpu", 1024) == dep
+    cmd = engine.command(dep, 8101)
+    assert cmd[cmd.index(option) + 1] == "42"
+    parsed = llama_settings(cmd)
+    assert parsed["gpu_layers"] == 10 and parsed["n_cpu_moe"] == 42 and not parsed["fit"]
+    settings["gpu_layers"] = 0
+    cmd = engine.command(dep, 8101)
+    assert "--device" in cmd and option not in cmd
+    settings.pop("gpu_layers")
+    assert option in engine.command(dep, 8101)
+    monkeypatch.setattr(llamacpp, "server_help", lambda e: "--fit")
+    with pytest.raises(llamacpp.EngineError, match="n-cpu-moe"):
+        engine.command(dep, 8101)
+    settings["extra_args"] = ["--cpu-moe"]
+    with pytest.raises(ValueError, match="either"):
+        engine.command(dep, 8101)
 
 
 def test_llamacpp_speaks_each_builds_flag_dialect(tmp_path, monkeypatch):

@@ -119,7 +119,7 @@ def test_a_model_that_ran_on_the_gpu_can_still_run_beside_other_programs(monkeyp
     (1361, {}, "-ngl 0 --device none --fit off"),        # a full GPU: nothing goes there
     (8192, {}, "--fit on --fit-target 1024"),            # part of it fits: the reserve stays free
     (16384, {}, "--fit on"),                             # it fits: llama.cpp's own margin
-    (1361, {"gpu_layers": 7}, "-ngl 7 --fit off"),       # its owner chose
+    (8192, {"gpu_layers": 7}, "-ngl 7 --fit off"),       # its owner chose
 ])
 def test_a_start_places_the_model_as_planned(monkeypatch, tmp_path, free_mb, settings, expected):
     """llama.cpp given a free hand took 1 GB of the last 1.3 GB on a GPU another program was using."""
@@ -151,6 +151,20 @@ def test_a_start_places_the_model_as_planned(monkeypatch, tmp_path, free_mb, set
     placed = commands[0][commands[0].index("-ctv q8_0") + len("-ctv q8_0 "):]
     assert placed.startswith(expected) and ("--fit-target" in placed) == ("--fit-target" in expected), commands[0]
     assert state.get_run("d") is None and dep["settings"] == settings, "only this start is changed, not the deployment"
+
+
+def test_fixed_placement_cannot_be_replanned_into_less_vram(monkeypatch):
+    from localdeploy.hub import scheduler
+    from localdeploy.hub.engines import get
+
+    dep = {"id": "pinned", "engine": "llamacpp", "model": "example.gguf", "context": 32768,
+           "settings": {"gpu_layers": 7, "n_cpu_moe": 21}}
+    machine = {"vram_total_mb": 16384, "vram_free_mb": 1361, "vram_reserve_mb": 1024,
+               "ram_available_mb": 32768, "ram_total_mb": 65536, "ram_reserve_mb": 1024}
+    info = dict(header(), tensor_bytes=11 * 1024**3, expert_bytes=8 * 1024**3)
+    monkeypatch.setattr(get("llamacpp"), "model_info", lambda dep: info)
+    plan = scheduler.plan(dep, current=[], machine=machine)
+    assert not plan["fits"] and "VRAM" in plan["reason"] and "degraded" not in plan
 
 
 def test_standard_header_keeps_existing_cache_size():

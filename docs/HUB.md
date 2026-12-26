@@ -59,6 +59,24 @@ The scheduler (`localdeploy/hub/scheduler.py`) admits each start against the VRA
   of GPU memory and some RAM in every llama-server process, while on a CPU-only machine or a Mac a process needs little
   besides its weights, KV cache and compute buffers (SmolLM2-135M: 281 MB of RAM measured at 4K context).
 
+### Expert placement in llama.cpp
+
+In Discover, choose **Check fit** and expand **Compare expert placement** for a single-file
+mixture-of-experts GGUF on a discrete GPU. The three estimates keep the context, cache and
+other weights fixed. They compare leaving all experts on the GPU, keeping the first half of
+the layers' experts in RAM and keeping all experts in RAM. Each option checks both memory
+budgets. Previewing a split leaves the deployment unchanged.
+
+For a deployment, `settings: {"gpu_layers": 10, "n_cpu_moe": 42}` requests the last 10
+blocks on the GPU and keeps the first 42 blocks' experts on the CPU. Only overlapping blocks
+move additional expert weights into RAM. The estimate uses the expert tensor sizes in each
+block when available. It approximates the KV cache split by layer count. The runtime can
+allocate different buffers, so check **Measured here** after starting the model.
+
+Use `extra_args: ["--cpu-moe"]` for all experts in RAM. Omit `n_cpu_moe` in that case.
+With `gpu_layers: 0`, all weights already stay in RAM. A server without a CPU expert count
+option reports an error when that option is needed. Leave both counts unset for automatic fit.
+
 ## Defaults that are on, and why
 
 | Engine | Default | Evidence on an RTX 5090 (2026-12-02) |

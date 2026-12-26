@@ -652,6 +652,10 @@ def discover_estimate(ref: str, use_case: str = "chat", context: Optional[int] =
         kind = getrun.KIND_FOR_USE_CASE.get(use_case, "chat")
         estimates = {n: estimator.estimate_remote(info, n, machine=machine, engine=runtime, kind=kind)
                      for n in sorted(contexts)}
+        if runtime == "llamacpp":
+            options = estimator.expert_options(info, selected, machine, kind)
+            if options:
+                estimates[selected]["expert_options"] = options
         return {"estimate": estimates[selected], "estimates": list(estimates.values()),
                 "model": {k: info.get(k) for k in ("arch", "quant", "params_b", "layers", "experts", "experts_used", "mtp_layers", "context_length")}}
 

@@ -91,6 +91,21 @@ function ContextEstimates({ selected, rows }: { selected: Estimate; rows: Estima
       </table>
       <p className="mt-2 text-muted">Full GPU assumes all weights, KV cache and buffers stay on the GPU. VRAM and RAM show the estimated split on this machine.</p>
       <CacheNote estimate={selected} />
+      {selected.expert_options?.length ? (
+        <details className="mt-2 border-t border-line pt-2" data-testid="expert-options">
+          <summary className="cursor-pointer font-medium">Compare expert placement at {contextSize(selected.context)}</summary>
+          <p className="my-2 text-muted">These estimates keep the other weights and cache on the GPU. Moving experts from the first layers to RAM can free GPU memory. This comparison does not change your settings.</p>
+          <ul className="space-y-1 tabular-nums">
+            {selected.expert_options.map((row, index, options) => (
+              <li key={row.cpu_moe_layers} className="flex flex-wrap items-center justify-between gap-1 rounded bg-panel p-2">
+                <span className="font-medium">{!index ? "All experts on GPU" : index === options.length - 1 ? "All experts in RAM" : `First ${row.cpu_moe_layers} layers’ experts in RAM`}</span>
+                <span>{row.vram_mb.toLocaleString()} MiB VRAM · {row.ram_mb.toLocaleString()} MiB RAM</span>
+                <FitBadge estimate={row} />
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
     </div>
   );
 }
