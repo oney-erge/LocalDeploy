@@ -156,7 +156,8 @@ def test_a_manifest_cannot_choose_a_program_to_run(computer):
 
 
 def test_a_manifest_from_an_older_version_still_works(computer, monkeypatch):
-    monkeypatch.setattr(ollama.ENGINE, "detect", lambda: {"installed": True, "running": True, "version": "0.12.0"})
+    # Match the class patch in conftest so teardown cannot leave a bound stub on the singleton.
+    monkeypatch.setattr(ollama.OllamaEngine, "detect", lambda self: {"installed": True, "running": True, "version": "0.12.0"})
     monkeypatch.setattr(ollama, "installed", lambda tag: True)
     monkeypatch.setattr(getrun, "_installed_ollama", lambda tag: True)
     old = {"schema_version": 1, "model": {"name": "gemma3:4b", "digest": "sha256:abc", "quantization": "Q4_K_M", "source": "ollama"},

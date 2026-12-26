@@ -17,7 +17,15 @@ client = TestClient(app)
 
 # ---- Fix #2: Apple Silicon (Metal) detection -------------------------------
 
-def test_apple_silicon_reported_as_gpu(monkeypatch) -> None:
+@pytest.fixture
+def isolated_adapters(monkeypatch):
+    # Other probes can otherwise add the host GPU to a synthetic inventory.
+    for probe in ("_query_amd_cli", "_query_linux_sysfs", "_query_macos_displays"):
+        monkeypatch.setattr(hardware, probe, lambda: [])
+    monkeypatch.setattr(hardware, "_query_windows_adapters", lambda system: [])
+
+
+def test_apple_silicon_reported_as_gpu(monkeypatch, isolated_adapters) -> None:
     """On an Apple Silicon Mac with no nvidia-smi, the GPU must NOT read CPU-only."""
     monkeypatch.setattr(hardware, "_query_nvidia", lambda: [])
     monkeypatch.setattr(hardware.platform, "system", lambda: "Darwin")
@@ -33,7 +41,7 @@ def test_apple_silicon_reported_as_gpu(monkeypatch) -> None:
     assert "unified memory" in hw["message"].lower()
 
 
-def test_non_apple_non_nvidia_is_cpu_only(monkeypatch) -> None:
+def test_non_apple_non_nvidia_is_cpu_only(monkeypatch, isolated_adapters) -> None:
     monkeypatch.setattr(hardware, "_query_nvidia", lambda: [])
     monkeypatch.setattr(hardware.platform, "system", lambda: "Linux")
     monkeypatch.setattr(hardware.platform, "machine", lambda: "x86_64")
@@ -44,8 +52,11 @@ def test_non_apple_non_nvidia_is_cpu_only(monkeypatch) -> None:
     assert "CPU-only" in hw["message"]
 
 
-def test_nvidia_takes_precedence_over_apple(monkeypatch) -> None:
+def test_nvidia_takes_precedence_over_apple(monkeypatch, isolated_adapters) -> None:
     """An NVIDIA GPU is reported as-is even on a hypothetical Darwin host."""
+    monkeypatch.setattr(hardware.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(hardware.platform, "machine", lambda: "arm64")
+    monkeypatch.setattr(hardware.tools, "find", lambda _: None)
     fake_gpu = [{"name": "RTX 4090", "vram_total_mb": 24576, "vram_free_mb": 24000,
                  "vram_used_mb": 576, "driver_version": "550"}]
     monkeypatch.setattr(hardware, "_query_nvidia", lambda: fake_gpu)
