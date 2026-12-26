@@ -308,6 +308,11 @@ def test_discover_compares_one_file_across_contexts(ui):
              "full_gpu_vram_mb": 12444 + kv, "vram_mb": 12444 + kv, "ram_mb": 512, "placement": "gpu",
              "verdict": "fits", "kv_cache": {"mode": "sliding", "source": "gpt-oss", "sliding_layers": 12, "window": 128}}
             for ctx, kv in [(8192, 112), (32768, 418), (131072, 1642)]]
+    rows[1]["expert_options"] = [
+        {"cpu_moe_layers": 0, "vram_mb": 12862, "ram_mb": 512, "verdict": "wont_fit"},
+        {"cpu_moe_layers": 12, "vram_mb": 8000, "ram_mb": 5886, "verdict": "fits"},
+        {"cpu_moe_layers": 24, "vram_mb": 3138, "ram_mb": 10748, "verdict": "fits"},
+    ]
     ui.fake_json("**/hub/discover-estimate*", {"success": True, "estimate": rows[1], "estimates": rows})
     page = ui.open("discover")
     page.get_by_label("Search models").fill("gpt-oss")
@@ -326,6 +331,12 @@ def test_discover_compares_one_file_across_contexts(ui):
     variants.get_by_role("button", name="Show estimates").press("Enter")
     table.get_by_text("128K", exact=True).wait_for(timeout=5000)
     assert table.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+    options = variants.get_by_test_id("expert-options")
+    options.get_by_text("Compare expert placement at 32K").press("Enter")
+    assert options.get_by_text("All experts in RAM").is_visible()
+    assert options.get_by_text("All experts on GPU").is_visible()
+    assert "First 12" in options.inner_text()
+    assert options.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
 
 
 def test_run_distinguishes_measured_memory_from_estimates(ui):

@@ -329,6 +329,12 @@ def plan(dep: Dict[str, Any], current: Optional[List[Dict[str, Any]]] = None, ma
     fits_vram = need_vram <= free_vram + freed_vram
     fits_ram = need_ram <= free_ram + freed_ram
     partial_ok = dep["engine"] in ("llamacpp", "ollama") and est.get("basis") in ("gguf", "measured")
+    if partial_ok and dep["engine"] == "llamacpp":
+        from .placement import Placement
+
+        # The launcher cannot shrink a user-selected split when a smaller budget is offered.
+        settings = {**(dep.get("settings") or {}), **(dep.get("tuned") or {})}
+        partial_ok = not Placement.read(settings).explicit
     if not fits_vram and partial_ok and fits_ram:
         # llama.cpp --fit and Ollama place what does not fit in RAM; accept a slower start over refusing.
         # Change only the budget. The cache layout, projector and launch settings still apply.

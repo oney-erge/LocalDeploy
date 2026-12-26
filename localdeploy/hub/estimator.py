@@ -8,9 +8,11 @@ measured footprint replaces the estimate (``basis: "measured"``).
 """
 from __future__ import annotations
 
+from bisect import bisect_left
 from typing import Any, Dict, Optional
 
 from . import measurement, system
+from .placement import Placement, expert_prefix, gpu_weights
 
 KV_BYTES = {"f32": 4.0, "f16": 2.0, "bf16": 2.0, "q8_0": 34 / 32, "int8": 34 / 32, "fp8": 1.0, "q5_1": 24 / 32,
             "q5_0": 22 / 32, "q4_1": 20 / 32, "q4_0": 18 / 32, "iq4_nl": 18 / 32}
@@ -123,6 +125,10 @@ def place(info: Dict[str, Any], context: int, kv_type: str, vram_budget_mb: Opti
           settings: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Where the weights go for a given VRAM budget, and what that costs in VRAM and RAM. ``gpu_runtime`` False is a
     machine without a discrete GPU (CPU only, or Apple's unified memory): no CUDA context, and a small process."""
+    plan = Placement.read(settings or {}) if engine == "llamacpp" else Placement(None, None, False)
+    if plan.gpu_layers == 0:
+        gpu_runtime = False
+        vram_budget_mb = 0
     weights = int(info.get("tensor_bytes") or 0)
     experts = int(info.get("expert_bytes") or 0)
     dense = weights - experts
@@ -134,17 +140,31 @@ def place(info: Dict[str, Any], context: int, kv_type: str, vram_budget_mb: Opti
     result: Dict[str, Any] = {"weights_mb": weights // MB, "experts_mb": experts // MB, "kv_mb": round(kv / MB), "overhead_mb": extra // MB,
                               "full_gpu_vram_mb": full // MB, "kv_cache": cache}
     budget = None if vram_budget_mb is None else int(vram_budget_mb) * MB
+    layers = max(1, int(info.get("layers") or 1))
+    if plan.explicit and plan.gpu_layers != 0 and gpu_runtime:
+        # Keep explicit settings even when they exceed the budget. Partial offload divides
+        # the KV cache in proportion to block count, an approximation for hybrid attention.
+        gpu = min(layers, plan.gpu_layers if plan.gpu_layers is not None else layers)
+        cpu = min(layers, layers if plan.all_experts else plan.cpu_experts or 0) if experts else 0
+        on_gpu = gpu_weights(info, layers, gpu, cpu)
+        gpu_kv = kv * gpu // layers
+        placement = "partial" if gpu < layers else "moe-hybrid" if on_gpu < weights else "gpu"
+        host = host_gpu * MB if placement == "gpu" else host_cpu
+        if experts:
+            result["cpu_moe_layers"] = cpu
+        share = (on_gpu - dense) / experts if placement == "moe-hybrid" else gpu / layers
+        return {**result, "placement": placement, "gpu_layers": gpu, "gpu_layer_share": round(share, 3),
+                "vram_mb": (on_gpu + gpu_kv + extra + MB - 1) // MB,
+                "ram_mb": (weights - on_gpu + kv - gpu_kv + host + MB - 1) // MB}
     if budget is None or full <= budget:
         return {**result, "placement": "gpu", "vram_mb": full // MB, "ram_mb": host_gpu, "gpu_layer_share": 1.0}
-    layers = max(1, int(info.get("layers") or 1))
     if experts and dense + kv + extra <= budget:
-        per_layer = experts / layers
-        gpu_layers = int((budget - dense - kv - extra) // per_layer) if per_layer else layers
-        gpu_layers = max(0, min(layers, gpu_layers))
-        on_gpu = int(per_layer * gpu_layers)
-        return {**result, "placement": "moe-hybrid", "vram_mb": (dense + kv + extra + on_gpu) // MB,
-                "ram_mb": (experts - on_gpu + host_cpu) // MB, "cpu_moe_layers": layers - gpu_layers,
-                "gpu_layer_share": round(gpu_layers / layers, 2)}
+        prefix = expert_prefix(info, layers)
+        cpu = bisect_left(prefix, full - budget)
+        moved = prefix[cpu]
+        return {**result, "placement": "moe-hybrid", "vram_mb": (full - moved) // MB,
+                "ram_mb": (moved + host_cpu) // MB, "cpu_moe_layers": cpu,
+                "gpu_layer_share": round(1 - moved / experts, 2)}
     per_layer = weights / layers
     room = budget - kv - extra
     gpu_layers = max(0, min(layers, int(room // per_layer))) if room > 0 else 0
@@ -163,6 +183,18 @@ SPEED_CLASS = {
     "partial": "slow: some layers run from RAM",
     "cpu": "runs on the CPU: fine for small models, slow for large ones",
 }
+
+
+def _verdict(placed: dict, machine: dict, vram_limit: int | None) -> str:
+    """Use the same memory limits for a remote file and an installed deployment."""
+    ram = machine.get("ram_total_mb")
+    if ram and placed["ram_mb"] > ram - machine.get("ram_reserve_mb", 0):
+        return "wont_fit"
+    if placed["placement"] == "cpu":
+        return "slow"
+    if vram_limit is not None and placed["vram_mb"] > vram_limit:
+        return "wont_fit"
+    return "tight" if placed["placement"] == "partial" else "fits"
 
 
 def default_ram_reserve_mb(ram_total_mb: Optional[int]) -> int:
@@ -271,7 +303,8 @@ def estimate(dep: Dict[str, Any], vram_budget_mb: Optional[int] = None, machine:
         out = {"basis": "unknown", "verdict": "unknown", "context": context,
                                "headline": "Could not read the model file, so there is no estimate yet. It is measured after the first start."}
     else:
-        cpu_only = settings.get("gpu_layers") == 0
+        cpu_only = (Placement.read(settings).gpu_layers == 0 if dep["engine"] == "llamacpp"
+                    else settings.get("gpu_layers") == 0)
         if cpu_only:
             projector_mb = 0
             vram_budget_mb = 0
@@ -283,10 +316,7 @@ def estimate(dep: Dict[str, Any], vram_budget_mb: Optional[int] = None, machine:
             placed["vram_mb"] += projector_mb
             placed["projector_mb"] = projector_mb
         fold_unified(placed, machine)
-        ram_room = (machine.get("ram_total_mb") or 0) - machine.get("ram_reserve_mb", 0)
-        verdict = "fits" if placed["placement"] in ("gpu", "moe-hybrid") else "tight" if placed["placement"] == "partial" else "slow"
-        if ram_room and placed["ram_mb"] > ram_room:
-            verdict = "wont_fit"
+        verdict = _verdict(placed, machine, vram_budget_mb)
         if dep.get("kind") == "decision" and verdict == "slow":
             verdict = "fits"  # a small decision model belongs on the CPU: it answers in about a second there
         out = {"basis": "gguf", "verdict": verdict, "context": context, "kv_type": kv_type, **placed,
@@ -314,6 +344,19 @@ def default_kv_type(engine: Optional[str], kind: str, settings: Optional[Dict[st
     return str((settings or {}).get("kv") or ("f16" if kind == "decision" else "q8_0"))
 
 
+def expert_options(info: dict, context: int, machine: dict, kind: str) -> list[dict]:
+    """Compare fixed expert placements with the same file, cache and machine snapshot."""
+    layers = info.get("layers") or 0
+    if not (layers and info.get("expert_bytes") and discrete_gpu(machine)) or info.get("split_count", 1) > 1:
+        return []
+    options = []
+    for count in sorted({0, layers // 2, layers}):
+        row = estimate_remote(info, context, machine=machine, engine="llamacpp", kind=kind,
+                              settings={"gpu_layers": layers + 1, "n_cpu_moe": count})
+        options.append({key: row[key] for key in ("cpu_moe_layers", "vram_mb", "ram_mb", "verdict")})
+    return options
+
+
 def estimate_remote(info: Dict[str, Any], context: Optional[int] = None, kv_type: Optional[str] = None, *,
                     machine: Optional[Dict[str, Any]] = None, engine: Optional[str] = None,
                     kind: str = "chat", settings: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -323,8 +366,5 @@ def estimate_remote(info: Dict[str, Any], context: Optional[int] = None, kv_type
     ctx = int(context or min(info.get("context_length") or 8192, 32768))
     placed = fold_unified(place(info, ctx, kv_type, _vram_budget(machine), gpu_runtime=discrete_gpu(machine),
                                 engine=engine, kind=kind, settings=settings), machine)
-    ram_room = (machine.get("ram_total_mb") or 0) - machine.get("ram_reserve_mb", 0)
-    verdict = "fits" if placed["placement"] in ("gpu", "moe-hybrid") else "tight" if placed["placement"] == "partial" else "slow"
-    if ram_room and placed["ram_mb"] > ram_room:
-        verdict = "wont_fit"
+    verdict = _verdict(placed, machine, _vram_budget(machine))
     return {"verdict": verdict, "context": ctx, "kv_type": kv_type, **placed, "speed": SPEED_CLASS[placed["placement"]]}

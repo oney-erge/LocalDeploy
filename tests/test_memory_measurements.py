@@ -51,6 +51,14 @@ def test_launch_saves_only_memory_flags(devices, monkeypatch):
     assert measurement.lookup(dict(DEP, tuned={"gpu_layers": 12})) is None
 
 
+def test_legacy_measurement_missing_expert_placement_is_not_reused(devices):
+    dep = dict(DEP, settings={"gpu_layers": 10, "n_cpu_moe": 42})
+    for settings in ({"gpu_layers": 10}, dep["settings"]):
+        launch = {"extra": {"memory_settings": settings}}
+        measurement.record(dep, settings_hash(dep), launch, "process", 3500, 8700, False)
+        assert bool(measurement.lookup(dep)) == ("n_cpu_moe" in settings)
+
+
 def test_only_validated_values_can_be_copied_from_flags():
     settings = measurement.llama_settings(["--fit", "--n-cpu-moe", "8", "-ngl", "private", "-ctk", "private"])
     assert settings == {"fit": True, "n_cpu_moe": 8}

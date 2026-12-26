@@ -299,6 +299,7 @@ export type Estimate = {
   placement?: string;
   gpu_layers?: number;
   cpu_moe_layers?: number;
+  expert_options?: { cpu_moe_layers: number; vram_mb: number; ram_mb: number; verdict: string }[];
   estimated_vram_mb?: number | null;
   estimated_ram_mb?: number | null;
   measured_at?: number;

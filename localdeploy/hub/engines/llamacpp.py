@@ -22,6 +22,7 @@ import requests
 from ... import internet
 from ...machine import cuda_major, detect_hardware, loopback
 from .. import download, failures, gguf, paths, system
+from ..placement import Placement
 from .base import Engine, EngineError, http_ok
 
 RELEASES_API = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10"
@@ -492,16 +493,20 @@ class LlamaCppEngine(Engine):
         kv = settings.get("kv")
         if kv and kv != "f16":
             cmd.extend(["-ctk", kv, "-ctv", kv])
-        if settings.get("gpu_layers") == 0:
-            # CPU only: without "--device none" llama.cpp still puts the KV cache and compute buffers on the GPU.
-            cmd.extend(["-ngl", "0"])
-            add("--device", "none")
-            toggle("--fit", False)
-        elif settings.get("gpu_layers") is not None:
-            cmd.extend(["-ngl", str(settings["gpu_layers"])])
-            toggle("--fit", False)
-        elif settings.get("n_cpu_moe") is not None:
-            add("--n-cpu-moe", settings["n_cpu_moe"])
+        plan = Placement.read(settings)
+        if plan.explicit:
+            # GPU layers and expert offload are independent. Raw overrides are appended below.
+            if settings.get("gpu_layers") is not None:
+                cmd.extend(["-ngl", str(settings["gpu_layers"])])
+            if plan.gpu_layers == 0:
+                add("--device", "none")
+            elif settings.get("n_cpu_moe") is not None:
+                option = next((flag for flag in ("--n-cpu-moe", "-ncmoe") if has(flag)), None)
+                if not option:
+                    raise EngineError("This llama.cpp build does not support --n-cpu-moe. Choose another build or remove n_cpu_moe.")
+                cmd.extend([option, str(settings["n_cpu_moe"])])
+            if plan.gpu_layers is not None:
+                toggle("--fit", False)
         elif settings.get("fit", True) and has("--fit"):
             toggle("--fit", True)
             if settings.get("fit_target_mb"):
@@ -534,7 +539,7 @@ class LlamaCppEngine(Engine):
                     # A separate draft model (a small one of the same family, or an EAGLE-3/DFlash head): on the GPU
                     # with the main model unless that one runs on the CPU.
                     add("-md", convert(settings["draft_model"]))
-                    add("-ngld", 0 if settings.get("gpu_layers") == 0 else 999)
+                    add("-ngld", 0 if plan.gpu_layers == 0 else 999)
         elif kind == "embed":
             cmd.append("--embeddings")
             if settings.get("pooling"):
@@ -558,7 +563,8 @@ class LlamaCppEngine(Engine):
 
     def as_planned(self, dep: Dict[str, Any], placement: str, reserve_mb: int) -> Dict[str, Any]:
         """--fit keeps 1 GB free, and puts buffers and the projector on the GPU even when no layer fits there."""
-        if any(self._settings(dep).get(key) is not None for key in ("gpu_layers", "n_cpu_moe", "fit_target_mb")):
+        settings = self._settings(dep)
+        if Placement.read(settings).explicit or settings.get("fit_target_mb") is not None:
             return dep  # its owner chose
         chosen = {"gpu_layers": 0} if placement == "cpu" else {"fit_target_mb": reserve_mb}
         return {**dep, "settings": {**(dep.get("settings") or {}), **chosen}}
@@ -588,7 +594,7 @@ class LlamaCppEngine(Engine):
         """Read the file into GPU memory directly when everything fits on the GPU. Memory-mapping (llama.cpp's
         default) keeps the whole file in the process's working set on Windows: measured 15.7 GB of RAM and 10.7 s to
         start for a 17 GB model, against 1.5 GB and 3.6 s without it. Models that spill to RAM keep memory-mapping."""
-        if sys.platform != "win32" or settings.get("runtime") == "wsl" or settings.get("gpu_layers") is not None:
+        if sys.platform != "win32" or settings.get("runtime") == "wsl" or Placement.read(settings).explicit:
             return None
         info = self.model_info(dep)
         gpu = system.gpu_memory()
